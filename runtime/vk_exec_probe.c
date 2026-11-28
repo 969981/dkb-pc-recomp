@@ -844,11 +844,29 @@ static int test_mirror(const GfxBackend *b, uint8_t *guest, int *bytes) {
     CHECK(xf_submit(b, stream, p), "fence_wait of the third mirror submission timed out");
     for (int i = 0; i < 0x800; i++) CHECK(m[0x4000 + i] == 0x11, "CPU byte %#x beside a fill is %02x", i, m[0x4000 + i]);
     for (int i = 0; i < 0x800; i++) CHECK(m[0x4800 + i] == 0x77, "fill byte %#x is %02x", i, m[0x4800 + i]);
+    // Shadow storage only; the steps below do not depend on this one. A pool's shadow is synced when something marked
+    // the pool since the last sync. A thread recording slices of a held pass can resolve the pool, lose that mark to
+    // the replay thread's sync, and only then queue the pages its mirror lacks: the mirror's sync marks the pool again,
+    // so the sync that follows the copy list brings their bytes into the shadow before the copies read it (vk_memory.c
+    // mirror_sync). The submission after it runs the queued copy: a B2B from the page reads the new byte in the mirror.
+    m[0x9000] = 0x50;
+    int in_shadow = vk_mem_shadow_touch_probe(a + 0x9000);
+    CHECK(in_shadow, "a page queued for the mirror after a shadow sync is not in the shadow after the next one");
+    if (in_shadow > 0) {
+        p = put(stream, OP_BEGIN, NULL, 0);
+        const p_copy_b2b c6 = {a + 0x9000, a + 0xA000, 4096};
+        p = put(p, OP_COPY_B2B, &c6, sizeof c6);
+        CHECK(xf_submit(b, stream, p), "fence_wait of the mirror submission after the shadow sync timed out");
+        CHECK(m[0x9000] == 0x51 && m[0xA000] == 0x51,
+              "B2B of the page queued after a shadow sync read %02x, expected 51", m[0xA000]);
+    }
     // 4: a uniform update through the mirror, reported at its fence (vk_gpu_written_into), is its page's newest write, so
     // the next sync leaves the page out (vk_memory.c mirror_sync). The probe then changes a guest byte of the page and
     // takes the write-watch bit itself, so no stamp records the change: a copy from the page reads the mirror's byte,
-    // and with DKB_MIRROR_OWN=0, which copies the page in again, the guest's.
-    int skip_own = RT_KNOB_ON(rt_knob("MIRROR_OWN", "1"));
+    // and with DKB_MIRROR_OWN=0, which copies the page in again, the guest's. So does shadow storage: there
+    // vk_gpu_written_into notes no write as the mirror's own (it reports through vk_gpu_written, which stamps the page
+    // as any guest write), so the next sync copies the page in whatever DKB_MIRROR_OWN says.
+    int skip_own = RT_KNOB_ON(rt_knob("MIRROR_OWN", "1")) && !vk_mem_shadow_on();
     memset(m + 0x5000, 0x21, 0x4000);
     static _Alignas(8) uint8_t ub[sizeof(p_update_ub) + 256];
     p_update_ub uh = {a + 0x5000, 256};
@@ -867,7 +885,8 @@ static int test_mirror(const GfxBackend *b, uint8_t *guest, int *bytes) {
     CHECK(xf_submit(b, stream, p), "fence_wait of the fifth mirror submission timed out");
     for (int i = 0; i < 256; i++) CHECK(m[0x6000 + i] == 0x42, "B2B of the updated bytes: byte %d is %02x", i, m[0x6000 + i]);
     CHECK(m[0x6900] == (skip_own ? 0x21 : 0x99), "B2B from a page the mirror wrote last read %02x, expected %02x (%s)",
-          m[0x6900], skip_own ? 0x21 : 0x99, skip_own ? "the sync copied the page in again" : "DKB_MIRROR_OWN=0");
+          m[0x6900], skip_own ? 0x21 : 0x99,
+          skip_own ? "the sync copied the page in again" : vk_mem_shadow_on() ? "shadow storage" : "DKB_MIRROR_OWN=0");
     // 5: a CPU write to the page after the sync of the submission that updates it, stamped before that update's fence
     // (here by a check as the texture cache makes), is newer than the mirror: the fence's stamp is not the mirror's own,
     // and the next sync copies the page, the CPU byte and the probe's unstamped one included.
@@ -889,12 +908,15 @@ static int test_mirror(const GfxBackend *b, uint8_t *guest, int *bytes) {
     CHECK(m[0x8800] == 0x77, "a CPU write stamped before the update's fence did not reach the mirror (%02x)", m[0x8800]);
     CHECK(m[0x8900] == 0x99, "the page copied in after the CPU write lacks the guest byte (%02x)", m[0x8900]);
     b->pool_fini(&pool);
-    *bytes = 4096 + 0x1000 + 4096 + 0x1000 + 257 + 258;
+    *bytes = 4096 + 0x1000 + 4096 + 0x1000 + 257 + 258 + (in_shadow > 0 ? 4096 : 0);
     return 0;
 }
 
 int probe_vkexec(void) {
     vk_hdr_off();   // the present checks read 8-bit swapchain pixels
+    // The probe submits streams it built itself, not recording copies: nvn_handle_ubo_list would read a copy_prefix in
+    // front of them that is not there (#578, an access violation in vk_usnap_begin). The uniform snapshot walks them.
+    cfg_set("DKB_USNAP_LIST", "0");
     layouts_equal = 0;
     main_tid = plat_thread_id();
     const GfxBackend *b = &gfx_vulkan_backend;
@@ -907,7 +929,11 @@ int probe_vkexec(void) {
     int sync_bad = bad;
     if (!bad) bad = test_clear(b, guest, &inside);
     int draw_bad = 0, drawn = 0, tries = 0, dispatched = 0;
-    if (!bad) bad = draw_bad = vk_pipeline_selftest() || test_draw(b, guest, &drawn, &tries, &dispatched);
+    // The draw part needs the shader census (tools/shader_census.py): without it the part is skipped and the parts
+    // after it still run (#578), as a machine without the census could otherwise never test them.
+    char census[PLAT_PATH_MAX * 2];
+    int draw_skip = !probe_census_dir(census, sizeof census);
+    if (!bad && !draw_skip) bad = draw_bad = vk_pipeline_selftest() || test_draw(b, guest, &drawn, &tries, &dispatched);
     if (!bad) bad = test_xfer(b, guest, &xfer_bytes);
     int zero_bytes = 0;
     if (!bad) bad = test_c0() || test_zero(b, guest, &zero_bytes);
@@ -932,9 +958,13 @@ int probe_vkexec(void) {
     printf("probe-vkexec: clear part passed (RGBA8 + D32 %dx%d: image clears outside a pass, scissored attachment "
            "clears in a pass on %d texels, read back exact, 0 validation errors)\n",
            TEX_W, TEX_H, inside);
-    printf("probe-vkexec: draw part passed (pipeline self-test; one triangle of census pair %d changed %d of %d texels of the "
-           "cleared RGBA8 target; %d census compute shaders dispatched; 0 validation errors)\n",
-           tries, drawn, TEX_W * TEX_H, dispatched);
+    if (draw_skip)
+        printf("probe-vkexec: draw part skipped (no build/v%d/shaders/jobs.json above the exe: run tools/shader_census.py)\n",
+               rt_game_version);
+    else
+        printf("probe-vkexec: draw part passed (pipeline self-test; one triangle of census pair %d changed %d of %d texels "
+               "of the cleared RGBA8 target; %d census compute shaders dispatched; 0 validation errors)\n",
+               tries, drawn, TEX_W * TEX_H, dispatched);
     if (layouts_equal)
         printf("probe-vkexec: layout part passed (the same draw through independent sets 0 and 1 and the shared set 0: "
                "%d of %d texels equal)\n", layouts_equal, TEX_W * TEX_H);
