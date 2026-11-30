@@ -21,7 +21,7 @@ from . import fsr4
 from . import layout as layouts
 from . import state as statefile
 from . import update
-from .events import Reporter
+from .events import Reporter, ensure_utf8_stdio
 from .runner import Context, run_steps
 
 EXIT = {'ok': 0, 'failed': 1, 'cancelled': 3}
@@ -70,6 +70,7 @@ def source_inputs(source):
 
 
 def main(argv=None):
+    ensure_utf8_stdio()
     ap = Parser(prog='python -m installer', description=__doc__.splitlines()[0])
     ap.add_argument('--base', type=Path, help='base game, XCI or NSP')
     ap.add_argument('--update', type=Path, help='the update NSP: 1.1.1, 1.2.1 or 1.4.3')
@@ -86,7 +87,9 @@ def main(argv=None):
                     help='Bananza: remove the install in --dest and its build files; keeps profile/ and dkb.ini')
     ap.add_argument('--delete-saves', action='store_true', help='with --uninstall: also delete profile/ and dkb.ini')
     ap.add_argument('--game', choices=('bananza', 'totk'), help='game profile (.nup and folder inputs select Bananza)')
-    ap.add_argument('--nup', type=Path, help='Bananza .nup container (base 1.0.0, with or without update 3.2.0)')
+    ap.add_argument('--nup', type=Path, action='append',
+                    help='Bananza .nup container (base 1.0.0, with or without update 3.2.0). Repeat it to give the base, '
+                         'the update and the add-on content as separate files')
     ap.add_argument('--nup-package', choices=('latest', 'base'),
                     help='what to install from the .nup: latest (default: the newest update, as Eglantine runs it) '
                          'or base (1.0.0 even when the container also holds an update)')

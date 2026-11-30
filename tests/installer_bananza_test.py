@@ -53,6 +53,16 @@ class InstallerTest(unittest.TestCase):
         roomy = patch.object(b.shutil, 'disk_usage', return_value=SimpleNamespace(free=1 << 50))
         roomy.start()
         self.addCleanup(roomy.stop)
+        # The RenHDrum step fetches on every Windows setup; no test may reach the network, so the download is a
+        # stand-in that writes one byte per file.
+        def renhdrum_fetch(folder, progress=None):
+            for _, name, _, _ in b.renhdrum.FILES:
+                (Path(folder) / name).write_bytes(b'x')
+        stand_in = [patch.object(b.renhdrum, 'fetch', side_effect=renhdrum_fetch),
+                    patch.object(b.renhdrum, 'FILES', tuple((u, n, 1, h) for u, n, _, h in b.renhdrum.FILES))]
+        for p in stand_in:
+            p.start()
+            self.addCleanup(p.stop)
         base = Path(self.work.name)
         self.root, self.exefs, self.romfs = base / 'source', base / 'dump exefs', base / 'dump romfs'
         self.dest, self.temp = base / 'installed [game]', base / 'temporary'
@@ -637,6 +647,35 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
             self.assertIn('warn.dkb_fsr4_failed', [e.get('id') for e in events if e['type'] == 'warning'])
             self.assertFalse(b.statefile.load(self.dest, b.STATE)['steps']['dkb_fsr4']['files'])
 
+    def test_renhdrum_fetched_without_asking(self):
+        # No option: on Windows every setup fetches renhdrum.dll once and keeps it; a failed fetch warns, setup still
+        # succeeds and the next setup tries again; elsewhere nothing is fetched.
+        fetched = []
+        def fetch(folder, progress=None):
+            fetched.append(Path(folder))
+            for _, name, _, _ in b.renhdrum.FILES:
+                (Path(folder) / name).write_bytes(b'x')
+        files = tuple((url, name, 1, sha) for url, name, _, sha in b.renhdrum.FILES)
+        platform = patch.object(b, 'fsr4_platform', return_value=True)
+        platform.start()
+        self.addCleanup(platform.stop)
+        with patch.object(b.renhdrum, 'fetch', side_effect=fetch), patch.object(b.renhdrum, 'FILES', files):
+            self.assertEqual(self.run_install()[0], 0)
+            self.assertEqual(fetched, [self.dest])
+            self.assertTrue(b.statefile.load(self.dest, b.STATE)['steps']['dkb_renhdrum']['files'])
+            self.assertEqual(self.run_install()[0], 0)
+            self.assertEqual(fetched, [self.dest])   # recorded: nothing fetched again
+            (self.dest / 'renhdrum.dll').unlink()
+            self.assertEqual(self.run_install()[0], 0)
+            self.assertEqual(len(fetched), 2)
+        (self.dest / 'renhdrum.dll').unlink()
+        offline = b.renhdrum.FetchError('renhdrum.dll', 'offline')
+        with patch.object(b.renhdrum, 'fetch', side_effect=offline):
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertIn('warn.dkb_renhdrum_failed', [e.get('id') for e in events if e['type'] == 'warning'])
+        self.assertFalse(b.statefile.load(self.dest, b.STATE)['steps']['dkb_renhdrum']['files'])
+
     def test_dlss_only_after_accept(self):
         # Without --dlss nothing is fetched; accept fetches into the install folder and records the release, which a
         # later setup keeps without asking again; a failed fetch warns and is tried again; off stops it.
@@ -683,7 +722,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(code, 0, events)
         state = b.statefile.load(self.dest, b.STATE)
         self.assertEqual(state['game'], 'dkb100')
-        self.assertEqual(set(state['steps']), {'dkb_data','dkb_translator','lift','compile','dkb_shaders','dkb_wide','dkb_prompts','dkb_fsr4','dkb_dlss','dkb_verify'})
+        self.assertEqual(set(state['steps']), {'dkb_data','dkb_translator','lift','compile','dkb_shaders','dkb_wide','dkb_prompts','dkb_fsr4','dkb_dlss','dkb_renhdrum','dkb_verify'})
         self.assertEqual((self.dest/'exefs/main').read_bytes(), (self.exefs/'main').read_bytes())
         self.assertTrue((self.dest/('dkb'+b.EXE)).is_file())
         self.assertFalse((self.dest/'build.ninja').exists())
@@ -693,7 +732,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(code, 0, events)
         self.assertEqual(self.calls, [])
         self.assertEqual({e['step'] for e in events if e['type']=='step' and e['state']=='skipped'},
-                         {'dkb_data','dkb_translator','lift','compile','dkb_shaders','dkb_wide','dkb_prompts','dkb_fsr4','dkb_dlss','dkb_verify'})
+                         {'dkb_data','dkb_translator','lift','compile','dkb_shaders','dkb_wide','dkb_prompts','dkb_fsr4','dkb_dlss','dkb_renhdrum','dkb_verify'})
 
     def test_wide_presets_install_both_variants_and_repair_without_rebuild(self):
         self.assertEqual(self.run_install()[0], 0)
@@ -1398,6 +1437,28 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(self.run_install()[0], 0)
         self.assertEqual(self.calls, [])
 
+    def test_nup_split_into_base_and_dlc_files(self):
+        base = self.write_nup()
+        dlc = Path(self.work.name) / 'dlc.nup'
+        dlc.write_bytes(build_nup([(2, self.TITLE + 0x1000, 1, {'romfs': {'d.bin': b'dlc'}})]))
+        for name in ('romfs_index.py', 'check_content.py'):   # the fixture's copy is a stub; add-on content needs them
+            shutil.copy(ROOT/'tools'/name, self.root/'tools')
+        self.options.nup = [base, dlc]
+        code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        state = b.statefile.load(self.dest, b.STATE)
+        self.assertEqual(state['sources'], {'nup': str(base.resolve()), 'nup_extra': [str(dlc.resolve())],
+                                            'nup_package': 'latest'})
+        self.assertEqual((self.dest/'aoc-0'/'romfs.bin').read_bytes(), b'dlc')
+        extract = next(c for step, c in self.calls if step == 'dkb_data')
+        self.assertEqual([str(x) for x in extract[extract.index(str(base.resolve())):][:2]],
+                         [str(base.resolve()), str(dlc.resolve())])
+        # A resume with the destination alone reuses both recorded files.
+        self.calls.clear()
+        self.options.nup = None
+        self.assertEqual(self.run_install()[0], 0)
+        self.assertEqual(self.calls, [])
+
     def test_removed_recorded_nup_updates_from_installed_game_data(self):
         path = self.write_nup()
         self.assertEqual(self.run_install()[0], 0)
@@ -1533,6 +1594,15 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual((error['id'], error.get('step')), ('dkb.tool_failed', 'dkb_data'))
         self.assertFalse((self.dest/'romfs/romfs.bin').exists())
         self.assertFalse((self.dest/'exefs').exists())
+
+    def test_form_takes_several_nup_files(self):
+        path = self.write_nup()
+        form = Form(game='bananza', dest=str(self.dest), nup=f'{path}|{path}')
+        self.assertEqual(form.problems(), [])
+        command = form.command('python')
+        self.assertEqual([command[i + 1] for i, c in enumerate(command) if c == '--nup'], [str(path)] * 2)
+        self.assertEqual(Form(game='bananza', dest=str(self.dest), nup=f'{path}|{path}.missing').problems(),
+                         ['dkb.need_nup'])
 
     def test_form_takes_a_nup_instead_of_folders(self):
         path = self.write_nup()
