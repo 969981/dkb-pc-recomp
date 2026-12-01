@@ -41,11 +41,11 @@ static PlatCond pcv = PLAT_COND_INIT;   // job queued, job taken, job submitted
 static PresentJob job;
 static int pending, busy, present_thread;
 
-// Sleeps on a high-resolution timer to 1 ms before at, then yields until at: the timer alone wakes up to ~0.5 ms late.
+// platform/win32.c plat_sleep_ns: a high-resolution timer, then a short spin (yielding here lost whole quanta on a busy
+// CPU). It may end up to about 0.2 ms after at, which the present cadence does not notice.
 void vk_wait_until(uint64_t at) {   // vk.h; the frame generation's display thread waits with it too
     uint64_t now = kern_now_ns();
-    if (at > now + 1500000) plat_wait_ns(at - now - 1000000);
-    while (kern_now_ns() < at) plat_yield();
+    if (at > now) plat_sleep_ns(at - now);
 }
 
 // DKB_PRESENT_HOLD: 1 holds the host present until the pacer's display time (back-edge pacing), 0 sends it once the
@@ -707,8 +707,11 @@ static void vk_be_guest_read(uint64_t addr, uint64_t size) {
             return;
         }
         uint64_t t0 = kern_now_ns();
-        vk_present_drain();
-        vk_texture_write_back(addr, size);
+        {
+            NVN_BLOCKING();
+            vk_present_drain();
+            vk_texture_write_back(addr, size);
+        }
         uint64_t d = kern_now_ns() - t0;
         plat_mutex_lock(&nw_lock);
         nw_calls[0]++, nw_calls[1]++, nw_waits[0]++, nw_waits[1]++, nw_ns[0] += d, nw_ns[1] += d;
@@ -732,15 +735,21 @@ static void vk_be_guest_read(uint64_t addr, uint64_t size) {
             plat_mutex_unlock(&rl);
         }
     }
-    vk_present_drain();
-    vk_texture_write_back(addr, size);
+    {
+        NVN_BLOCKING();
+        vk_present_drain();
+        vk_texture_write_back(addr, size);
+    }
 }
 // After a fence wait: the value is done, so its replay is too; a later submission the replay records meanwhile marks
-// its targets with a later fence, which write_back_small leaves alone. No drain.
+// its targets with a later fence, which write_back_small leaves alone. No replay and no present drain:
+// write_back_small writes guest memory and submits upload batches under lock() (vk_texture.c) and vk_queue_lock, but
+// only for small render targets, never the present source, and their fence has passed, so present backpressure must
+// not stall nvnSyncWait.
 static void vk_be_cpu_synced(uint64_t fence) {
     if (!vk_texture_small_dirty()) return;
+    NVN_BLOCKING();
     vk_sync_start();
-    vk_present_drain();
     vk_texture_write_back_small(fence);
 }
 
