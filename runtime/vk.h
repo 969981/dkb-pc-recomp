@@ -128,10 +128,13 @@ void vk_crumbs_report_address(uint64_t address);
 // VK_IMAGE_LAYOUT_GENERAL (vk_texture.c images: the present makes earlier writes visible and orders later writes after
 // the blit). All its writes must be submitted to gfx_queue before the call (queue order does the rest). Starts the
 // window on first use. A minimised window or a lost swapchain skips the frame. Calls serialise on an internal lock.
-void vk_present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int h, const int crop[4]);
+// Returns 1 after submitting the blit, 0 for a skipped frame and -1 for a slot setup, wait or submit failure.
+int vk_present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int h, const int crop[4]);
 // vk_present_image split in two: vk_present_blit submits the blit and leaves the present waiting, vk_present_flip
-// queues it. The next blit or a swapchain rebuild queues a waiting present first.
-void vk_present_blit(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int h, const int crop[4]);
+// queues it. The next blit or a swapchain rebuild queues a waiting present first. thumbnail names the flight frame
+// to capture, and antilag names the game's Anti-Lag present stage. Zero disables either for this blit.
+int vk_present_blit(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int h, const int crop[4],
+                    uint64_t thumbnail, uint64_t antilag);
 // The window scaling on the present (vk_fsr.c, window_filter.h): src's crop rectangle {x, y, w, h} scaled into the
 // rectangle out {x, y, w, h} of dst, a swapchain image in TRANSFER_DST; src is in GENERAL and fmt its format; pq: src
 // is the game's own HDR picture (PQ code values in A2B10G10R10), which has its own pass and no AMD FSR 1. Returns what
@@ -140,8 +143,14 @@ void vk_present_blit(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int
 // sharpness is 0, or linear scaling with no sharpen; or the pass is not available): the caller blits.
 int vk_fsr_record(VkCommandBuffer cb, unsigned slot, VkImage src, VkFormat fmt, int pq, int sw, int sh,
                   const int crop[4], VkImage dst, const int out[4]);
+// RCAS on another upscaler's picture (vk_fsr.c): in (sampled) to out (storage, RGBA16F), w x h, sharp 1..100 as the
+// Sharpness setting; records one dispatch, the caller orders it; 0 when the passes are not available.
+int vk_fsr_rcas(VkCommandBuffer cb, VkImageView in, VkImageView out, uint32_t w, uint32_t h, int sharp);
 void vk_fsr_idle(void);      // the picture skips the pass: its images go back
-void vk_fsr_release(void);   // before the device goes away
+// before the device goes away: the pass's images and views (the passes stay, see vk_fsr_destroy)
+void vk_fsr_release(void);
+// the device teardown, after the replay is drained and the device idle: the passes too
+void vk_fsr_destroy(void);
 // SMAA on the present (vk_smaa.c): with DKB_SMAA = low|medium|high, records SMAA of the rectangle to {x, y, w, h} of the
 // swapchain image dst, which is in TRANSFER_DST and holds the scaled picture, and leaves it there; 0 = nothing recorded.
 int vk_smaa_record(VkCommandBuffer cb, VkImage dst, const int to[4]);
@@ -180,8 +189,8 @@ void vk_crt_idle(void);
 void vk_crt_release(void);
 // Frame generation (vk_framegen.c, DKB_FRAME_GEN = auto or 2x to 8x), called by the present thread. vk_fg_record:
 // before the game's frame is presented, copies the crop of src (the window texture, in GENERAL, fmt its format, w x h)
-// into its history and, when the frame before is there, makes the frames between them; frame_no (0: none) goes to
-// vk_thumbs_frame for the game's frame. fi: the scene's depth and motion of this frame (vk_fsr3fi_take), NULL or not
+// into its history and, when the frame before is there, makes the frames between them; frame_no names the game's
+// flight thumbnail (0: none). fi: the scene's depth and motion of this frame (vk_fsr3fi_take), NULL or not
 // valid for none: at 2x with frame_gen_by = fsr3, AMD FSR 3.1's interpolation makes the frame from them (vk_fsr3fi.c).
 // Returns 1 at 2x when a made frame exists (then the caller calls vk_fg_show in
 // place of the blit), 2 when the frames go to the display thread, which presents them (the caller neither blits nor
@@ -230,15 +239,15 @@ void vk_hdr_release(void);   // before the device goes away
 void vk_present_flip(void);
 void vk_present_lock(void);     // the lock vk_present_release runs under (vk_framegen.c display_main)
 // vk_present_image under vk_present_lock, gfx_window_start called before the lock was taken (the start lock is never
-// taken under the present lock). Returns 1 presented, 0 skipped, -1 fence/acquire timeout or submit failure.
-int vk_present_image_held(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int h, const int crop[4]);
+// taken under the present lock). The return value and per-frame arguments are the same as vk_present_blit's.
+int vk_present_image_held(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int h, const int crop[4],
+                          uint64_t thumbnail, uint64_t antilag);
 // vk_backend.c: until kern_now_ns() reaches at: a sleep to 1 ms before it, then yields
 void vk_wait_until(uint64_t at);
 void vk_present_unlock(void);
 // DKB_FLIGHT thumbnails (GfxBackend.thumbs_enable, thumbs_read; flight.c): the present thread blits every presented
 // frame into a host-visible ring of n thumbnails.
 void vk_thumbs_enable(int n);            // before the first present; n slots of FLIGHT_THUMB_W x FLIGHT_THUMB_H
-void vk_thumbs_frame(uint64_t frame);    // the present thread names the frame of the vk_present_image call that follows
 // Copies frame's thumbnail as RGBA when the ring still holds it complete; 0 when it was never written, is still in
 // flight or was overwritten. Takes the present lock for one slot copy (about 20 us); any thread.
 int vk_thumbs_read(uint64_t frame, uint8_t *rgba);
@@ -385,7 +394,8 @@ uint64_t vk_usnap_drops(void);
 void vk_usnap_view(uint64_t upto);
 const void *vk_usnap_bytes(uint64_t addr, uint64_t n);   // the copy's bytes for the CPU; NULL: not copied or dropped
 const void *vk_usnap_bytes_aligned(uint64_t addr, uint64_t n, uint64_t align);   // same, requiring arena offset % align == 0
-void vk_usnap_cpu_reads(int on);   // on: keep c4 copies in cached host memory for subsequent submissions
+// cached host copies for the next submissions: 1, of the c4 regions; 2, also of the blocks DKB_OBJMV reads (vk_usnap.c)
+void vk_usnap_cpu_reads(int on);
 int vk_usnap_covers(uint64_t addr, uint64_t n);   // a copy of this submission overlaps the range
 void vk_usnap_drop(uint64_t addr, uint64_t n);   // the replay makes the GPU write [addr, addr+n) of guest memory
 void vk_usnap_drop_many(const uint64_t (*r)[2], uint32_t n);   // vk_usnap_drop of each [r[i][0], r[i][1]), one lock
@@ -702,14 +712,16 @@ void vk_temporal_done(const VkTemporalIn *t, uint32_t w, uint32_t h, uint32_t ow
 // vk_reactive_record: the mask of this frame's colour (a sampled view of w x h in GENERAL, of format color_format) and
 // inputs t (after vk_temporal_inputs, with t->temporal set), recorded into cb; fence is the value its submission
 // signals. The mask's view (R8 UNORM, w x h, GENERAL, 0 to 1), or NULL when the setting is off or the pass could not be
-// made (nothing recorded then). vk_reactive_show (view): the picture (a sampled view of ow x oh) in grey with the last
-// recorded mask over it in red into out (a storage view). vk_reactive_idle_release: the images go (no temporal upscaler
-// chosen); vk_reactive_release: everything, device idle.
+// made (nothing recorded then; with the setting itself off, the images go). Called at every FSR 3.1 evaluation, with
+// the mask off too. vk_reactive_show (view): the picture (a sampled view of ow x oh) in grey with the last recorded
+// mask over it in red into out (a storage view). vk_reactive_idle_release: the images go (FSR 3.1 let its own go, or no
+// temporal upscaler is chosen), the log line naming why with what ("FSR 3.1 not used" or "no upscaler chosen") and the
+// frame count; vk_reactive_release: everything, device idle.
 int vk_reactive_mode(void);
 VkImageView vk_reactive_record(VkCommandBuffer cb, uint64_t fence, VkImageView color, VkFormat color_format,
                                const VkTemporalIn *t, uint32_t w, uint32_t h);
 void vk_reactive_show(VkCommandBuffer cb, VkImageView picture, VkImageView out, uint32_t ow, uint32_t oh);
-void vk_reactive_idle_release(void);
+void vk_reactive_idle_release(const char *what);
 void vk_reactive_release(void);
 // AMD FSR 3.1 frame interpolation (vk_fsr3fi.c, frame_gen_by = fsr3), over the inputs above. vk_fsr3fi_wanted: the
 // setting asks for it and the device can run it. vk_fsr3fi_note: vk_temporal_done's hand-over of this frame's inputs

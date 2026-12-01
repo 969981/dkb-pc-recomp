@@ -13,7 +13,8 @@
 // ffx_fsr3upscaler.cpp and each pass file's FSR3UPSCALER_BIND_* numbering, as Hookshot writes them out. The differences:
 // the passes are recorded through the recorder (rec_push), the constants go through a small host-visible ring checked
 // against the submission's fence, the depth is the game's own (not reversed: the passes are built with
-// INVERTED_DEPTH=0, so Hookshot's reversing copy is not needed), and RCAS is not used.
+// INVERTED_DEPTH=0, so Hookshot's reversing copy is not needed), and AMD's own sharpening pass is replaced by the RCAS
+// of vk_fsr.c (vk_fsr_rcas) behind the setting fsr3_sharpness, off by default.
 #include <float.h>
 #include <math.h>
 #include <stdio.h>
@@ -24,6 +25,7 @@
 #include "nvn_api.h"
 #include "temporal_idle.h"
 #include "vk.h"
+#include "vk_objmv.h"
 
 #include "fsr3_accumulate_spv.h"
 #include "fsr3_luma_instability_spv.h"
@@ -127,6 +129,9 @@ static struct {
     Img accumulation[2], luma[2], luma_history[2], internal_upscaled[2];
     Img farthest_depth, shading_change, new_locks, spd_mips, farthest_depth_mip1, dilated_motion_vectors, dilated_depth,
         previous_nearest_depth, dilated_reactive_masks, frame_info, spd_atomic, lanczos_lut, default_reactive, output;
+    Img sharp;   // output after RCAS (fsr3_sharpness above 0); made with the others, absent while the setting is 0
+    int sharp_new;   // sharp was made alone: vk_fsr3_record gives it its first layout before RCAS writes it
+    int sharp_failed;   // sharp could not be made: no RCAS until the images are made again (a size change)
     uint32_t rw, rh, uw, uh;
     // The constants: a ring of slots in one host-visible buffer. A slot is free once the submission that used it is done.
     VkBuffer ubo;
@@ -212,11 +217,11 @@ static void drop_image(Img *t) {
 }
 
 static Img *const *all_images(size_t *n) {
-    static Img *list[14 + 8];
+    static Img *list[15 + 8];
     size_t k = 0;
     Img *one[] = {&G.farthest_depth, &G.shading_change, &G.new_locks, &G.spd_mips, &G.farthest_depth_mip1,
                   &G.dilated_motion_vectors, &G.dilated_depth, &G.previous_nearest_depth, &G.dilated_reactive_masks,
-                  &G.frame_info, &G.spd_atomic, &G.lanczos_lut, &G.default_reactive, &G.output};
+                  &G.frame_info, &G.spd_atomic, &G.lanczos_lut, &G.default_reactive, &G.output, &G.sharp};
     for (size_t i = 0; i < sizeof one / sizeof one[0]; i++) list[k++] = one[i];
     for (int i = 0; i < 2; i++)
         list[k++] = &G.accumulation[i], list[k++] = &G.luma[i], list[k++] = &G.luma_history[i], list[k++] = &G.internal_upscaled[i];
@@ -401,11 +406,32 @@ static int make_pipelines(void) {
     return G.ok;
 }
 
-// The internal images for an evaluation at these sizes, made again when the sizes change.
-static int make_images(uint32_t rw, uint32_t rh, uint32_t uw, uint32_t uh) {
-    if (G.output.image && G.rw == rw && G.rh == rh && G.uw == uw && G.uh == uh) return 1;
+static void sharp_failed_note(void) {
+    G.sharp_failed = 1;
+    static int told;
+    if (!told++) rt_log("fsr3: the image for RCAS sharpening could not be made: FSR 3.1 runs without the sharpening");
+}
+
+// The internal images for an evaluation at these sizes, made again when the sizes change. sharpen: fsr3_sharpness is
+// above 0, so the image RCAS writes is needed too. When only that differs from the images made, G.sharp alone is made
+// (sharp_new: it needs its first layout, which vk_fsr3_record gives it) or dropped (drop_image defers the destruction
+// until the GPU is done with the image, as for the others), and FSR 3.1's history is kept: toggling sharpening does not
+// restart it. G.sharp is the one image whose failure does not fail FSR 3.1: it is dropped, sharp_failed is set and FSR
+// 3.1 runs without the sharpening (vk_fsr3_record runs RCAS only with G.sharp.view). The make-alone branch does not try
+// again while sharp_failed is set; a full re-make (a size change) clears it and tries again.
+static int make_images(uint32_t rw, uint32_t rh, uint32_t uw, uint32_t uh, int sharpen) {
+    const int have_sharp = G.sharp.image != VK_NULL_HANDLE;
+    if (G.output.image && G.rw == rw && G.rh == rh && G.uw == uw && G.uh == uh) {
+        if (have_sharp == sharpen) return 1;
+        if (!sharpen) return drop_image(&G.sharp), 1;
+        if (G.sharp_failed) return 1;
+        if (make_image(&G.sharp, VK_FORMAT_R16G16B16A16_SFLOAT, uw, uh, 1)) G.sharp_new = 1;
+        else drop_image(&G.sharp), sharp_failed_note();
+        return 1;
+    }
     rw = max_u(1, rw), rh = max_u(1, rh), uw = max_u(1, uw), uh = max_u(1, uh);
     int ok = 1;
+    G.sharp_failed = 0;
     for (int i = 0; i < 2 && ok; i++) {
         ok = ok && make_image(&G.accumulation[i], VK_FORMAT_R8_UNORM, rw, rh, 1);
         ok = ok && make_image(&G.luma[i], VK_FORMAT_R16_SFLOAT, rw, rh, 1);
@@ -430,7 +456,11 @@ static int make_images(uint32_t rw, uint32_t rh, uint32_t uw, uint32_t uh) {
     ok = ok && make_image(&G.lanczos_lut, VK_FORMAT_R16_SNORM, 128, 1, 1);
     ok = ok && make_image(&G.default_reactive, VK_FORMAT_R8_UNORM, 1, 1, 1);
     ok = ok && make_image(&G.output, VK_FORMAT_R16G16B16A16_SFLOAT, uw, uh, 1);
+    if (ok && sharpen && !make_image(&G.sharp, VK_FORMAT_R16G16B16A16_SFLOAT, uw, uh, 1))
+        drop_image(&G.sharp), sharp_failed_note();
+    else if (!sharpen) drop_image(&G.sharp);
     G.first = 1;   // new images: their first layout, cleared, the history from nothing
+    G.sharp_new = 0;   // (sharp too, if it was made above: evaluate's first-use path gives it its layout)
     G.lut_uploaded = 0;
     G.parity = 0;
     if (!ok) {
@@ -498,6 +528,17 @@ static float frame_seconds(void) {
     return 1.0f / 60.0f;
 }
 
+// The SDK's shading_change_scale in percent of AMD's 1.0 (fsr3_shading_change, DKB_FSR3_SHADING_CHANGE), clamped to
+// 0..100 so that 100, the default, is exactly 1.0f and leaves FSR 3.1 as AMD ships it. In the SDK,
+// ffx_fsr3upscaler_callbacks_glsl.h LoadShadingChange and SampleShadingChange multiply the shading-change mask by this
+// constant, and ffx_fsr3upscaler_prepare_reactivity.h (ComputeShadingChange, UpdateAccumulation) uses the scaled mask
+// to cut the accumulated history. Fine bright edges that move with the jitter read as a change of shading and lose
+// their history every frame, which shows as a speckle; a lower scale keeps more history there, at the price of
+// ghosting where the shading really changes.
+static float shading_change_scale(int percent) {
+    return (float)(percent < 0 ? 0 : percent > 100 ? 100 : percent) / 100.0f;
+}
+
 // Records one evaluation into G.output: colour, the scene depth and the motion vectors at the render size in, the picture
 // at the upscale size out. t: this frame's inputs (vk_temporal_inputs), slot: the constants' ring slot. tc: the
 // reactive mask (vk_reactive.c) for the transparency-and-composition input, or NULL for the 1x1 zero the SDK's dispatch
@@ -535,7 +576,15 @@ static void evaluate(VkCommandBuffer cb, VkImageView color, const VkTemporalIn *
     k.frame_index = G.frame_index;
     k.velocity_factor = 1.0f;   // (the SDK's FFX_FSR3UPSCALER_CONFIGURE_UPSCALE_KEY_* defaults)
     k.reactiveness_scale = 1.0f;
-    k.shading_change_scale = 1.0f;
+    // fsr3_shading_change (DKB_FSR3_SHADING_CHANGE, 0..100, live), read once each evaluation: only the constant
+    // changes, so FSR 3.1's history stays. The log names the percent applied (after the clamp) when it differs from the
+    // last one logged; the start is AMD's 100, which is not logged.
+    k.shading_change_scale = shading_change_scale(cfg_int("DKB_FSR3_SHADING_CHANGE"));
+    static float shading_logged = 1.0f;
+    if (k.shading_change_scale != shading_logged) {
+        shading_logged = k.shading_change_scale;
+        rt_log("fsr3: shading-change scale %.0f%% of AMD's (fsr3_shading_change)", (double)(shading_logged * 100.0f));
+    }
     k.accumulation_added_per_frame = 1.0f / 3.0f;
     k.min_disocclusion_accumulation = -1.0f / 3.0f;
 
@@ -575,19 +624,23 @@ static void evaluate(VkCommandBuffer cb, VkImageView color, const VkTemporalIn *
     Img *const *all = all_images(&nall);
     if (first) {
         VkImageMemoryBarrier2 b[24];
+        uint32_t nb = 0;
         for (size_t i = 0; i < nall; i++)
-            b[i] = (VkImageMemoryBarrier2){.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-                                           .dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-                                           .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
-                                           .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
-                                           .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
-                                           .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = all[i]->image,
-                                           .subresourceRange = ALL};
-        VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = (uint32_t)nall,
+            if (all[i]->image)
+                b[nb++] = (VkImageMemoryBarrier2){.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                                               .dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT,
+                                               .dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                                               .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+                                               .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                               .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                               .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = all[i]->image,
+                                               .subresourceRange = ALL};
+        VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = nb,
                                .pImageMemoryBarriers = b};
         vkCmdPipelineBarrier2(cb, &di);
         VkClearColorValue zero = {{0}};
-        for (size_t i = 0; i < nall; i++) vkCmdClearColorImage(cb, all[i]->image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &ALL);
+        for (size_t i = 0; i < nall; i++)
+            if (all[i]->image) vkCmdClearColorImage(cb, all[i]->image, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &ALL);
     }
     if (!G.lut_uploaded) {
         G.lut_uploaded = 1;
@@ -640,10 +693,11 @@ static void evaluate(VkCommandBuffer cb, VkImageView color, const VkTemporalIn *
     run(cb, P_SHADING_CHANGE, (Res[]){V(G.spd_mips), V(G.shading_change), cb_fsr}, groups(rw / 2, 8), groups(rh / 2, 8));
     // The transparency-and-composition input joins FSR's own motion divergence (the larger of the two), which tightens
     // the clamp of the history to this frame's neighbourhood and ends the history's locks there, and FSR's luminance
-    // instability term is dropped (ffx_fsr3upscaler_prepare_reactivity.h PrepareReactivity,
-    // ffx_fsr3upscaler_accumulate.h RectifyHistory and UpdateLockStatus, ffx_fsr3upscaler_luma_instability.h). The
-    // reactive input stays at zero: it joins FSR's shading change, which takes the accumulated history away, and in
-    // the scene of #580 the reactive mask there brought back stair-stepped edges on the moving faces.
+    // instability term is dropped (AMD FidelityFX SDK, sdk/include/FidelityFX/gpu/fsr3upscaler/:
+    // ffx_fsr3upscaler_prepare_reactivity.h PrepareReactivity, ffx_fsr3upscaler_accumulate.h RectifyHistory and
+    // UpdateLockStatus, ffx_fsr3upscaler_luma_instability.h LumaInstability). The reactive input stays at zero: it
+    // joins FSR's shading change, which takes the accumulated history away, and in the scene of #580 the reactive mask
+    // there brought back stair-stepped edges on the moving faces.
     const Res mask_tc = tc ? (Res){.view = tc} : V(G.default_reactive);
     run(cb, P_PREPARE_REACTIVITY,
         (Res[]){V(G.previous_nearest_depth), V(G.dilated_motion_vectors), V(G.dilated_depth), V(G.default_reactive),
@@ -727,7 +781,19 @@ int vk_fsr3_record(VkCommandBuffer cb, uint64_t fence, const VkTexImage *in, con
         G.spatial++;
         return 0;
     }
-    if (!make_images(w, h, ow, oh)) {
+    // fsr3_sharpness (DKB_FSR3_SHARPNESS, 0..100, live), read each frame: RCAS, AMD's contrast-adaptive sharpening, on
+    // FSR 3.1's picture at the output size, before the game's HUD is drawn into the output (vk_fsr3_io_out writes only
+    // the 3D picture there). It is vk_fsr.c's RCAS (vk_fsr_rcas, the pass of the window scaling's FSR 1) with the
+    // strength mapped as that pass maps the Sharpness setting: stops = (100 - sharpness) / 50. The window scaling's own
+    // RCAS (sharpness, vk_fsr.c vk_fsr_record) runs afterwards on the finished frame whenever it sharpens, so with both
+    // on the picture is sharpened twice. AMD's own pass (ffx_fsr3upscaler_rcas.h,
+    // FFX_FSR3UPSCALER_OPTION_APPLY_SHARPENING, not built here) differs in three ways: it defines FSR_RCAS_DENOISE
+    // (this RCAS is FSR 1's, without the noise term), multiplies by the pre-exposure (1 here, as FSR 3.1's constants
+    // set it), and its sharpness arrives from the application as 0..1 mapped to stops as 2 - 2 * sharpness, which is
+    // the same mapping as here for sharpness / 100.
+    int sharpness = cfg_int("DKB_FSR3_SHARPNESS");
+    sharpness = sharpness < 0 ? 0 : sharpness > 100 ? 100 : sharpness;
+    if (!make_images(w, h, ow, oh, sharpness > 0)) {
         G.ring_fence[slot] = 0;
         return fail("its internal images could not be made");
     }
@@ -761,8 +827,32 @@ int vk_fsr3_record(VkCommandBuffer cb, uint64_t fence, const VkTexImage *in, con
     evaluate(cb, iv, &t, dtv, (unsigned)slot, mask);
     if (mask && vk_reactive_mode() == 2)
         vk_reactive_show(cb, G.output.view, ov, ow, oh);   // the mask over FSR's picture in its place
-    else
-        vk_fsr3_io_out(cb, G.output.view, ov, ow, oh);   // FSR's picture into the game's output image
+    else {
+        VkImageView picture = G.output.view;
+        // Made alone: its first layout; RCAS writes every pixel, so no clear
+        if (sharpness > 0 && G.sharp.view && G.sharp_new) {
+            VkImageMemoryBarrier2 b = {.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
+                                       .dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                       .dstAccessMask = VK_ACCESS_2_SHADER_WRITE_BIT,
+                                       .oldLayout = VK_IMAGE_LAYOUT_UNDEFINED, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+                                       .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+                                       .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .image = G.sharp.image,
+                                       .subresourceRange = ALL};
+            VkDependencyInfo di = {.sType = VK_STRUCTURE_TYPE_DEPENDENCY_INFO, .imageMemoryBarrierCount = 1,
+                                   .pImageMemoryBarriers = &b};
+            vkCmdPipelineBarrier2(cb, &di);
+            G.sharp_new = 0;
+        }
+        if (sharpness > 0 && G.sharp.view && vk_fsr_rcas(cb, G.output.view, G.sharp.view, ow, oh, sharpness)) {
+            barrier_mem(cb, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_READ_BIT);
+            picture = G.sharp.view;
+            static int told;
+            if (!told++) rt_log("fsr3: RCAS sharpening of FSR 3.1's picture on (fsr3_sharpness %d)", sharpness);
+        }
+        vk_fsr3_io_out(cb, picture, ov, ow, oh);   // FSR's picture into the game's output image
+    }
+    if (vk_objmv_on) vk_objmv_view(cb, &t, w, h, ov, ow, oh);   // DKB_OBJMV=3: the motion vectors in its place
     vk_defer_view(iv), vk_defer_view(ov);
     vk_temporal_done(&t, w, h, ow);
     vk_fsr3fi_note_picture(cb, out);   // the picture before the game's HUD, for AMD's frame interpolation
@@ -793,6 +883,8 @@ void vk_fsr3_idle_release(void) {
     G.rw = G.rh = G.uw = G.uh = 0;
     rt_log("fsr3: not used for %u frames: its images let go; the next upscale with it makes them again",
            TEMPORAL_IDLE_FRAMES);
+    // The reactive mask's images, which only FSR 3.1 takes, go with them
+    vk_reactive_idle_release("FSR 3.1 not used");
 }
 
 void vk_fsr3_release(void) {   // device idle

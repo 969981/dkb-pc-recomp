@@ -122,9 +122,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                    "Memory refused a copy is read by the GPU from system memory instead. Try it when the game slows down after a while on a card with 8 GB or less.",
     [UI_MENU_MIRROR_BUDGET_NONE] = "No limit", [UI_MENU_FMT_MIB] = "%s MiB",
     [UI_MENU_LOD_BIAS] = "Texture detail with upscaling (experimental)",
+    [UI_MENU_LOD_BIAS_AMD] = "AMD's rule",
     [UI_MENU_LOD_BIAS_DESC] = "With FSR 3.1, FSR 4 or DLSS and 3D scene resolution not Full, textures are chosen for the small picture and stay soft after upscaling.\n\n"
                               "Off: the game's own texture detail. Automatic: textures are chosen for the upscaled size, so surfaces and text on them are sharper; "
-                              "fine patterns can shimmer more. It has no effect with the game's own upscaler.\n\nApplies after a restart.",
+                              "fine patterns can shimmer more. AMD's rule: one step sharper than Automatic, as AMD's FSR documentation recommends; "
+                              "fine patterns can shimmer even more. It has no effect with the game's own upscaler.\n\nApplies after a restart.",
     [UI_MENU_GPU] = "Graphics card", [UI_MENU_GPU_DESC] = "Choose which graphics card runs the game. Use Automatic unless you need to select a specific card.",
     [UI_MENU_GPU_AUTO] = "Automatic",
     [UI_MENU_PERF_OVERLAY] = "Performance overlay",
@@ -337,6 +339,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_RENHDRUM_DESC] = "Plays the game's HD vibration through RenHDrum on DualSense, Switch Pro and Xbox controllers. Automatic uses renhdrum.dll when it sits next to dkb.exe (setup downloads it); Off never loads it, for example if a third-party Switch Pro pad misbehaves. Applies at the next start.",
     [UI_MENU_SWITCH2] = "Switch 2 controllers (Bluetooth)",
     [UI_MENU_SWITCH2_DESC] = "Joy-Con 2 and Pro Controller 2 over Bluetooth, with HD rumble. To pair one, hold its Sync button with the game open; after that any button reconnects it. Over USB they work without this setting. Applies at the next start.",
+    [UI_MENU_PAD_LIBUSB] = "Switch 2 controllers (USB / libusb)",
+    [UI_MENU_PAD_LIBUSB_DESC] = "Controls SDL's libusb backend, which wakes Switch 2 controllers and Nintendo GameCube adapters over USB without Steam. Automatic enables it on Windows only when one is already connected at startup, avoiding freezes with some XInput controllers; On keeps it enabled for hot-plugging; Off never loads libusb. Applies at the next start.",
     [UI_MENU_PAD_LAYOUT] = "Button Layout",
     [UI_MENU_PAD_LAYOUT_DESC] = "Choose the physical face-button layout. Automatic uses the Switch layout when the right "
                                 "button is labelled A and swaps A/B and X/Y otherwise.\n\n"
@@ -616,9 +620,11 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                    "Память, которой отказано в копии, GPU читает из системной памяти. Попробуйте, если на карте с 8 ГБ и меньше игра со временем замедляется.",
     [UI_MENU_MIRROR_BUDGET_NONE] = "Без предела", [UI_MENU_FMT_MIB] = "%s МиБ",
     [UI_MENU_LOD_BIAS] = "Детализация текстур при апскейлинге (экспериментально)",
+    [UI_MENU_LOD_BIAS_AMD] = "По правилу AMD",
     [UI_MENU_LOD_BIAS_DESC] = "С FSR 3.1, FSR 4 или DLSS и разрешении 3D-сцены не «Полное» текстуры выбираются для маленького изображения и остаются мягкими после апскейлинга.\n\n"
                               "Выкл.: детализация текстур игры. Автоматически: текстуры выбираются для увеличенного размера, поверхности и текст на них чётче; "
-                              "мелкие узоры могут мерцать сильнее. С собственным апскейлером игры не действует.\n\nПрименяется после перезапуска.",
+                              "мелкие узоры могут мерцать сильнее. По правилу AMD: на ступень чётче, чем «Автоматически», как рекомендует документация AMD FSR; "
+                              "мелкие узоры могут мерцать ещё сильнее. С собственным апскейлером игры не действует.\n\nПрименяется после перезапуска.",
     [UI_MENU_GPU] = "Видеокарта", [UI_MENU_GPU_DESC] = "Устройство Vulkan, которое рисует игру.",
     [UI_MENU_GPU_AUTO] = "Автоматически",
     [UI_MENU_PERF_OVERLAY] = "Индикатор производительности",
@@ -822,6 +828,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_RENHDRUM_DESC] = "Передаёт HD-вибрацию игры через RenHDrum на контроллеры DualSense, Switch Pro и Xbox. «Авто» использует renhdrum.dll, если он лежит рядом с dkb.exe (установщик его скачивает); «Выкл» никогда его не загружает, например если сторонний Switch Pro работает неправильно. Применяется после перезапуска.",
     [UI_MENU_SWITCH2] = "Контроллеры Switch 2 (Bluetooth)",
     [UI_MENU_SWITCH2_DESC] = "Joy-Con 2 и Pro Controller 2 по Bluetooth, с HD-вибрацией. Чтобы подключить, удерживайте кнопку Sync при запущенной игре; потом любая кнопка подключает его снова. По USB они работают и без этой настройки. Применяется после перезапуска.",
+    [UI_MENU_PAD_LIBUSB] = "Контроллеры Switch 2 (USB / libusb)",
+    [UI_MENU_PAD_LIBUSB_DESC] = "Управляет бэкендом libusb в SDL, который запускает контроллеры Switch 2 и адаптер GameCube по USB без Steam. «Авто» включает его в Windows только если такой контроллер уже подключён при запуске, чтобы избежать зависаний с некоторыми XInput-геймпадами; «Вкл» держит его включённым для горячего подключения; «Выкл» не загружает libusb. Применяется после перезапуска.",
     [UI_MENU_PAD_DEVICE_AUTO_FMT] = "Авто: %s",
     [UI_MENU_PAD_LAYOUT] = "Раскладка кнопок",
     [UI_MENU_PAD_LAYOUT_DESC] = "Выберите расположение кнопок. Автоматический режим выбирает раскладку Switch, "
@@ -1144,8 +1152,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_MIRROR_BUDGET_NONE] = "不限制",
     [UI_MENU_FMT_MIB] = "%s MiB",
     [UI_MENU_LOD_BIAS] = "超分时的纹理细节（实验性）",
+    [UI_MENU_LOD_BIAS_AMD] = "AMD 规则",
     [UI_MENU_LOD_BIAS_DESC] = "使用 FSR 3.1、FSR 4 或 DLSS 且 3D 场景分辨率不是“完整”时，纹理按小画面选择，超分后仍然偏软。\n\n关：沿用游戏自身的纹理细节。自动：按超分后的尺寸选择纹理，表面和上面的文字更清晰，"
-        "细密图案可能更易闪烁。使用游戏自带超分时无效。\n\n重启后生效。",
+        "细密图案可能更易闪烁。AMD 规则：按 AMD FSR 文档的建议，比“自动”再清晰一档，细密图案的闪烁可能更明显。使用游戏自带超分时无效。\n\n重启后生效。",
     [UI_MENU_GPU] = "显卡",
     [UI_MENU_GPU_DESC] = "选择由哪块显卡运行游戏。除非需要指定某块显卡，否则请用自动。",
     [UI_MENU_GPU_AUTO] = "自动",
@@ -1339,6 +1348,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_SWITCH2] = "Switch 2 手柄（蓝牙）",
     [UI_MENU_SWITCH2_DESC] = "通过蓝牙连接 Joy-Con 2 和 Pro Controller 2，支持 HD 振动。配对时请在游戏运行时按住手柄的 Sync 键；之后按任意键即可重新连接。通过 USB 连接时无需此设置。"
         "下次启动生效。",
+    [UI_MENU_PAD_LIBUSB] = "Switch 2 手柄（USB / libusb）",
+    [UI_MENU_PAD_LIBUSB_DESC] = "控制 SDL 的 libusb 后端，用于在无 Steam 时通过 USB 唤醒 Switch 2 手柄和 Nintendo GameCube 适配器。“自动”在 Windows 上仅当启动时已连接此类手柄才启用，避免部分 XInput 手柄卡死；“开”始终启用以支持热插拔；“关”从不加载 libusb。下次启动生效。",
     [UI_MENU_PAD_LAYOUT] = "按键布局",
     [UI_MENU_PAD_LAYOUT_DESC] = "自动会为 Nintendo 风格手柄选 Nintendo，其余选 Xbox。\nNintendo 用右侧按键作 A。\nXbox 用下方按键作 A。\nXbox 提示沿用 Nintendo 位置、Xbox "
         "标签。\n\n你重新映射过的按键仍显示游戏原始的提示。",

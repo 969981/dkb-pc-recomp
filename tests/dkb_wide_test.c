@@ -91,8 +91,14 @@ static void configured(const char *text, unsigned w, unsigned h, int enabled) {
     memcpy(&got_h, test_page + 0x104, 4);
     memcpy(&aspect, test_page + 0x108, 4);
     memcpy(&factor, test_page + 0x10c, 4);
-    CHECK(switched == 1 && page_reads == 1);
+    CHECK(switched == 1 && page_reads == 2);   // the Vert+ slot is registered whenever the dkbtall set exists
     CHECK(got_w == w && got_h == h);
+    uint32_t handheld[2];
+    memcpy(handheld, test_page + 0x130, sizeof handheld);
+    CHECK(handheld[0] <= w && handheld[1] <= h && !(handheld[0] & 1) && !(handheld[1] & 1));
+    CHECK(abs((int)(9 * handheld[0]) - (int)(16 * handheld[1])) < 32);
+    if (w >= 1920 && h >= 1080) CHECK(handheld[0] == 1920 && handheld[1] == 1080);
+    else CHECK(handheld[0] == w || handheld[1] == h);
     unsigned output[2];
     CHECK(dkb_wide_output(output) == (w * 9 > h * 16));
     CHECK(output[0] == w && output[1] == h);
@@ -106,9 +112,9 @@ static void configured(const char *text, unsigned w, unsigned h, int enabled) {
     CHECK(fabs((double)w / (1280.0 * hud_x) - (double)h / (720.0 * hud_y)) < 0.000002);
     CHECK(hud_x >= 1.0f && hud_y >= 1.0f && (hud_x == 1.0f || hud_y == 1.0f));
     if (w * 9 >= h * 16) CHECK(hud_y == 1.0f && hud_x == factor);   // 16:9 and wider: what the sites read before
-    // Vert+ only for a taller display: the set on and its host slot registered.
+    // Vert+ only for a taller display: the set on.
     int tall = w * 9 < h * 16;
-    CHECK(tall_switched == tall && host_registered == tall);
+    CHECK(tall_switched == tall && host_registered == 1);   // registered in any case: DKB_FOV uses it too
     if (tall) {
         Cpu c = {0};
         float fovy = 0.6f, got;
@@ -126,7 +132,8 @@ static void configured(const char *text, unsigned w, unsigned h, int enabled) {
     memcpy(&pool, test_page + 0x110, 4);
     CHECK(pool == dkb_wide_pool_bytes(w, h) && pool >= 0xc800000);
     for (size_t i = 0; i < sizeof test_page; i++)
-        if (i < 0x100 || (i >= 0x118 && i < 0x11c) || i >= 0x120) CHECK(test_page[i] == 0xa5);
+        if (i < 0x100 || (i >= 0x118 && i < 0x11c) || (i >= 0x120 && i < 0x130) || i >= 0x138)
+            CHECK(test_page[i] == 0xa5);
 }
 
 static void valid(const char *text, unsigned w, unsigned h) { configured(text, w, h, 1); }
@@ -134,7 +141,7 @@ static void valid(const char *text, unsigned w, unsigned h) { configured(text, w
 static void rejected(const char *text) {
     reset(text);
     dkb_wide_init();
-    CHECK(switched == 0 && page_reads == 0 && tall_switched == 0);
+    CHECK(switched == 0 && page_reads == 1 && tall_switched == 0);
     unsigned output[2];
     CHECK(dkb_wide_output(output) == 0);
     CHECK(output[0] == 2880 && output[1] == 1620);
@@ -305,6 +312,7 @@ int main(void) {
     valid("7680x2160", 7680, 2160);
     valid("1920x1080", 1920, 1080);
     valid("1280x720", 1280, 720);
+    valid("2560x720", 2560, 720);
     valid("640x360", 640, 360);
     valid("960x540", 960, 540);
     configured("1920x1080", 1920, 1080, 0);
@@ -322,13 +330,31 @@ int main(void) {
     reset("3440x1440");
     setting = 0;
     dkb_wide_init();
-    CHECK(switched == 0 && page_reads == 0);
+    CHECK(switched == 0 && page_reads == 1);
     CHECK(dkb_wide_output(NULL) == 0);
     reset("3440x1440");
     set_index = -1;
     dkb_wide_init();
-    CHECK(switched == 1 && page_reads == 0);
+    CHECK(switched == 1 && page_reads == 1);
     CHECK(dkb_wide_output(NULL) == 0);
+    reset("1920x1080");
+    dkb_wide_init();
+    CHECK(tall_switched == 0);
+    CHECK(dkb_wide_fov(130) == 1 && tall_switched == 1);
+    {   // DKB_FOV 130 on a 16:9 display: tan(fovy / 2) times 1.3
+        Cpu c = {0};
+        float fovy = 0.6f, got;
+        uint32_t bits;
+        memcpy(&bits, &fovy, 4);
+        c.v[10] = bits;
+        vert_plus(&c);
+        bits = (uint32_t)c.v[10];
+        memcpy(&got, &bits, 4);
+        CHECK(fabs(tan(0.5 * got) - tan(0.3) * 1.3) < 0.00001);
+    }
+    CHECK(dkb_wide_fov(100) == 1 && tall_switched == 0);
+    tall_index = -1;
+    CHECK(dkb_wide_fov(130) == 0);
     printf("dkb_wide: %u checks, %u failures\n", checks, failures);
     return failures != 0;
 }

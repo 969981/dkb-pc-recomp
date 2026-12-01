@@ -34,9 +34,17 @@ stalls and an opt-in low-spec profile. The [latest release](https://github.com/L
 `.nx` or folders) and updates in place with one click. It also has the setup zip, a Linux AppImage, and a
 macOS preview: [docs/installer.md](docs/installer.md).
 
-On `bananza` for the next release: fewer frame drops while smashing (#582, #588), FSR 3.1 reactive mask
-(`reactive_mask = on`, #594), separate base, update and DLC `.nup` files in setup (#583), steadier pacing on 4-thread
-CPUs and about 0.5 GB less system memory on discrete GPUs.
+On `bananza` for the next release: fewer frame drops while smashing (#582, #588), a field-of-view setting (`fov`, F1
+menu), less ghosting with temporal upscalers through the FSR 3.1 reactive mask and per-object motion vectors (both
+opt-in: `reactive_mask = on`, `objmv = 2`, which now covers characters too; #594, #598, #599, #603, #604),
+separate base, update and DLC `.nup` files in setup (#583), steadier pacing on 4-thread CPUs and about 0.5 GB less
+system memory on discrete GPUs. Opt-in sharpening for FSR 3.1 and AMD's mip bias: `fsr3_sharpness`, `lod_bias =
+amd` (#607). Setup handles `.nx` archives fully (#608, #611, #612), and RenHDrum is at v0.7.0 (#610).
+Handheld mode fits small outputs such as 1280x720 (#549, #622), and audio loops end where the game asks (#616).
+Setup through RecompLauncher passes the update and DLC as named inputs; use v0.90.0-beta.68 or newer (#609).
+On Linux with AMD and Intel GPUs, the shadow storage write-back copies only bytes the GPU changed (#570, #591).
+USB pads that froze the game since 0.5.2, such as an 8BitDo in XInput mode, work again: SDL uses libusb only with a
+Switch 2 controller or GameCube adapter on USB (`pad_libusb`, #627, #631). FSR 3.1 has `fsr3_shading_change` for speckle on fine edges (#630).
 
 New in 0.5.4:
 - RecompLauncher on Windows builds and starts the game (the setup gets its own temporary folder when `TEMP` is missing).

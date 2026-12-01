@@ -150,6 +150,21 @@ def inventory(root, reporter):
     return result
 
 
+def check_romfs_count(layout, game, count, path, reporter):
+    """A RomFS folder with fewer files than the version has is an incomplete extraction (#632: the game then fails to
+    load a resource and crashes); more files are mods or leftovers and only warn. The expected count is the base
+    RomFS with the update applied and without add-ons, which every caller leaves out of `count`. A version file
+    without the count skips the check."""
+    data = json.loads((layout.tools / 'data' / f'expected-{game}.json').read_text(encoding='utf-8'))
+    expected = data.get('romfs_file_count')
+    if expected is None or count == expected:
+        return
+    params = dict(path=str(path), count=count, expected=expected, version=data.get('display_version', game))
+    if count < expected:
+        raise InstallError('dkb.romfs_incomplete', **params)
+    reporter.warning('warn.dkb_romfs_extra', **params)
+
+
 def pack_manifest(folder):
     try:
         m = json.loads((folder / 'index.json').read_text(encoding='utf-8'))
@@ -251,9 +266,9 @@ def translator_identity(layout):
 
 def nup_source(layout, paths, select):
     """What a .nup install takes from the container, from its table of contents alone: the target (by the recorded
-    SHA-256 of main), the ExeFS hashes checked against the target's, and the RomFS file list (path, size, SHA-256) in
-    the format and order inventory() gives for a loose folder. Nothing is decompressed or written. `paths` is one file,
-    or the base, update and add-on content files that together make the container (tools/extract_nup.py Combined)."""
+    SHA-256 of main), the ExeFS hashes checked against the target's, the RomFS file list in inventory() order, and
+    a digest of the packed file lists for the selected add-ons. Nothing is decompressed or written. `paths` is one
+    file, or the base, update and add-on content files that make the container (tools/extract_nup.py Combined)."""
     tool = tool_module(layout, 'extract_nup.py')
     path = ', '.join(map(str, paths))
     try:
@@ -266,7 +281,7 @@ def nup_source(layout, paths, select):
         romfs = tool.packed_entries(tool.merged_entries(container, plan['romfs'], 'romfs'))
         package = plan['exefs']
         version = package.display_version or str(package.version)
-        recorded = lambda name: container.files[exefs[name]][4].hex() if name in exefs else None
+        recorded = lambda name: container.file_identity(exefs[name])[1].hex() if name in exefs else None
         game = next((g for g in TARGETS if (layout.tools / 'data' / f'expected-{g}.json').is_file() and
                      json.loads((layout.tools / 'data' / f'expected-{g}.json').read_text(encoding='utf-8'))
                      ['exefs_sha256']['main'] == recorded('main')), None)
@@ -278,11 +293,29 @@ def nup_source(layout, paths, select):
                 raise InstallError('dkb.exefs_invalid', path=f'{path} (exefs/{name})')
         if any(name.startswith('subsdk') for name in exefs):
             raise InstallError('dkb.update_unsupported')
-        files = [{'path': '/'.join(parts), 'size': container.files[idx][1], 'sha256': container.files[idx][4].hex()}
-                 for parts, idx in romfs]
+
+        def file_list(entries):
+            files = []
+            for parts, idx in entries:
+                size, sha = container.file_identity(idx)
+                files.append({'path': '/'.join(parts), 'size': size, 'sha256': sha.hex()})
+            return files
+
+        files = file_list(romfs)
         if not files:
             raise InstallError('dkb.romfs_empty', path=f'{path} (romfs)')
-        compressed = any(container.files[i][5] for i in (*exefs.values(), *(idx for _, idx in romfs)))
+        compressed = any(container.files[i][5] for i in exefs.values()) or any(container.files[i][5] for _, i in romfs)
+        aoc = []
+        for index, pkg in tool.aoc_packs(container):
+            try:
+                entries = tool.packed_entries(tool.merged_entries(container, [pkg], 'romfs'))
+                fingerprint = digest(file_list(entries))
+                compressed = compressed or any(container.files[i][5] for _, i in entries)
+                aoc.append((index, fingerprint))
+            except (tool.NupError, ValueError):
+                # write_aoc reports and skips unreadable add-ons during extraction.
+                continue
+        aoc_source_sha256 = digest(aoc) if aoc else None
     except tool.NupError as e:
         raise InstallError('dkb.nup_invalid', path=str(path), detail=str(e)) from None
     finally:
@@ -293,7 +326,7 @@ def nup_source(layout, paths, select):
                                capture_output=True, text=True)
         if probe.returncode:
             raise InstallError('dkb.nup_zstd', path=str(path))
-    return game, hashes, files
+    return game, hashes, files, aoc_source_sha256
 
 
 def unsafe_temp_chars(path):
@@ -354,11 +387,12 @@ def preflight(layout, options, dest, temp, rep):
     if dest_source:
         nup_arg = None
         exefs_arg, romfs_arg = dest / 'exefs', dest / 'romfs'
+    aoc_source_sha256 = None
     if nup_arg:
         if source_missing:
             raise InstallError('dkb.need_nup')
         rep.progress('check', 'dkb_base')
-        game, hashes, files = nup_source(layout, nup_arg, select)
+        game, hashes, files, aoc_source_sha256 = nup_source(layout, nup_arg, select)
         inputs, sources = tuple(nup_arg), {'nup': str(nup_arg[0]), 'nup_package': select}
         if len(nup_arg) > 1:   # one file keeps the state it always had
             sources['nup_extra'] = [str(p) for p in nup_arg[1:]]
@@ -431,11 +465,13 @@ def preflight(layout, options, dest, temp, rep):
         ensure_plain(romfs / 'index.json')
         ensure_plain(romfs / 'romfs.bin')
         manifest = pack_manifest(romfs)
+        check_romfs_count(layout, game, len(manifest['files']), romfs, rep)
         files = None
         romfs_id = digest(manifest)
         romfs_size = 0 if dest_source else manifest['romfs_size']   # verified where it is: nothing is copied
     else:
         files = files if nup_arg else inventory(romfs, rep)
+        check_romfs_count(layout, game, len(files), ', '.join(map(str, nup_arg)) if nup_arg else romfs, rep)
         romfs_id = digest(files)
         romfs_size = 0 if in_place else sum(e['size'] + 15 for e in files)   # in place: nothing copied or packed
     missing = [p for p in (layout.clang, layout.ninja, layout.recomp / 'gen.py',
@@ -483,7 +519,8 @@ def preflight(layout, options, dest, temp, rep):
         if proc is None or proc.returncode or not any(line.startswith('10.') for line in proc.stdout.splitlines()):
             raise InstallError('dkb.dotnet_missing')
     return dict(old=old, from_saved_folder=from_saved_folder, game=game, sources=sources, hashes=hashes, files=files,
-                romfs_id=romfs_id, romfs_size=romfs_size, owner=owner, translator=translator, identity=identity,
+                romfs_id=romfs_id, romfs_size=romfs_size, aoc_source_sha256=aoc_source_sha256,
+                owner=owner, translator=translator, identity=identity,
                 dotnet=dotnet, packed=packed, in_place=in_place, dest_source=dest_source,
                 pipeline=digest(*(sha256(Path(__file__).with_name(n)) for n in ('bananza.py', 'runner.py', 'state.py'))))
 
@@ -661,9 +698,9 @@ class Data(Step):
             files = [ctx.info['sources']['nup'], *ctx.info['sources'].get('nup_extra', ())]
             if any(f.lower().endswith('.nx') for f in files):
                 parts.append(sha256(ctx.layout.tools / 'extract_nx.py'))
-            if len(files) > 1:
-                # Add-on content is not in the RomFS list the key already holds, so name every file by name and size.
-                parts.append(sorted((Path(f).name, Path(f).stat().st_size) for f in files))
+            if ctx.info['aoc_source_sha256']:
+                # Add-ons are packed outside the game's RomFS.
+                parts.append(ctx.info['aoc_source_sha256'])
         return digest(*parts)
 
     def current(self, ctx, record):

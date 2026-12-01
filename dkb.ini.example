@@ -212,12 +212,30 @@
 # (docs/dkb-dlss.md): off (the default), on, view (the mask in red over the picture in grey, in place of the picture)
 # or ab (on in the B blocks of DKB_AB only). Takes effect at once.
 # reactive_mask = off
+# While FSR 3.1 upscales (upscaler = fsr3): AMD's RCAS sharpening of its picture before the game's HUD is drawn, 0 (off,
+# the default) to 100 (most). Applies on top of sharpness, which sharpens the finished frame when the window is larger
+# than it. Takes effect at once.
+# fsr3_sharpness = 0
+# While FSR 3.1 upscales (upscaler = fsr3, or fsr4 without AMD's library; experimental): AMD's shading-change scale in
+# whole percent, 100 (the default: AMD's own value, nothing changes) to 0. A lower value keeps FSR 3.1's history where
+# the shading changes, which removes the speckle on fine bright edges: under the Canyon Layer title, 309 changed pixels
+# a frame in a patch of sunlit path at 100, 165 at 50, 27 at 25 and 15 at 10 (FSR 4: 11). At 25 faces ghosted with
+# objmv = 0 and not with objmv = 2, so pair low values with objmv = 2. reactive_mask = on brings the speckle back (897
+# at 25). A fraction such as 0.25 is not a whole number and reads as 100. Takes effect at once and keeps FSR 3.1's
+# history.
+# fsr3_shading_change = 100
 # How the finished picture is scaled to the window, with any upscaler (the menu's Window scaling filter row): fsr1 (the
 # default: AMD FSR 1 where the window is larger than the game's picture, as before, and nothing else), or linear,
 # catmull_rom or lanczos, which also sharpen with Sharpness at any window size and scale the game's own HDR picture
 # (hdr_native) on its PQ code values. A window smaller than the picture is filtered over the pixels each window pixel
 # covers. Takes effect at once.
 # window_filter = fsr1
+# The objects' own motion in the motion vectors of upscaler = dlss, fsr3 and fsr4, for the rigid meshes, terrain and
+# skinned characters that move by themselves, against their smear (issue #580, docs/dkb-dlss.md; experimental): 0, the
+# default, off; 2 on; 1 keeps the objects' transforms without drawing them, 3 also shows the vectors as colours in place
+# of the picture, 4 is a consistency test, ab is 2 with the pass in the B blocks of DKB_AB only. Meshes drawn only
+# blended, particles and objects that moved too far in one frame keep the camera's vectors. Read at start.
+# objmv = 0
 # Bananza only: auto keeps the game's dynamic 3D resolution (usually two thirds of output_res on each side), full draws
 # the 3D scene at output_res (sharper, more GPU cost; no upscaler then, except that on update 3.2.0 upscaler = fsr3,
 # fsr4 or dlss runs at that size as native anti-aliasing, docs/dkb-testing.md), a ratio from 1.0 to 4.0 draws it at
@@ -233,7 +251,9 @@
 # tex_uma_host = 1, tex_vram_pressure = 72, vram_headroom = 0, shadow_rate = 8, cubemap_rate = 6, replay_threads = 2).
 # A key you set here wins over it. Read at start.
 # preset = custom
-# auto chooses mip levels for the upscaled size with a temporal upscaler below full scene resolution. Restart to apply.
+# auto chooses mip levels for the upscaled size with a temporal upscaler below full scene resolution; amd is the rule of
+# AMD's FSR documentation, one stop sharper than auto (log2(render / display) - 1.0), applied with any temporal upscaler
+# as auto is. Restart to apply.
 # lod_bias = off
 # Sharpening of the finished picture, 0 (off) to 100, at any window size, the game resolution's size included, and on the
 # game's own HDR picture too. Takes effect at once.
@@ -277,7 +297,8 @@
 # once.
 # aspect = fit
 # Field of view, in percent of the game's own: 70 to 140, 100 (the default) leaves the camera as it is. Higher shows
-# more of the world around Link. Game version 1.4.3 only. Changes while the game runs take effect at once.
+# more of the world around the character. Bananza (1.0.0 and 3.2.0) and TotK 1.4.3. Changes while the game runs take
+# effect at once.
 # fov = 100
 # Colour adjustment of the picture, HUD included, before it is scaled to the window: brightness (-30 to 30, added in %),
 # contrast and saturation (70 to 150 and 50 to 200 %), gamma (0.8 to 1.2, below 1 brightens dark tones). At 0, 100,
@@ -374,7 +395,7 @@
 # rumble_triggers = 0
 # HD rumble (Switch Pro Controller / Joy-Con): auto uses it on genuine pads, off (the default) sends plain rumble; several third-party Switch Pro pads broke with it (#363, #383).
 # rumble_hd = off
-# Detailed haptics through RenHDrum (DualSense, Switch Pro, Xbox pads) on Windows: auto uses renhdrum.dll when it sits next to dkb.exe (RenHDrum 0.5;
+# Detailed haptics through RenHDrum (DualSense, Switch Pro, Xbox pads) on Windows: auto uses renhdrum.dll when it sits next to dkb.exe (RenHDrum 0.7.0;
 # setup downloads it), off (the default) never loads it. Off by default because it reaches every pad, third-party ones too.
 # It sends HD packets to any 057E:2009 pad regardless of rumble_hd; a third-party Switch Pro pad that drops with rumble_hd = auto will do the same, set renhdrum = off.
 # renhdrum = off
@@ -383,6 +404,11 @@
 # open to pair it with this PC; after that any button reconnects it. Do not pair it in the system's Bluetooth settings.
 # Over USB they work through SDL without this. Takes effect at the next start. docs/controls.md, "Switch 2 controllers".
 # switch2 = 0
+# SDL HIDAPI libusb backend (Windows ships libusb-1.0.dll to wake Switch 2 controllers and Nintendo GameCube adapters
+# over USB without Steam, #496): auto (default) enables it on Windows only when one is already connected at start so
+# libusb enumeration cannot hang XInput controllers such as the 8BitDo Pro 2 (#627); on always enables it (needed to
+# hot-plug a Switch 2 USB controller after the game starts); off never loads libusb. Takes effect at the next start.
+# pad_libusb = auto
 # Two-player mode (Bananza: Pause > Co-op mode > Share controllers, player 2 is Pauline): a second gamepad is player 2
 # while one is connected, and it no longer takes player 1 over when it is plugged in. 0 keeps one controller.
 # coop = 1

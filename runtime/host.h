@@ -375,6 +375,7 @@ void dkb_native_aa_live(void);                             // re-read the Upscal
 // 3.0); 0 for auto or a word that is none of them.
 float dkb_dlss_mode_ratio(const char *mode);
 int dkb_ui_overlay(void);                                  // wider than 16:9, or taller with Vert+
+int dkb_wide_fov(int pct);                                 // DKB_FOV through the Vert+ sites; 0 without them
 int dkb_wide_output(unsigned out[2]);                      // active mode; optional output gets its size or the stock size
 void dkb_wide_upscale_output(unsigned out[2]);             // Bananza: the size the game's upscaler writes
 int res_sizes(unsigned out[2], unsigned scene[2]);         // the output and scene sizes in effect (the game's own
@@ -415,8 +416,7 @@ uint64_t frame_step_ticks(void);                           // game time since th
 int rt_ab(void);
 int rt_knob(const char *name, const char *def);
 #define RT_KNOB_ON(mode) ((mode) == 2 ? rt_ab() : (mode))
-void frame_step_present(uint64_t display_ns, int interval); // nvnQueuePresentTexture: the frame's display time and
-                                                           // present interval (60 Hz ticks)
+void frame_step_present(uint64_t display_ns, uint64_t phase_ns, int interval); // display time, pacer phase, 60 Hz ticks
 // ---- boot (boot.c, main.c)
 typedef struct { const char *exefs, *romfs, *profile; int boot; double seconds; const char *shot, *gpu; } RtConfig;
                                                            // romfs: directory with romfs.bin and index.json;

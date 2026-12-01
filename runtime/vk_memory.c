@@ -936,22 +936,16 @@ int vk_mem_descriptor_key(uint64_t addr, uint64_t size, VkDescKey *out) {
     if (r && r->kind == POOL_IMPORT) {
         *out = (VkDescKey){0, addr};
         ok = 1;
-        if (fast) {
-            int i = (int)(e - pool_index.e);
-            if ((i == 0 || pool_index.maxhi[i - 1] <= e->lo) && (i + 1 == pool_index.n || pool_index.e[i + 1].lo >= e->hi)) {
-                dkey_memo[1] = dkey_memo[0];
-                dkey_memo[0] = (typeof(dkey_memo[0])){__atomic_load_n(&pool_gen, __ATOMIC_RELAXED), e->lo, e->hi, 0, 0};
-            }
+        if (fast && pidx_alone(&pool_index, e)) {
+            dkey_memo[1] = dkey_memo[0];
+            dkey_memo[0] = (typeof(dkey_memo[0])){__atomic_load_n(&pool_gen, __ATOMIC_RELAXED), e->lo, e->hi, 0, 0};
         }
     } else if (r && r->kind == POOL_PHYS) {
         *out = (VkDescKey){r->storage_serial, addr - r->lo};
         ok = 1;
-        if (fast) {
-            int i = (int)(e - pool_index.e);
-            if ((i == 0 || pool_index.maxhi[i - 1] <= e->lo) && (i + 1 == pool_index.n || pool_index.e[i + 1].lo >= e->hi)) {
-                dkey_memo[1] = dkey_memo[0];
-                dkey_memo[0] = (typeof(dkey_memo[0])){__atomic_load_n(&pool_gen, __ATOMIC_RELAXED), e->lo, e->hi, r->storage_serial, r->lo};
-            }
+        if (fast && pidx_alone(&pool_index, e)) {
+            dkey_memo[1] = dkey_memo[0];
+            dkey_memo[0] = (typeof(dkey_memo[0])){__atomic_load_n(&pool_gen, __ATOMIC_RELAXED), e->lo, e->hi, r->storage_serial, r->lo};
         }
     } else if (r && r->kind == POOL_VIRT) {
         uint64_t rel = addr - r->lo, k = rel / NVN_VPOOL_PAGE;
@@ -1036,8 +1030,7 @@ static int resolve_locked(uint64_t addr, uint64_t size, VkMemSpan *out) {
     int st = r && r->kind == POOL_IMPORT && staged_pending(r);
     VkBuffer ib = r && r->kind == POOL_IMPORT && !st ? r->buf : VK_NULL_HANDLE;   // staged_pending: no torn r->buf
     if (r && (r->kind == POOL_IMPORT ? ib != VK_NULL_HANDLE || st : r->kind == POOL_PHYS)) {
-        int i = (int)(e - pool_index.e);
-        if ((i == 0 || pool_index.maxhi[i - 1] <= e->lo) && (i + 1 == pool_index.n || pool_index.e[i + 1].lo >= e->hi)) {
+        if (pidx_alone(&pool_index, e)) {
             // pool_gen is stable here: it changes only under the exclusive lock.
             ResolveHit *h = rhit_add(__atomic_load_n(&pool_gen, __ATOMIC_RELAXED), e->lo, e->hi);
             h->cls = rec_class(r);
@@ -1768,11 +1761,15 @@ static int nspend, cspend;
 static uint64_t s_syncs_done;                     // shadow_lock: vk_mem_shadow_sync calls so far
 // shadow_lock: sorted union of the writes in spend of parts already submitted (noted before the last sync)
 static SRange *sblocked;
-static int nsblocked, csblocked;
+static int nsblocked;
 // shadow_lock: spend[0, spend_merged) are in sblocked; -1 after a removal, which has sblocked built again
 static int spend_merged;
 static int64_t s_live_n, s_live_bytes;            // shadow_lock
 static uint64_t s_syncs, s_copied, s_queries, s_untracked, s_wb_bytes, s_ticks;   // shadow_lock: since the last log
+// shadow_lock: since the last log, the bytes shadow_put compared and its time; the write-back's bytes left out because
+// guest memory already held them (vk_gpu_written_many). s_wb_ticks: that function's time (atomic).
+static uint64_t s_cmp_bytes, s_put_ticks, s_wb_same;
+static volatile int64_t s_wb_ticks;
 
 // The first copy of a pool into its shadow. Its time is page faults on the new buffer's mapping more than memory speed
 // (16 MiB took 27 ms and 693 MiB 245 ms on an RX 7900 XTX with Mesa 26.2), and the game's threads wait for it at a
@@ -1875,11 +1872,37 @@ static int shadow_range_cmp(const void *x, const void *y) {
     return a->lo < b->lo ? -1 : a->lo > b->lo ? 1 : a->hi < b->hi ? -1 : a->hi > b->hi;
 }
 
+// The n ranges at src sorted by lo into a or b (room for n each), which it returns: an LSD radix sort, one pass per byte
+// in which the addresses differ. Ranges with equal lo keep their order. On the island of #591 (3.2.0, DKB_SHADOW=1 on
+// Windows) the full rebuild below sorts about 1,500 pending writes 4 or 5 times a frame: with qsort and
+// shadow_range_cmp the union's updates took 0.78 ms a frame of the replay thread's 3.2 ms of shadow syncs, now 0.24.
+static SRange *shadow_range_sort(const SRange *src, int n, SRange *a, SRange *b) {
+    uint64_t any = 0, all = ~0ull;
+    for (int i = 0; i < n; i++) any |= src[i].lo, all &= src[i].lo;
+    const SRange *in = src;
+    SRange *out = a;
+    for (int shift = 0; shift < 64; shift += 8) {
+        if (!(((any ^ all) >> shift) & 0xff)) continue;   // every lo has the same byte here
+        int at[256] = {0};
+        for (int i = 0; i < n; i++) at[(in[i].lo >> shift) & 0xff]++;
+        for (int i = 0, sum = 0; i < 256; i++) {
+            int c = at[i];
+            at[i] = sum, sum += c;
+        }
+        for (int i = 0; i < n; i++) out[at[(in[i].lo >> shift) & 0xff]++] = in[i];
+        in = out, out = out == a ? b : a;
+    }
+    if (in == src && n) memcpy(a, src, (size_t)n * sizeof *src);
+    return in == src ? a : (SRange *)in;
+}
+
 // shadow_lock held: the writeback list changes independently of the CPU's dirty-page queries. Build the union of its
 // submitted writes once per change, so each copied range searches by address rather than scanning thousands of pending
 // writes. spend keeps the order the writes were noted in, so the writes of the part about to be submitted (noted since
 // the last sync) are its tail, and the union covers spend[0, p) before them.
 static void shadow_blocked_update(void) {
+    static SRange *storage[2];   // under shadow_lock; full sorts use both, merges write to the inactive buffer
+    static int capacity[2];
     int p = nspend;
     while (p && spend[p - 1].sync == s_syncs_done) p--;
     if (spend_merged == p) return;
@@ -1888,30 +1911,35 @@ static void shadow_blocked_update(void) {
     // draw's addition was the largest runtime function of the replaying thread in a layer with about 14,000 ranges
     // pending.
     if (spend_merged >= 0 && spend_merged <= p && p - spend_merged < p / 4) {
-        static SRange *add, *out;   // shadow_lock
-        static int cadd, cout;
+        static SRange *add;
+        static int cadd;
         int k = p - spend_merged;
         while (cadd < k) grow((void **)&add, &cadd, sizeof *add);
-        while (cout < nsblocked + k) grow((void **)&out, &cout, sizeof *out);
         memcpy(add, spend + spend_merged, (size_t)k * sizeof *add);
         qsort(add, (size_t)k, sizeof *add, shadow_range_cmp);
+        int dst = sblocked == storage[0] ? 1 : 0;
+        SRange *out = storage[dst];
+        int cap = capacity[dst];
+        // Many input ranges may coalesce. Only a full sort needs room for every pending write.
         int n = 0;
         for (int i = 0, j = 0; i < nsblocked || j < k;) {
             SRange r = j == k || (i < nsblocked && sblocked[i].lo <= add[j].lo) ? sblocked[i++] : add[j++];
             if (n && r.lo <= out[n - 1].hi) {
                 if (r.hi > out[n - 1].hi) out[n - 1].hi = r.hi;
-            } else out[n++] = r;
+            } else {
+                if (n == cap) grow((void **)&out, &cap, sizeof *out);
+                out[n++] = r;
+            }
         }
-        while (csblocked < n) grow((void **)&sblocked, &csblocked, sizeof *sblocked);
-        memcpy(sblocked, out, (size_t)n * sizeof *out);
+        storage[dst] = out;
+        capacity[dst] = cap;
+        sblocked = out;
         nsblocked = n, spend_merged = p;
         return;
     }
-    while (csblocked < p) grow((void **)&sblocked, &csblocked, sizeof *sblocked);
-    if (p) {
-        memcpy(sblocked, spend, (size_t)p * sizeof *spend);
-        qsort(sblocked, (size_t)p, sizeof *sblocked, shadow_range_cmp);
-    }
+    for (int i = 0; i < 2; i++)
+        while (capacity[i] < p) grow((void **)&storage[i], &capacity[i], sizeof *sblocked);
+    sblocked = shadow_range_sort(spend, p, storage[0], storage[1]);
     nsblocked = 0;
     for (int i = 0; i < p; i++) {
         SRange r = sblocked[i];
@@ -1932,9 +1960,12 @@ static void shadow_put(PoolRec *r, uint64_t a, uint64_t b) {
     static int cmp = -1;
     if (cmp < 0) cmp = rt_knob("SHADOW_CMP", "1");
     uint8_t *d = r->smap + (a - r->import_lo);
+    uint64_t t0 = qpc();
+    s_cmp_bytes += b - a;
     if (!RT_KNOB_ON(cmp)) {
         memcpy(d, (const void *)(uintptr_t)a, b - a);
         s_copied += b - a;
+        s_put_ticks += qpc() - t0;
         return;
     }
     for (uint64_t x = a; x < b;) {
@@ -1945,6 +1976,7 @@ static void shadow_put(PoolRec *r, uint64_t a, uint64_t b) {
         }
         x = e;
     }
+    s_put_ticks += qpc() - t0;
 }
 
 // shadow_lock held: copy guest [a, b) except for bytes a submitted part's pending GPU write will replace at its fence.
@@ -2333,6 +2365,10 @@ void vk_gpu_written_many(const VkGpuWrite *in, int n) {
         for (int i = 0; i < n; i++) vk_gpu_written_into(in[i].addr, in[i].size & ~VK_WB_LAZY, in[i].buf);
         return;
     }
+    static int same_mode = -1;
+    if (same_mode < 0) same_mode = rt_knob("WB_SAME", "1");
+    int same = RT_KNOB_ON(same_mode);
+    uint64_t t_start = qpc();
     int lazy = wb_lazy_on();
     uint64_t (*w)[3] = malloc((size_t)n * sizeof *w);   // {lo, hi, lazy}
     uint8_t *gone = calloc((size_t)n, 1);
@@ -2352,20 +2388,25 @@ void vk_gpu_written_many(const VkGpuWrite *in, int n) {
     pool_lock_shared();
     plat_mutex_lock(&shadow_lock);
     // Which bytes are copied now (cp) and which pages are sealed (seal, ascending as w is).
-    PoolRec *r = NULL;
+    const pidx_ent *entry = NULL;
+    uintptr_t cached_hi = 0;
     uint32_t now = lazy ? (uint32_t)plat_now_ms() : 0;
     if (lazy) plat_mutex_lock(&wb_lock);
     for (int i = 0; i < m; i++) {
         uint64_t a = w[i][0], b = w[i][1];
-        if (!r || a < r->import_lo || b > r->import_hi) {   // sorted: the last pool usually holds the next range
-            const pidx_ent *e = pidx_find(&pool_index, a, b - a);
-            r = e ? e->buf : NULL;
+        // A shadow can include part of a neighbour's page. Cache the index entry's exact guest range only if
+        // no other pool overlaps it, so another range can never pick a different backing inside those bounds.
+        if (!entry || a < entry->lo || b > cached_hi) {
+            entry = pidx_find(&pool_index, a, b - a);
+            cached_hi = entry && pidx_alone(&pool_index, entry) ? entry->hi : 0;
         }
+        const PoolRec *r = entry ? entry->buf : NULL;
         if (!r || !r->smap || a < r->import_lo || b > r->import_hi) continue;
         const uint8_t *src = r->smap + (a - r->import_lo);
         if (!w[i][2]) {
             if (ncp == ccp) grow((void **)&cp, &ccp, sizeof *cp);
             cp[ncp++] = (WbCopy){a, b, src};
+            w[i][2] = 3;   // every byte in cp: stamped below by the pages its copies changed
             continue;
         }
         // (a range over more than two regions is not kept: it has no single pair of counts)
@@ -2438,6 +2479,33 @@ void vk_gpu_written_many(const VkGpuWrite *in, int n) {
         }
         plat_mutex_unlock(&wb_lock);
     }
+    // Most of what a frame writes back is bytes guest memory already holds: a shader's storage write is noted over its
+    // whole binding (vk_mem_gpu_pending), and the game's compute passes rewrite the same values in most of it every
+    // frame (about 20 MiB a frame on the island of #591, where the differential mirror write-back without the shadow
+    // storage copies under 1 MiB). Copied anyway, those pages came back as written: the stamps below and the write
+    // watch's report of the copy made the next shadow sync compare all of them again (shadow_put) and the VRAM mirrors
+    // upload them again, about 21 MiB a frame. So each page of a copy is compared first and only the pages that differ
+    // are thawed, copied and stamped. A page that matches is left alone: guest memory does not change, and a CPU write
+    // to it at any time is the write watch's to report, as without this. DKB_WB_SAME=0 copies every byte as before.
+    WbCopy *chg = NULL;
+    int nchg = 0, cchg = 0;
+    if (same) {
+        for (int i = 0; i < ncp; i++)
+            for (uint64_t x = cp[i].lo; x < cp[i].hi;) {
+                uint64_t e = (x | 0xfff) + 1 < cp[i].hi ? (x | 0xfff) + 1 : cp[i].hi;
+                const uint8_t *src = cp[i].src + (x - cp[i].lo);
+                if (!memcmp((const void *)(uintptr_t)x, src, (size_t)(e - x))) s_wb_same += e - x;
+                else {
+                    if (nchg == cchg) grow((void **)&chg, &cchg, sizeof *chg);
+                    chg[nchg++] = (WbCopy){x, e, src};
+                }
+                x = e;
+            }
+        free(cp);
+        cp = chg, ncp = nchg;
+        // By page within each range, and ranges overlap (bindings nest): sorted again for the thaw runs below.
+        qsort(cp, (size_t)ncp, sizeof *cp, wb_cmp);
+    }
     // The copies: neighbours and pieces on one page become one thaw and one prewrite. A sealed page among them (a
     // piece that is not lazy on a page another range sealed) is opened by mem_thaw's hook.
     for (int i = 0; i < ncp;) {
@@ -2479,7 +2547,7 @@ void vk_gpu_written_many(const VkGpuWrite *in, int n) {
     // it, and that read copied everything owed to it back at once: where the same buffers are rewritten every frame,
     // the lazy write-back then copied as much as the copy at the fence, by faults.
     for (int i = 0; i < m; i++) {
-        if (nvn_gpu_only(w[i][0]) || w[i][2] == 2) continue;
+        if (nvn_gpu_only(w[i][0]) || w[i][2] == 2 || (same && w[i][2] == 3)) continue;
         for (uint64_t a = w[i][0] & ~0xfffull, hi = (w[i][1] + 0xfff) & ~0xfffull; a < hi;
              a += 1ull << GEN_PAGE_SHIFT) {
             if (nowed && bsearch(&a, owed, (size_t)nowed, sizeof *owed, u64_cmp)) continue;
@@ -2487,12 +2555,20 @@ void vk_gpu_written_many(const VkGpuWrite *in, int n) {
             cpu_written_set_page(a);
         }
     }
+    // With the compare, the ranges wholly in cp are stamped by the pages it copied (chg).
+    for (int i = 0; same && i < nchg; i++) {
+        uint64_t a = chg[i].lo & ~0xfffull;
+        if (nvn_gpu_only(a) || (nowed && bsearch(&a, owed, (size_t)nowed, sizeof *owed, u64_cmp))) continue;
+        stamp_page(a, g);
+        cpu_written_set_page(a);
+    }
     plat_mutex_unlock(&gen_lock);
     free(seal);
     free(owed);
     free(cp);
     free(gone);
     free(w);
+    __atomic_add_fetch(&s_wb_ticks, (int64_t)(qpc() - t_start), __ATOMIC_RELAXED);
 }
 
 // As vk_gpu_written, for a write the GPU made into buffer buf. When buf is the VRAM mirror of the pool holding the range,
@@ -2541,11 +2617,14 @@ static void shadow_log(uint64_t frame) {
     if (!shadow_on) return;
     plat_mutex_lock(&shadow_lock);
     rt_log("mem: shadow at frame %llu: %lld pools %.1f MiB; since the last: %llu pool syncs, %llu queries, %.1f MiB "
-           "copied in (%llu untracked), %.1f MiB written back, %.2f ms, %d GPU writes pending",
+           "copied in (%llu untracked), %.1f MiB written back, %.2f ms, %d GPU writes pending; %.1f MiB compared in "
+           "%.2f ms, write-back %.2f ms, %.1f MiB already in guest memory",
            (unsigned long long)frame, (long long)s_live_n, s_live_bytes / 1048576.0, (unsigned long long)s_syncs,
            (unsigned long long)s_queries, s_copied / 1048576.0, (unsigned long long)s_untracked, s_wb_bytes / 1048576.0,
-           qpc_ms(s_ticks), nspend);
+           qpc_ms(s_ticks), nspend, s_cmp_bytes / 1048576.0, qpc_ms(s_put_ticks),
+           qpc_ms((uint64_t)__atomic_exchange_n(&s_wb_ticks, 0, __ATOMIC_RELAXED)), s_wb_same / 1048576.0);
     s_syncs = s_queries = s_copied = s_untracked = s_wb_bytes = s_ticks = 0;
+    s_cmp_bytes = s_put_ticks = s_wb_same = 0;
     plat_mutex_unlock(&shadow_lock);
     if (wb_on > 0) {
         plat_mutex_lock(&wb_lock);
@@ -6355,8 +6434,7 @@ static void mirror_create(PoolRec *r, BigMirror *fill) {
     pool_lock_shared();
     int i = pidx_upper(&pool_index, r->lo) - 1;
     while (i >= 0 && pool_index.e[i].buf != r) i--;
-    int alone = i >= 0 && (i == 0 || pool_index.maxhi[i - 1] <= pool_index.e[i].lo) &&
-                (i + 1 == pool_index.n || pool_index.e[i + 1].lo >= pool_index.e[i].hi);
+    int alone = i >= 0 && pidx_alone(&pool_index, &pool_index.e[i]);
     // A staged mirror's GPU-owned bytes are protected, fetched and dropped by 4 KiB page, with the page given to the
     // one pool whose import range holds it (staged_fetch): no other pool may reach into its pages. NVN pools are 4 KiB
     // aligned and sized, so this holds unless the import alignment is coarser than a page.
