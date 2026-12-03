@@ -38,8 +38,10 @@ extern "C" {
 #include "cfg.h"
 #include "input.h"
 #include "input_map.h"
+#include "mods.h"
 #include "perfmon.h"
 #include "platform/platform.h"
+#include "report.h"
 #include "sysinfo.h"
 #include "ov.h"
 #include "ui/menu.h"
@@ -444,7 +446,7 @@ extern "C" void menu_vk_release(void) {
 // DKB_MENU_TEST_SET=<frame>:<key>=<value>[,<key>=<value>...][;<frame>:...]: cfg_set of each key (DKB_ prefix
 // optional) at that presented frame; changes live settings with no input, menu open or not. dkb.ini is written only by
 // the pseudo-key SAVE=1 (cfg_save, as a row change does; a failed write shows the menu's save note).
-enum { TAB_DISPLAY, TAB_GRAPHICS, TAB_GAME, TAB_SOUND, TAB_CONTROLS, TAB_AMIIBO, TAB_MENU, TAB_ADVANCED, TAB_COUNT };
+enum { TAB_DISPLAY, TAB_GRAPHICS, TAB_GAME, TAB_SOUND, TAB_CONTROLS, TAB_AMIIBO, TAB_MODS, TAB_MENU, TAB_ADVANCED, TAB_DEBUG, TAB_COUNT };
 enum { TEST_PAGE_FRAMES = 30, TEST_SETS = 16 };
 struct TestSet { uint64_t frame; char key[64], value[64]; };
 static struct {
@@ -904,7 +906,7 @@ static bool settings_section(UiTextId title, const char *id, bool first = false)
 }
 
 static void row_dkb_preset(void) {
-    if (!strcmp(cfg_device_profile(), "deck")) {
+    if (strcmp(cfg_device_profile(), "desktop")) {   // any handheld profile (cfg.c PROFILES)
         opt_disable_next(UI_MENU_PRESET_DECK_ACTIVE);
         opt_button("DKB_PRESET", UI_MENU_PRESET, UI_MENU_PRESET_DECK_DESC);
         return;
@@ -1295,7 +1297,7 @@ static const char *action_value(const ActionNote &a, UiTextId done_text) {
 static void action_done(ActionNote &a, bool ok) { a = {plat_now_ns() + 3000000000ull, ok ? 1 : -1}; }
 
 static void tab_advanced(float scale) {
-    static ActionNote copy_note, log_note;
+    static ActionNote copy_note, log_note, report_note;
     opt_begin("##advanced", scale);
     opt_text(UI_MENU_ADV_WARNING, true);
 
@@ -1376,6 +1378,18 @@ static void tab_advanced(float scale) {
                    action_value(copy_note, UI_MENU_COPY_INFO_DONE))) {
         static char text[16384];
         action_done(copy_note, sysinfo_text(text, sizeof text) > 0 && plat_clipboard_set(text));
+    }
+    if (opt_button("##save_report", UI_MENU_SAVE_REPORT, UI_MENU_SAVE_REPORT_DESC,
+                   action_value(report_note, UI_MENU_SAVE_REPORT_DONE))) {
+        char zip[600], dir[600];
+        bool ok = report_save(zip, sizeof zip);
+        if (ok) {   // the folder with the zip
+            snprintf(dir, sizeof dir, "%s", zip);
+            char *s = strrchr(dir, '/');
+            if (s) *s = 0;
+            ok = open_folder(dir);
+        }
+        action_done(report_note, ok);
     }
     bool ask = opt_button("##reset", UI_MENU_RESET, UI_MENU_RESET_DESC);
     opt_end();
@@ -1473,9 +1487,125 @@ static void header_dk(float scale, const char *version) {
     ImGui::Dummy(ImVec2(w, hh));
 }
 
+// ---- the Mods tab (mods.c): one row per mod in priority order. A or a click switches it on or off; left and right (the
+// row's arrows) move it up or down. The scan is read again each time the tab is entered and after each change; dkb.ini
+// gets mods_order and mods_disabled, which the next start reads.
+struct ModRow { char id[300], title[220], note[500], body[1000]; };
+enum { MODS_MAX = 256 };
+static ModList g_mods;
+static ModRow g_mod_rows[MODS_MAX];
+static bool g_mods_stale = true, g_mods_on;
+static int g_mods_frame = -10;
+
+static void mods_text_add(char *dst, size_t cap, const char *piece) {
+    size_t n = strlen(dst);
+    snprintf(dst + n, cap - n, "%s%s", n ? "  |  " : "", piece);
+}
+
+static void mods_rescan(void) {
+    mods_free(&g_mods);
+    g_mods_on = romfs_mods_scan(&g_mods, 0) != 0;
+    for (size_t i = 0; i < g_mods.n && i < MODS_MAX; i++) {
+        const Mod &m = g_mods.mod[i];
+        ModRow &r = g_mod_rows[i];
+        char piece[300];
+        snprintf(r.id, sizeof r.id, "##mod:%s", m.folder);
+        snprintf(r.title, sizeof r.title, "%u. %s", (unsigned)i + 1, m.loose ? menu_text(UI_MENU_MODS_LOOSE) : m.name);
+        r.note[0] = 0;
+        if (m.author[0]) snprintf(piece, sizeof piece, menu_text(UI_MENU_MODS_BY), m.author), mods_text_add(r.note, sizeof r.note, piece);
+        if (m.version[0]) mods_text_add(r.note, sizeof r.note, m.version);
+        snprintf(piece, sizeof piece, menu_text(UI_MENU_MODS_FILES), (unsigned)m.files);
+        mods_text_add(r.note, sizeof r.note, piece);
+        if (m.overridden) {
+            snprintf(piece, sizeof piece, menu_text(UI_MENU_MODS_OVERRIDDEN), (unsigned)m.overridden);
+            mods_text_add(r.note, sizeof r.note, piece);
+        }
+        if (m.has_exefs) mods_text_add(r.note, sizeof r.note, menu_text(UI_MENU_MODS_PATCHES));
+        snprintf(r.body, sizeof r.body, "%s%s", m.description, m.description[0] ? "\n\n" : "");
+        size_t n = strlen(r.body);
+        snprintf(r.body + n, sizeof r.body - n, menu_text(UI_MENU_MODS_DETAIL), (unsigned)m.replace, (unsigned)m.add,
+                 m.loose ? "mods" : m.folder, m.layout);
+    }
+    g_mods_stale = false;
+}
+
+// Writes dkb.ini's mods_order (every mod folder in the order shown, the loose mod apart) and mods_disabled.
+static void mods_write(int flip, int swap_with) {
+    char order[4096] = "", off[4096] = "";
+    int idx[MODS_MAX], n = 0;
+    for (size_t i = 0; i < g_mods.n && i < MODS_MAX; i++)
+        if (!g_mods.mod[i].loose) idx[n++] = (int)i;
+    if (swap_with >= 0) {
+        int a = flip, b = swap_with;   // positions in idx
+        int t = idx[a];
+        idx[a] = idx[b];
+        idx[b] = t;
+    }
+    for (int k = 0; k < n; k++) {
+        const Mod &m = g_mods.mod[idx[k]];
+        bool on = m.enabled;
+        if (swap_with < 0 && idx[k] == flip) on = !on;
+        snprintf(order + strlen(order), sizeof order - strlen(order), "%s%s", *order ? "," : "", m.folder);
+        if (!on) snprintf(off + strlen(off), sizeof off - strlen(off), "%s%s", *off ? "," : "", m.folder);
+    }
+    const char *keys[2] = {"DKB_MODS_ORDER", "DKB_MODS_DISABLED"}, *vals[2] = {order, off};
+    for (int k = 0; k < 2; k++) {
+        if (*vals[k]) cfg_set(keys[k], vals[k]);
+        else cfg_reset(&keys[k], 1);
+    }
+    opt_save_soon();
+    g_mods_stale = true;
+}
+
+static void tab_mods(float scale) {
+    static ActionNote open_note;
+    int frame = ImGui::GetFrameCount();
+    if (frame != g_mods_frame + 1) g_mods_stale = true;   // entered the tab
+    g_mods_frame = frame;
+    if (g_mods_stale) mods_rescan();
+    opt_begin("##mods", scale);
+    opt_text(g_mods_on ? UI_MENU_MODS_NOTE : UI_MENU_MODS_OFF, !g_mods_on);
+    if (g_mods_on && !g_mods.n) opt_text(UI_MENU_MODS_EMPTY);
+    for (size_t i = 0; i < g_mods.n && i < MODS_MAX; i++) {
+        const Mod &m = g_mods.mod[i];
+        ModRow &r = g_mod_rows[i];
+        int step = opt_text_row(r.id, r.title, r.note, r.body, m.enabled);
+        if (m.loose || !step) continue;
+        int pos = 0;   // among the folders: the loose mod is last and never moves
+        for (size_t k = 0; k < i; k++) pos += !g_mods.mod[k].loose;
+        int count = 0;
+        for (size_t k = 0; k < g_mods.n; k++) count += !g_mods.mod[k].loose;
+        if (step == 2) {
+            mods_write((int)i, -1);
+            opt_focus_key(r.id);
+        } else if (step == -1 && pos > 0) {   // up: higher priority
+            mods_write(pos, pos - 1);
+            opt_focus_key(r.id);
+        } else if (step == 1 && pos + 1 < count) {
+            mods_write(pos, pos + 1);
+            opt_focus_key(r.id);
+        }
+    }
+    if (g_mods_on &&
+        opt_button("##mods_open", UI_MENU_MODS_OPEN, UI_MENU_MODS_OPEN_DESC, action_value(open_note, UI_MENU_OPEN_LOG))) {
+        char dir[1024];
+        bool ok = romfs_mods_dir(dir, sizeof dir);
+        if (ok) {
+            plat_file_mkdir_p(dir);
+            ok = open_folder(dir);
+        }
+        if (!ok) action_done(open_note, false);
+    }
+    opt_end();
+}
+
 static const UiTextId kTabNames[TAB_COUNT] = {UI_MENU_TAB_DISPLAY, UI_MENU_TAB_GRAPHICS, UI_MENU_TAB_GAME, UI_MENU_TAB_SOUND,
-                                              UI_MENU_TAB_CONTROLS, UI_MENU_TAB_AMIIBO, UI_MENU_TAB_MENU,
-                                              UI_MENU_TAB_ADVANCED};
+                                              UI_MENU_TAB_CONTROLS, UI_MENU_TAB_AMIIBO, UI_MENU_TAB_MODS, UI_MENU_TAB_MENU,
+                                              UI_MENU_TAB_ADVANCED, UI_MENU_TAB_DEBUG};
+static void tab_debug(float scale, const MenuTarget &target);
+static void debug_perf_release(bool shown);
+// The Debug tab is the last one and exists only with debug_menu = 1 (DKB_DEBUG_MENU).
+static int tab_count(void) { return cfg_bool("DKB_DEBUG_MENU") ? TAB_COUNT : TAB_COUNT - 1; }
 static int g_tab;               // the tab shown
 static int g_tab_request = -1;  // select this tab at the next layout; -1 none
 static int g_focus_page = -1;   // this tab's first row takes the cursor once it is shown; -1 none
@@ -1505,13 +1635,13 @@ static void layout_menu(const MenuTarget &target, float scale, bool had_popup) {
              : ImGui::IsKeyPressed(ImGuiKey_GamepadR1, false) || ImGui::IsKeyPressed(ImGuiKey_E, false) ? 1
              : ImGui::IsKeyPressed(ImGuiKey_GamepadL1, false) || ImGui::IsKeyPressed(ImGuiKey_Q, false) ? -1
                                                                                                          : 0;
-    if (step) g_tab_request = (g_tab + step + TAB_COUNT) % TAB_COUNT;
+    if (step) g_tab_request = (g_tab + step + tab_count()) % tab_count();
     if (g_tab_request >= 0) g_focus_page = g_tab_request;   // the new page's first row takes the cursor
 
     const ImGuiStyle &st = ImGui::GetStyle();
     float bottom = ImGui::GetFrameHeight() + st.ItemSpacing.y * 2;
     if (ImGui::BeginTabBar("##tabs", ImGuiTabBarFlags_NoTabListScrollingButtons)) {
-        for (int k = 0; k < TAB_COUNT; k++) {
+        for (int k = 0; k < tab_count(); k++) {
             char label[128];
             snprintf(label, sizeof label, "  %s  ###tab%d", menu_text(kTabNames[k]), k);   // the id stays per language
             if (!ImGui::BeginTabItem(label, nullptr, g_tab_request == k ? ImGuiTabItemFlags_SetSelected : 0)) continue;
@@ -1538,8 +1668,10 @@ static void layout_menu(const MenuTarget &target, float scale, bool had_popup) {
             case TAB_SOUND: tab_sound(scale); break;
             case TAB_CONTROLS: tab_controls(scale); break;
             case TAB_AMIIBO: tab_amiibo(scale); break;
+            case TAB_MODS: tab_mods(scale); break;
             case TAB_MENU: tab_menu(scale); break;
             case TAB_ADVANCED: tab_advanced(scale); break;
+            case TAB_DEBUG: tab_debug(scale, target); break;
             }
             ImGui::EndTabItem();
         }
@@ -1638,6 +1770,7 @@ static double fg_made_rate(uint64_t now) {
 }
 
 static void perf_tick(uint64_t now, const MenuTarget *t) {
+    debug_perf_release(g_open.load(std::memory_order_relaxed) && g_tab == TAB_DEBUG && cfg_bool("DKB_DEBUG_MENU"));
     if (cfg_version() != g_perf_ver) {
         g_perf_ver = cfg_version();
         int m = perf_mode_of(cfg_value("DKB_PERF_OVERLAY"));
@@ -1667,6 +1800,107 @@ static void perf_tick(uint64_t now, const MenuTarget *t) {
         }
     }
     g_perf_last_ns = now;
+}
+
+// ---- the Debug tab (DKB_DEBUG_MENU=1, for testers a developer asked): live numbers from what the runtime already
+// measures (perfmon.c's snapshot, perf.c, vk_pipeline.c, kernel.c's stall watchdog), the debug switches that exist as
+// environment variables or dkb.ini keys, and the bug report and log folder buttons. The numbers need the performance
+// counters, so while the tab is shown they are on as in the overlay's full mode (g_dbg_forced); debug_perf_release,
+// called every frame from perf_tick's caller, puts the overlay's own mode back once the tab is left or the menu closed.
+static bool g_dbg_forced;
+
+static void debug_perf_release(bool shown) {
+    if (g_dbg_forced && !shown) {
+        g_dbg_forced = false;
+        perfmon_mode(g_perf_mode == 4 ? 1 : g_perf_mode);
+    }
+}
+
+static void tab_debug(float scale, const MenuTarget &target) {
+    static ActionNote log_note, report_note;
+    if (!g_dbg_forced && g_perf_mode != 2 && g_perf_mode != 3) {
+        g_dbg_forced = true;
+        perf_gpu_once(&target);   // the device's memory size for the VRAM row
+        perfmon_mode(2);
+    }
+    static int mods_frame = -10, mods_active = -1;
+    int frame = ImGui::GetFrameCount();
+    if (frame != mods_frame + 1) {   // entered the tab: the scan reads the disk, so not on every frame
+        ModList l = {};
+        mods_active = romfs_mods_scan(&l, 0) ? 0 : -1;   // -1: mods are off
+        for (size_t i = 0; i < l.n; i++) mods_active += l.mod[i].enabled != 0;
+        mods_free(&l);
+    }
+    mods_frame = frame;
+
+    PerfStats s;
+    perfmon_snapshot(&s);
+    uint64_t draws;
+    int64_t built;
+    perf_debug_totals(&draws, &built);
+    static uint64_t prev_draws, prev_ns;
+    static double draws_per_s;
+    uint64_t now = plat_now_ns();
+    if (!prev_ns || now - prev_ns > 2000000000ull) prev_draws = draws, prev_ns = now, draws_per_s = 0;
+    else if (now - prev_ns >= 500000000ull)
+        draws_per_s = (double)(draws - prev_draws) * 1e9 / (double)(now - prev_ns), prev_draws = draws, prev_ns = now;
+
+    opt_begin("##debug", scale);
+    opt_text(UI_MENU_DBG_NOTE, true);
+    opt_group(UI_MENU_DBG_GROUP_LIVE);
+    char v[96];
+    snprintf(v, sizeof v, menu_text(UI_MENU_OV_FPS), s.fps);
+    opt_button("##dbg_fps", UI_MENU_DBG_FPS, UI_MENU_DBG_COUNTER_DESC, v);
+    snprintf(v, sizeof v, menu_text(UI_MENU_OV_FRAME_MS), s.frame_ms_avg);
+    opt_button("##dbg_frame", UI_MENU_DBG_FRAME, UI_MENU_DBG_COUNTER_DESC, v);
+    snprintf(v, sizeof v, menu_text(UI_MENU_OV_FRAME_MS), s.replay_ms);
+    opt_button("##dbg_replay", UI_MENU_DBG_REPLAY, UI_MENU_DBG_COUNTER_DESC, v);
+    snprintf(v, sizeof v, "%.0f", s.fps > 0 ? draws_per_s / s.fps : 0.0);
+    opt_button("##dbg_draws", UI_MENU_DBG_DRAWS, UI_MENU_DBG_COUNTER_DESC, v);
+    snprintf(v, sizeof v, "%lld", (long long)built);
+    opt_button("##dbg_built", UI_MENU_DBG_PIPES_BUILT, UI_MENU_DBG_PIPES_DESC, v);
+    snprintf(v, sizeof v, "%u", (unsigned)vk_pipeline_inflight());
+    opt_button("##dbg_queued", UI_MENU_DBG_PIPES_QUEUED, UI_MENU_DBG_COUNTER_DESC, v);
+    if (s.vram_used_mb >= 0 && s.vram_total_mb > 0) snprintf(v, sizeof v, "%.0f / %.0f MiB", s.vram_used_mb, s.vram_total_mb);
+    else snprintf(v, sizeof v, "%s", menu_text(UI_MENU_OV_NONE));
+    opt_button("##dbg_vram", UI_MENU_OV_VRAM, UI_MENU_DBG_COUNTER_DESC, v);
+    snprintf(v, sizeof v, "%u", (unsigned)kern_stall_count());
+    opt_button("##dbg_stalls", UI_MENU_DBG_STALLS, UI_MENU_DBG_STALLS_DESC, v);
+    opt_button("##dbg_profile", UI_MENU_DBG_PROFILE, UI_MENU_DBG_COUNTER_DESC, cfg_device_profile());
+    if (mods_active >= 0) snprintf(v, sizeof v, "%d", mods_active);
+    else snprintf(v, sizeof v, "%s", menu_text(UI_MENU_OFF));
+    opt_button("##dbg_mods", UI_MENU_DBG_MODS, UI_MENU_DBG_COUNTER_DESC, v);
+    snprintf(v, sizeof v, "%s (%s)", rt_game_display, rt_game_target);
+    opt_button("##dbg_build", UI_MENU_DBG_BUILD, UI_MENU_DBG_COUNTER_DESC, v);
+
+    opt_group(UI_MENU_DBG_GROUP_SWITCHES);
+    static const UiTextId vsf[] = {UI_MENU_OFF, UI_MENU_ON, UI_MENU_DBG_FIX_VS_FAULT_ALL};   // 0|1|all
+    opt_choice("DKB_FIX_VS_FAULT", UI_MENU_DBG_FIX_VS_FAULT, vsf, 3, UI_MENU_DBG_FIX_VS_FAULT_DESC);
+    if (!validation_layer_present() && !cfg_bool("DKB_VK_VALIDATION")) opt_disable_next(UI_MENU_VK_VALIDATION_MISSING);
+    opt_toggle("DKB_VK_VALIDATION", UI_MENU_VK_VALIDATION, UI_MENU_VK_VALIDATION_DESC);
+    opt_slider("DKB_STALL_DUMP", UI_MENU_DBG_STALL_DUMP, 0, 60, UI_MENU_DBG_STALL_DUMP_DESC, 1, "%.0f s");
+    row_set_or_not("DKB_TRACE", UI_MENU_TRACE, UI_MENU_TRACE_DESC, "perf");
+    opt_toggle("DKB_FLIGHT", UI_MENU_FLIGHT, UI_MENU_FLIGHT_DESC);
+
+    opt_group(UI_MENU_DBG_GROUP_ACTIONS);
+    if (opt_button("##dbg_report", UI_MENU_SAVE_REPORT, UI_MENU_SAVE_REPORT_DESC,
+                   action_value(report_note, UI_MENU_SAVE_REPORT_DONE))) {
+        char zip[600], dir[600];
+        bool ok = report_save(zip, sizeof zip);
+        if (ok) {
+            snprintf(dir, sizeof dir, "%s", zip);
+            char *sl = strrchr(dir, '/');
+            if (sl) *sl = 0;
+            ok = open_folder(dir);
+        }
+        action_done(report_note, ok);
+    }
+    if (opt_button("##dbg_log", UI_MENU_OPEN_LOG, UI_MENU_OPEN_LOG_DESC, action_value(log_note, UI_MENU_OPEN_LOG))) {
+        char dir[512];
+        bool ok = sysinfo_log_folder(dir, sizeof dir) && open_folder(dir);
+        if (!ok) action_done(log_note, false);
+    }
+    opt_end();
 }
 
 // The panel keeps its width while the numbers change: every column is as wide as the widest text it can show, measured
@@ -2029,7 +2263,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
         const char *dir = cfg_get("DKB_MENU_TEST_DIR");
         snprintf(path, sizeof path, "%s/menu-test-%llu-%d.png", dir ? dir : ".", (unsigned long long)frame, g_test.page);
         *shot = path;
-        if (++g_test.page == TAB_COUNT) {
+        if (++g_test.page == tab_count()) {
             g_test.page = -1;
             set_open(0);   // the next frame lays out nothing
         } else {

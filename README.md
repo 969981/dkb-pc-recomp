@@ -26,12 +26,18 @@ As far as we know, no other static recompilation of a Switch 2 game is public.
 ## Status
 
 **Playable on recent NVIDIA cards, well past the first level.** Players report runs through layer -101, sublayer 200,
-the Glacier layer, Snow World (Layer 500), the Resort and the Tempest layer. The current release is 0.5.5
-(1 December): no frame drops while smashing, USB pads that froze the game work again, a field-of-view setting, less
+the Glacier layer, Snow World (Layer 500), the Resort and the Tempest layer. The current release is 0.5.7
+(3 December), the second fix for 0.5.5's setup: it refused 3.2.0 dumps of the update alone and dumps a few files short,
+and the game window opened behind the console. 0.5.5 brought no frame drops while smashing, USB pads that froze the game work again, a field-of-view setting, less
 ghosting with temporal upscalers (opt-in), faster Linux on AMD and Intel GPUs and less system memory. The [latest release](https://github.com/Lucas-blip-png/dkb-pc-recomp/releases/latest) carries
 `DKB-Launcher.exe`, one small Windows file that installs the build tools, builds the game from your own dump (`.nup`,
 `.nx` or folders) and updates in place with one click. It also has the setup zip, a Linux AppImage, and a
 macOS preview: [docs/installer.md](docs/installer.md).
+
+New in 0.5.7: a dump short of the expected RomFS file count by up to 1 % installs with a warning (#634).
+
+New in 0.5.6: update-only 3.2.0 `.nup` and `.nx` dumps pass setup again (#634), and the game window opens in front with
+the keyboard focus (#639).
 
 New in 0.5.5:
 - Fewer frame drops while smashing (#582, #588), a field-of-view setting (`fov`, F1 menu), and USB pads such as an
@@ -91,7 +97,19 @@ Earlier releases: 0.4.0 fixed the Snow World and Glacier device loss on NVIDIA a
 0.4.1 added the FSR 3.1 and FSR 4 upscalers, frame generation, CRT and window filters, and Polish. 0.4.2 cut
 stalls in heavy scenes, on first runs and on CPUs with few threads.
 
-RecompLauncher on Linux and macOS: [docs/recomp-launcher.md](docs/recomp-launcher.md). Progress, day by day: [docs/devlog.md](docs/devlog.md). Last updated: 30 November 2026.
+**Next: 0.6.0.** The next large release is about four things:
+- Handhelds: device profiles for the Steam Deck, ROG Ally and Ally X, Legion Go and Go S, MSI Claw and similar
+  machines, picked automatically, with settings and a menu that fit a small screen.
+- Mods: a mod manager in F1 (enable, disable and order mods, see conflicts), mods in the layout Switch emulators use
+  (`romfs/`, `exefs/`, zip), and code patches (`.pchtxt`, IPS) applied when setup builds the game.
+- Debugging and testing: a one-click bug report zip, recording a whole repro (input, waits and save), a debug page in
+  F1, and batches of scripted runs that compare builds.
+- The open crashes and slowdowns, alongside.
+
+Progress: [roadmap #10](https://github.com/Lucas-blip-png/dkb-pc-recomp/issues/10). If you own a handheld, the
+[tester guide](docs/tester-guide.md) says what to measure.
+
+RecompLauncher on Linux and macOS: [docs/recomp-launcher.md](docs/recomp-launcher.md). Progress, day by day: [docs/devlog.md](docs/devlog.md). Last updated: 3 December 2026.
 
 | Phase | | State |
 | --- | --- | --- |
@@ -107,7 +125,7 @@ RecompLauncher on Linux and macOS: [docs/recomp-launcher.md](docs/recomp-launche
 | F9 Platforms | 🚧 | Linux and macOS preview packages, RecompLauncher, audio and DLC. |
 
 The plan, phase by phase: [docs/bananza-plan.md](docs/bananza-plan.md). What is open right now:
-[Roadmap to playable](https://github.com/Lucas-blip-png/dkb-pc-recomp/issues/10).
+[Roadmap](https://github.com/Lucas-blip-png/dkb-pc-recomp/issues/10).
 
 ## How it works
 
@@ -125,6 +143,7 @@ flowchart LR
 
 The longer version is in [docs/architecture.md](docs/architecture.md) (shared with TotK Recomp) and
 [docs/bananza-shaders.md](docs/bananza-shaders.md) (the NVN 2 shader work).
+Mods: [docs/mods.md](docs/mods.md).
 
 ## How to help
 
@@ -172,7 +191,8 @@ lifter and renderer work; its progress bar is on both pages. A tip pays for time
 source here.
 
 Help that costs nothing counts as much:
-- Test on hardware we don't have (AMD and Intel GPUs, handhelds, 4-thread CPUs) and post the numbers in #3 or on Discord.
+- Test on hardware we don't have (AMD and Intel GPUs, 4-thread CPUs, and handhelds such as the Steam Deck, ROG Ally,
+  Legion Go or MSI Claw: [docs/tester-guide.md](docs/tester-guide.md)) and post the numbers in #3 or on Discord.
 - When something breaks, attach `logs/dkb.log`; for a bug at one spot, your `profile/save` folder (zipped) and an input
   recording (`input_record` in `dkb.ini`) let us replay it here.
 - Star the repository and share it with people who know GPUs, ARM64 or the Switch.

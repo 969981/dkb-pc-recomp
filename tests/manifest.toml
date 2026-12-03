@@ -76,6 +76,12 @@ area = "installer"
 cmd = ["{python}", "tests/installer_bananza_test.py"]
 
 [[test]]
+name = "installer-exefs-patch"
+tier = 0
+area = "installer"
+cmd = ["{python}", "tests/installer_exefs_patch_test.py"]
+
+[[test]]
 name = "installer-gui"
 tier = 0
 area = "installer"
@@ -721,6 +727,24 @@ name = "input-script"
 tier = 1
 area = "os"
 cmd = ["{python}", "tests/input_script_test.py", "--cc", "{cc}"]
+
+[[test]]
+name = "report"
+tier = 1
+area = "os"
+cmd = ["{python}", "tests/report_test.py", "--cc", "{cc}"]
+
+[[test]]
+name = "mods"
+tier = 1
+area = "os"
+cmd = ["{python}", "tests/mods_test.py", "--cc", "{cc}"]
+
+[[test]]
+name = "cfg-profile"
+tier = 1
+area = "os"
+cmd = ["{python}", "tests/cfg_profile_test.py", "--cc", "{cc}"]
 
 [[test]]
 name = "controller-hold"

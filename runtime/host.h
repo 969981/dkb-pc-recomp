@@ -70,6 +70,11 @@ enum { PERF_CNT_PIPE_ASYNC, PERF_CNT_PIPE_SKIP, PERF_CNT_TEX_UP, PERF_CNT_TEX_RE
        PERF_CNT_PIPE_WAIT, PERF_CNT_ONESHOT_WAIT, PERF_CNT_PIPE_BUILT, PERF_CNT_TEX_NEW, PERF_CNT_TEX_ALIAS,
        PERF_CNT_WB, PERF_CNT_WB_SKIP, PERF_CNT_N };
 void perf_count(int kind);
+// The Debug tab's totals (ui/menu.cpp): draws recorded by the replay and graphics pipelines built, running since the
+// overlay's counting started (the tab turns it on); pipeline jobs queued or running; stalls the watchdog reported.
+void perf_debug_totals(uint64_t *draws, int64_t *pipes_built);
+uint32_t vk_pipeline_inflight(void);   // vk_pipeline.c
+uint32_t kern_stall_count(void);       // kernel.c
 // DKB_TRACE=perf: a contended acquire of one of the replay's shared locks waited ns (callers time only after a failed
 // try). The perf line counts the waits over 100 us per lock and the longest: slices of parallel passes stalled for
 // milliseconds now and then, and a lock held by another thread is one cause.
@@ -281,6 +286,11 @@ uint8_t *ldr_read_verified(const char *dir, const char *file, size_t *len);   //
 typedef struct { const char *file, *sha256; } RtFileHash;
 extern const RtFileHash rt_exefs_sha256[];                 // tools/data/expected-<version>.json "exefs_sha256"
 extern const int rt_exefs_sha256_count;
+// Code patches of mods (installer/exefs_patch.py, docs/mods.md): bytes written into a module's guest image right after
+// it is loaded. Setup records them in gen/exefs_patches.json; the table is empty (count 0) without patches.
+typedef struct { const char *module; uint32_t offset, size; const uint8_t *data; } RtModPatch;
+extern const RtModPatch rt_mod_patches[];
+extern const int rt_mod_patch_count;
 extern const char rt_default_exefs[], rt_default_romfs[], rt_default_profile[];
 extern const int rt_game_version;                          // the game build: 111 (1.1.1), 121 (1.2.1) or 143 (1.4.3)
 extern const char rt_game_target[];                        // build target, including dkb100 and dkb458752

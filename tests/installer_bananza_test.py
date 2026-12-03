@@ -1342,6 +1342,25 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(code, 0)
         self.assertIn('warn.dkb_romfs_extra', [e['id'] for e in events if e['type'] == 'warning'])
 
+    def test_update_only_romfs_count_is_accepted(self):
+        # An update-only container lacks the 1.0.0-only files the update removes: its count is the lower bound (#634).
+        path = self.root / 'tools/data/expected-dkb100.json'
+        expected = json.loads(path.read_text())
+        path.write_text(json.dumps({**expected, 'romfs_file_count': 3, 'romfs_file_count_update_only': 2}))
+        code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertNotIn('warn.dkb_romfs_extra', [e['id'] for e in events if e['type'] == 'warning'])
+        path.write_text(json.dumps({**expected, 'romfs_file_count': 4, 'romfs_file_count_update_only': 3}))
+        code, events = self.run_install()
+        error = next(e for e in events if e['type'] == 'error')
+        self.assertEqual((code, error['id'], error['params']['expected']), (1, 'dkb.romfs_incomplete', 3))
+        # A dump short by at most b.ROMFS_SHORT_OK of the files installs with a warning (a 3.2.0 .nup 132 files short).
+        path.write_text(json.dumps({**expected, 'romfs_file_count': 201, 'romfs_file_count_update_only': 201}))
+        with patch.object(b, "ROMFS_SHORT_OK", 0.995):
+            code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertIn('warn.dkb_romfs_short', [e['id'] for e in events if e['type'] == 'warning'])
+
     def test_romfs_in_place_packs_nothing_and_switches_back(self):
         self.options.romfs_in_place = True
         self.assertEqual(self.run_install()[0], 0)
@@ -1858,6 +1877,55 @@ a=sys.argv; out=pathlib.Path(a[a.index('--out')+1]); out.mkdir(parents=True)
         for key in english:
             self.assertEqual(sorted(re.findall(r'\{\w+\}', english[key])),
                              sorted(re.findall(r'\{\w+\}', russian[key])), key)
+
+
+class ModZipTest(unittest.TestCase):
+    def unpack(self, dest):
+        warnings = []
+        rep = Reporter(out=io.StringIO())
+        rep.warning = lambda id, **params: warnings.append((id, params))
+        b.unpack_mod_zips(dest, rep)
+        return warnings
+
+    def make(self, dest, name, files):
+        import zipfile
+        (dest / 'mods').mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(dest / 'mods' / name, 'w') as zf:
+            for path, data in files.items():
+                zf.writestr(path, data)
+
+    def test_layouts_and_move(self):
+        with tempfile.TemporaryDirectory() as d:
+            dest = Path(d)
+            self.make(dest, 'Foo.zip', {'Foo/romfs/a.bin': 'a'})
+            self.make(dest, 'Flat.ZIP', {'romfs/b.bin': 'b', 'mod.toml': ''})
+            self.make(dest, 'Atmo.zip', {'atmosphere/contents/0100/romfs/c.bin': 'c'})
+            self.assertEqual(self.unpack(dest), [])
+            mods = dest / 'mods'
+            self.assertEqual((mods / 'Foo' / 'romfs' / 'a.bin').read_text(), 'a')
+            self.assertEqual((mods / 'Flat' / 'romfs' / 'b.bin').read_text(), 'b')
+            self.assertTrue((mods / 'Atmo' / 'atmosphere' / 'contents' / '0100' / 'romfs' / 'c.bin').is_file())
+            for n in ('Foo.zip', 'Flat.ZIP', 'Atmo.zip'):
+                self.assertTrue((mods / '.zips' / n).is_file())
+                self.assertFalse((mods / n).exists())
+
+    def test_zip_slip_refused(self):
+        for bad in ('../evil.bin', '/abs.bin', 'C:/x.bin', 'a/../../evil.bin'):
+            with tempfile.TemporaryDirectory() as d:
+                dest = Path(d)
+                self.make(dest, 'Bad.zip', {'ok.bin': 'x', bad: 'y'})
+                self.assertEqual([w[0] for w in self.unpack(dest)], ['warn.dkb_mod_zip_refused'])
+                self.assertEqual(sorted(p.name for p in (dest / 'mods').iterdir()), ['Bad.zip'])
+                self.assertFalse((dest / 'evil.bin').exists())
+
+    def test_existing_folder_skipped(self):
+        with tempfile.TemporaryDirectory() as d:
+            dest = Path(d)
+            (dest / 'mods' / 'Foo').mkdir(parents=True)
+            self.make(dest, 'Foo.zip', {'romfs/a.bin': 'a'})
+            self.assertEqual([w[0] for w in self.unpack(dest)], ['warn.dkb_mod_zip_exists'])
+            self.assertTrue((dest / 'mods' / 'Foo.zip').is_file())
+            self.assertFalse((dest / 'mods' / 'Foo' / 'romfs').exists())
 
 
 if __name__ == '__main__':
