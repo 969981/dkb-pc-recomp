@@ -53,6 +53,7 @@
 #include "host.h"
 #include "nvn_api.h"
 #include "nvn_hmap.h"
+#include "pipe_keys.h"
 #include "platform/platform.h"
 #include "spirv_rewrite.h"
 #include "tex.h"
@@ -2314,17 +2315,8 @@ uint32_t vk_pipeline_inflight(void) { return __atomic_load_n(&A.inflight, __ATOM
 // every core. Records are deduplicated by a hash of their bytes; they are collected under P.lock by the worker that
 // built the pipeline and appended by the present thread (vk_pipeline_autosave) or at exit (vk_pipeline_save). A file
 // with another magic, version or record size is ignored and rewritten. Bump KEYS_VERSION when VkPipeState or the
-// record changes meaning without changing size.
-#define KEYS_VERSION 3                 // 3: shaders named by input id (gfx_shader.c); flags is a forward-compatible extension of the former padding word
-enum { KEY_VS_INST_C4 = 1u << 0, KEY_FS_INST_C4 = 1u << 1 };
-typedef struct { char magic[8]; uint32_t version, rec_size; } KeysHeader;
-typedef struct {
-    uint8_t vs[32], fs[32];            // gfx_shader_input_id of each stage; fs all zero with has_fs 0
-    uint32_t has_fs, flags;            // flags: KEY_*_INST_C4 (0 in earlier v3 files, where this word was pad)
-    // Frozen two-stage prefix. Adding the experimental GS pointer must not
-    // change existing version-3 records or reinterpret their bytes at boot.
-    _Alignas(VkPipeState) uint8_t state[offsetof(VkPipeState, gs)];
-} KeyRec;
+// record changes meaning without changing size. The format (KEYS_VERSION, KeysHeader, KeyRec) is in pipe_keys.h, which
+// the Metal back end's mtl_tools.m reads too.
 static struct {
     char path[PLAT_PATH_MAX * 2];
     int header_ok;                     // the file exists with our header: append
@@ -2413,7 +2405,7 @@ static void keys_flush(void) {
         FILE *f = fopen(K.path, K.header_ok ? "ab" : "wb");
         int ok = f != NULL;
         if (ok && !K.header_ok) {
-            KeysHeader h = {{'T', 'O', 'T', 'K', 'P', 'K', 'E', 'Y'}, KEYS_VERSION, sizeof(KeyRec)};
+            KeysHeader h = {KEYS_MAGIC, KEYS_VERSION, sizeof(KeyRec)};
             ok = fwrite(&h, sizeof h, 1, f) == 1;
         }
         if (ok) ok = fwrite(r, sizeof *r, n, f) == n;
@@ -2440,7 +2432,7 @@ static void keys_open(void) {
     fseek(f, 0, SEEK_END);
     long len = ftell(f);
     fseek(f, 0, SEEK_SET);
-    if (len >= (long)sizeof h && fread(&h, sizeof h, 1, f) == 1 && !memcmp(h.magic, "TOTKPKEY", 8) &&
+    if (len >= (long)sizeof h && fread(&h, sizeof h, 1, f) == 1 && !memcmp(h.magic, KEYS_MAGIC, 8) &&
         h.version == KEYS_VERSION && h.rec_size == sizeof(KeyRec)) {
         K.header_ok = 1;
         size_t n = ((size_t)len - sizeof h) / sizeof(KeyRec);
@@ -4233,4 +4225,24 @@ int vk_pipeline_selftest(void) {
     int ok = built > 0 && cbuilt > 0 && cached && recorded && errors == 0;
     printf("vk_pipeline selftest: %s\n", ok ? "passed" : "FAILED");
     return ok ? 0 : 1;
+}
+
+// The pipeline side of a stall (kernel.c stall_dump, after its own lines): jobs queued or running, the Intel cache
+// gate's state (pcache_gate_on: builds under way and a save waiting for them) and which of P.lock, the gate's lock and
+// save_lock another thread holds now. A freeze on Intel's Windows driver after the first scene loads (#645) stopped
+// with every guest thread waiting and no core busy, and the guest-side dump could not say what the host waited on.
+// Only atomic reads and try-locks released at once, so a stall inside this file cannot hang the report.
+void vk_pipeline_stall_report(void) {
+    int p_free = plat_mutex_trylock(&P.lock);
+    if (p_free) plat_mutex_unlock(&P.lock);
+    int g_free = plat_mutex_trylock(&pcg.lock);
+    if (g_free) plat_mutex_unlock(&pcg.lock);
+    int s_free = plat_mutex_trylock(&save_lock);
+    if (s_free) plat_mutex_unlock(&save_lock);
+    rt_log("stall: pipelines: %u jobs queued or running (%d from the low queue); cache gate %d, builds %d, save waiting "
+           "%d; held now:%s%s%s%s",
+           __atomic_load_n(&A.inflight, __ATOMIC_RELAXED), __atomic_load_n(&A.low_running, __ATOMIC_RELAXED),
+           __atomic_load_n(&pcg.on, __ATOMIC_RELAXED), __atomic_load_n(&pcg.builds, __ATOMIC_RELAXED),
+           __atomic_load_n(&pcg.fetching, __ATOMIC_RELAXED), p_free ? "" : " P.lock", g_free ? "" : " gate lock",
+           s_free ? "" : " save_lock", p_free && g_free && s_free ? " none" : "");
 }

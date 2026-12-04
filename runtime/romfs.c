@@ -477,11 +477,11 @@ static void heapdef_overlay(void) {
     Overlay *base = NULL;
     for (size_t k = 0; k < noverlay; k++)
         if (overlays[k].index == i) base = &overlays[k];
-    PlatFile *f = base ? open_read(base->path) : image;
-    uint64_t off = base ? 0 : entry(i).offset, n = base ? base->size : entry(i).size;
+    PlatFile *f = base ? open_read(base->path) : image ? image : open_loose(i);
+    uint64_t off = base || !image ? 0 : entry(i).offset, n = base ? base->size : entry(i).size;
     void *in = n && n < (16u << 20) && f ? malloc((size_t)n) : NULL;
     int ok = in && read_at(f, in, (uint32_t)n, off) == (int64_t)n;
-    if (base && f) plat_file_close(f);
+    if (f && f != image) plat_file_close(f);
     void *out = NULL;
     size_t out_n = 0;
     ok = ok && res_heapdef_build(in, (size_t)n, &out, &out_n);
@@ -603,6 +603,34 @@ static void ps_prompts_init(void) {
     if (ps_prompts_active)
         rt_log("RomFS overlay: PlayStation prompts for pad_layout = %s: Switch A, B, X, Y on the %s buttons (%s)", layout,
                spec, dir + strlen(index_dir) + 1);
+}
+
+// The keyboard prompts (romfs-patches-keyboard) against the bindings now: 0 made for them, 1 the folder is missing, 2 made
+// for other bind_ lines (the first line of its manifest.tsv ends in binds=<hex>, tools/dkb_ps_prompts.py bind_hash). The
+// manifest is read once; the bindings are hashed on each call (the menu's remapping rows change them live).
+int romfs_keyboard_prompts_state(void) {
+    static int read, found;
+    static uint64_t made_for;
+    if (!read) {
+        read = 1;
+        char path[2200];
+        uint64_t size = 0;
+        if (snprintf(path, sizeof path, "%s/romfs-patches-keyboard/manifest.tsv", index_dir) < (int)sizeof path) {
+            char *data = (char *)plat_file_read(path, &size);
+            if (data) {
+                found = 1;
+                char head[512];
+                size_t len = 0;
+                while (len < size && len < sizeof head - 1 && data[len] != '\n') head[len] = data[len], len++;
+                head[len] = 0;
+                const char *tag = strstr(head, "binds=");
+                if (tag) made_for = strtoull(tag + 6, NULL, 16);
+                else found = 2;   // made before the hash was recorded
+                free(data);
+            }
+        }
+    }
+    return !found ? 1 : found == 2 || made_for != input_bind_hash_cfg() ? 2 : 0;
 }
 
 // Bananza's Switch letters on a pad whose face buttons do not sit where the game's letters say: an X/Y or A/B swap in the

@@ -276,6 +276,7 @@
  "dkb.elevation_required": "Windows 要求以管理员身份启动 {exe}。请右键单击它，选择“属性 → 兼容性”，清除“以管理员身份运行此程序”（“更改所有用户的设置”中的同一项也要清除）。检查杀毒软件是否改动过它，或以管理员身份运行一次安装程序。然后再次运行安装程序，它会接着继续。",
  "dkb.patches_missing": "生成的代码缺少必需的《蕉力全开》补丁表。安装程序已在编译前停止。",
  "dkb.need_nup": "请选择已存在的 .nup 文件。",
+ "dkb.addon_needs_copy": "请重新选择游戏副本：上次安装未使用的更新或 DLC 文件需要与游戏的 .nup 一起添加。",
  "dkb.nup_and_folders": "请选择 .nup 文件，或 ExeFS 与 RomFS 文件夹，二者只能选其一。",
  "dkb.nup_invalid": "{path} 无法作为 .nup 容器使用：{detail}。",
  "dkb.nup_version": "{path} 中是《蕉力全开》{version}（title version {title_version}），此安装程序不支持。支持：1.0.0 和 3.2.0。若要从同一文件构建本体 1.0.0，请用 --nup-package base 运行命令行安装程序。",

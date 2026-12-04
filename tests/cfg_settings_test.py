@@ -104,6 +104,15 @@ class Static(unittest.TestCase):
         # BIND_* rows are the remapping page's, edited through binds_page.cpp, not metas[]
         self.assertEqual(sorted(k for k in used if k not in rows and not k.startswith('BIND_')), [])
 
+    def test_value_reads_have_rows(self):
+        # cfg_value (and cfg_int, cfg_bool) stop the game when the key has no row: a key without one fails at start
+        used = set()
+        for pat in ('*.c', '*.cpp', 'ui/*.cpp'):
+            for f in (ROOT/'runtime').glob(pat):
+                used |= set(re.findall(r'cfg_(?:int|bool|value)\("DKB_([A-Z0-9_]+)"', f.read_text(encoding='utf-8')))
+        rows = {m[0] for m in METAS}
+        self.assertEqual(sorted(used - rows), [])
+
     def test_menu_choices_match_values(self):
         """Every opt_choice row names each value of its setting: #621's mip bias row had 2 names for the 3 values of
         LOD_BIAS, so amd could be set only in dkb.ini and the row showed it as the raw value."""

@@ -21,15 +21,25 @@ from . import fsr4
 from . import layout as layouts
 from . import state as statefile
 from . import update
-from .events import Reporter, ensure_utf8_stdio
+from .events import Reporter, ensure_utf8_stdio, load_catalog, render
 from .runner import Context, run_steps
 
 EXIT = {'ok': 0, 'failed': 1, 'cancelled': 3}
 
 
 class Parser(argparse.ArgumentParser):
-    def error(self, message):
-        Reporter().error('cli.usage', {'detail': message})
+    prepare = False   # --prepare is on the command line: RecompLauncher reads plain lines, not JSON events
+
+    def error(self, message, wrong_input=None):
+        if self.prepare:
+            # The launcher shows the last lines a failed step printed: the reason goes out as a plain line, after
+            # `wrong-input <id> <reason>` when it is about one of the files the player picked
+            text = ' '.join(render(load_catalog(), 'cli.usage', {'detail': message}).split())
+            if wrong_input:
+                print(f'wrong-input {wrong_input} {text}')
+            print(text, flush=True)
+        else:
+            Reporter().error('cli.usage', {'detail': message})
         sys.exit(2)
 
 
@@ -69,11 +79,39 @@ def source_inputs(source):
     return None, exefs, romfs
 
 
+def forget_prepared(argv):
+    """A --prepare run removes RecompLauncher's prepare.done marker (installer/bananza.py PREPARE_DONE) before it reads
+    the rest of the command line: a run refused here, by argparse or by Parser.error, must not leave the marker of an
+    older build, or the launcher counts the game as set up and Play starts that build. --dest is read by hand because
+    the full parse can be what fails; like argparse, the last one counts. bananza.main removes the marker again and
+    reports it when that fails."""
+    dest = None
+    for i, arg in enumerate(argv):
+        if arg == '--dest' and i + 1 < len(argv):
+            dest = argv[i + 1]
+        elif arg.startswith('--dest='):
+            dest = arg[len('--dest='):]
+    if dest:
+        from .bananza import PREPARE_DONE
+        try:
+            (Path(dest) / PREPARE_DONE).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 def main(argv=None):
     ensure_utf8_stdio()
     ap = Parser(prog='python -m installer', description=__doc__.splitlines()[0])
+    ap.prepare = '--prepare' in (sys.argv[1:] if argv is None else argv)
+    if ap.prepare:
+        forget_prepared(sys.argv[1:] if argv is None else list(argv))
     ap.add_argument('--base', type=Path, help='base game, XCI or NSP')
-    ap.add_argument('--update', type=Path, help='the update NSP: 1.1.1, 1.2.1 or 1.4.3')
+    ap.add_argument('--update', type=Path,
+                    help='Bananza: a separately dumped 3.2.0 update .nup for the game given with --source, or with no '
+                         '--source the one already built in --dest. TotK (with --base or --keys): the update NSP, '
+                         '1.1.1, 1.2.1 or 1.4.3')
+    ap.add_argument('--dlc', type=Path,
+                    help='Bananza: a separately dumped add-on content .nup, like --update')
     ap.add_argument('--keys', type=Path, help='prod.keys')
     ap.add_argument('--lang', help='game language, a Switch language code (en-US, en-GB, ja, de, ru, ...)')
     ap.add_argument('--dest', type=Path, required=True, help='install folder')
@@ -123,15 +161,42 @@ def main(argv=None):
     ap.add_argument('--no-update-check', action='store_true',
                     help='do not ask GitHub for a newer release (also DKB_NO_UPDATE_CHECK=1)')
     args = ap.parse_args(argv)
+    # Bananza's separately dumped update and add-on content, each its own option so a failure can name the file the
+    # player picked (recomplauncher.json passes --update={input:update} and --dlc={input:dlc}). --update with --base or
+    # --keys, for TotK or on a TotK install folder stays TotK's update NSP.
+    totk = args.game == 'totk' or args.base or args.keys or (args.dest / statefile.NAME).is_file()
+    args.addons = []
+    if args.update and not totk:
+        args.addons.append(('update', args.update))
+        args.update = None
+    if args.dlc:
+        if totk:
+            ap.error('--dlc is for Bananza')
+        args.addons.append(('dlc', args.dlc))
+    # Checked here only beside the copy. Without --source the launcher builds again from what the install kept
+    # (prepare.keeps_copy) and still passes the files the player picked once, which may be deleted along with the
+    # copy: bananza.py preflight drops those the kept build already holds and refuses the others.
+    for name, path in args.addons if args.source else ():
+        if not path.is_file():
+            ap.error(f'--{name} {path}: no such file', wrong_input=name)
+    # The launcher input each file came from, for `wrong-input` lines; a plain --nup beside the copy is none
+    args.input_files = {**{str(p.resolve()): None for p in (args.nup or [])},
+                        **{str(p.resolve()): name for name, p in args.addons}}
     if args.source:
         if args.exefs or args.romfs:
             ap.error('--source replaces --exefs and --romfs')
         found = source_inputs(args.source)
         if found is None:
-            ap.error(f'--source {args.source}: neither a .nup file nor a folder with exefs/ and romfs/ in it')
+            ap.error(f'--source {args.source}: neither a .nup file nor a folder with exefs/ and romfs/ in it',
+                     wrong_input='game')
         archive, args.exefs, args.romfs = found
         if archive:
-            args.nup = [archive, *(args.nup or [])]
+            args.nup = [archive, *(args.nup or []), *(p for _, p in args.addons)]
+            args.addons = []
+        elif args.addons:
+            name = args.addons[0][0]
+            ap.error(f'--{name}: separate update and DLC files go with a .nup, not with a folder of exefs/ and romfs/',
+                     wrong_input=name)
 
     if args.delete_saves and not args.uninstall:
         ap.error('--delete-saves needs --uninstall')
@@ -151,8 +216,10 @@ def main(argv=None):
         if found:
             Reporter().warning('warn.update_available', tag=found[0], url=found[1])
 
-    if (args.game == 'bananza' or args.nup or args.nup_package or args.exefs or args.romfs or
-            (args.game is None and (args.dest / 'dkb-install.json').is_file())):
+    # --prepare is RecompLauncher's step, which only Bananza's recomplauncher.json declares: a run without the copy
+    # (prepare.keeps_copy) on a folder that has no finished state yet is the Bananza setup asking for the copy too
+    if (args.game == 'bananza' or args.nup or args.addons or args.nup_package or args.exefs or args.romfs or
+            (args.game is None and (args.dest / 'dkb-install.json').is_file()) or (args.prepare and not totk)):
         if args.game == 'totk':
             ap.error('--nup/--exefs/--romfs require --game bananza')
         from .bananza import main as bananza_main

@@ -364,13 +364,15 @@ static void window_main(void *arg) {
         // The frame was measured at the system DPI; the window may have opened on a monitor at another scale.
         plat_xchg32(&g_dpi, (int32_t)GetDpiForWindow(g_hwnd));
         outer_size(g_hwnd, cw, ch, &ow, &oh);
+        // Armed before the window is shown: showing it in front activates it inside SetWindowPos and take_foreground,
+        // and that first WM_ACTIVATEAPP is the one wnd_proc applies DKB_FULLSCREEN on (#644).
+        if (!background) g_fs_pending = cfg_fullscreen();
         SetWindowPos(g_hwnd, background ? HWND_BOTTOM : HWND_TOP, 0, 0, ow, oh,
                      SWP_NOMOVE | SWP_SHOWWINDOW | (background ? SWP_NOACTIVATE : 0));
         if (!background) {
             take_foreground(g_hwnd);
             FLASHWINFO fw = {.cbSize = sizeof fw, .hwnd = g_hwnd, .dwFlags = FLASHW_TRAY | FLASHW_TIMERNOFG};
             FlashWindowEx(&fw);
-            g_fs_pending = cfg_fullscreen();
         }
         note_applied();
         refresh_rate_update(g_hwnd, 1);

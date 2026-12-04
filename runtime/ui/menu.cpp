@@ -67,6 +67,7 @@ int romfs_xbox_prompts_ready(void);
 int romfs_xbox_prompts_active(void);
 int romfs_prompt_layout(void);
 const char *romfs_prompt_style(void);
+int romfs_keyboard_prompts_state(void);   // 0 made for the bindings now, 1 folder missing, 2 other bind_ lines
 extern const char rt_port_version[];
 extern const char rt_game_display[];
 const char *rt_stale_tools(void);   // main.c: the setup tools' version when it differs from this build's, else NULL
@@ -227,10 +228,13 @@ static uint64_t g_cost_ns, g_cost_frames;   // CPU time of layout and recording 
 
 // Sizes are tuned for 1080 lines and follow the window's height. Under 720 lines at 100% display scale they stay at the
 // 720 size; that floor grows with the window's DPI, so a small window on a 150% or 200% display (sizes are physical
-// pixels) still gets text as large as the display scale asks for.
+// pixels) still gets text as large as the display scale asks for. DKB_MENU_SCALE (percent, 100 by default, 120 in the
+// handheld profiles, cfg.c PROFILES) scales the result; the menu window stays within the screen (layout_menu).
 static float menu_scale(uint32_t h) {
     float least = 720.0f * (float)gfx_window_dpi() / 96.0f;
-    return ((float)h >= least ? (float)h : least) / 1080.0f;
+    int pct = cfg_int("DKB_MENU_SCALE");
+    if (pct < 50 || pct > 200) pct = 100;
+    return ((float)h >= least ? (float)h : least) / 1080.0f * (float)pct / 100.0f;
 }
 
 // DKB_MENU_THEME: "classic" the SavageWindRecomp colours (dark green panels, gold accents), anything else the Donkey Kong
@@ -315,7 +319,15 @@ static void vk_down(void) {
     g_font_scale = 0;
 }
 
+uint64_t (*menu_font_upload)(const uint8_t *rgba, int w, int h);
+static int g_metal;   // the overlay goes through menu_draw_* (MenuTarget.instance NULL)
+
 static int vk_up(const MenuTarget *t) {
+    if (!t->instance) {   // the Metal back end renders the draw lists itself
+        if (!g_metal) ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasVtxOffset;
+        g_metal = 1;
+        return menu_font_upload != nullptr;
+    }
     if (g_vk_ok && g_vk_fmt == t->format) return 1;
     if (g_vk_ok) {   // the swapchain changed format: pipelines for the new one
         vk_queue_lock();
@@ -424,9 +436,19 @@ static int fonts_up(float scale) {
         mc.FontDataOwnedByAtlas = false;
         fa->AddFontFromMemoryTTF(data[i], (int)size, 26.0f * scale, &mc, ranges[i].Data);
     }
-    vk_queue_lock();   // the upload submits on the queue and waits for it
-    int ok = ImGui_ImplVulkan_CreateFontsTexture();
-    vk_queue_unlock();
+    int ok;
+    if (g_metal) {
+        unsigned char *px = nullptr;
+        int w = 0, h = 0;
+        fa->GetTexDataAsRGBA32(&px, &w, &h);
+        uint64_t id = px ? menu_font_upload(px, w, h) : 0;
+        fa->SetTexID((ImTextureID)id);
+        ok = id != 0;
+    } else {
+        vk_queue_lock();   // the upload submits on the queue and waits for it
+        ok = ImGui_ImplVulkan_CreateFontsTexture();
+        vk_queue_unlock();
+    }
     fa->ClearInputData();   // the glyphs are in the texture: the font files and the pixels are not needed again
     fa->ClearTexData();
     for (uint8_t *d : data) free(d);
@@ -511,6 +533,10 @@ static int g_gpu_n = -1;   // -1: not listed yet
 // The Vulkan devices in vkEnumeratePhysicalDevices order, which DKB_GPU_INDEX counts in (vk_device.c pick_device).
 static void list_gpus(VkInstance inst) {
     if (g_gpu_n >= 0) return;
+    if (!inst) {   // Metal: the one system GPU, so the row offers only Auto
+        g_gpu_n = 0;
+        return;
+    }
     VkPhysicalDevice pd[MAX_GPUS];
     uint32_t n = MAX_GPUS;
     if (vkEnumeratePhysicalDevices(inst, &n, pd) < 0) n = 0;   // VK_INCOMPLETE keeps the first MAX_GPUS
@@ -1134,14 +1160,17 @@ static void rows_controller_layout(void) {
         style = cfg_value("DKB_PAD_PROMPTS");
     }
 
-    static const char *const styles[] = {"auto", "nintendo", "xbox", "playstation"};
+    static const char *const styles[] = {"auto", "nintendo", "xbox", "playstation", "keyboard"};
     const char *style_names[] = {menu_text(UI_MENU_AUTO), menu_text(UI_MENU_PAD_PROMPTS_NINTENDO),
-                                 menu_text(UI_MENU_PAD_PROMPTS_XBOX), menu_text(UI_MENU_PAD_PROMPTS_PLAYSTATION)};
+                                 menu_text(UI_MENU_PAD_PROMPTS_XBOX), menu_text(UI_MENU_PAD_PROMPTS_PLAYSTATION),
+                                 menu_text(UI_MENU_PAD_PROMPTS_KEYBOARD)};
+    const bool keyboard_stale = !strcasecmp(style, "keyboard") && romfs_keyboard_prompts_state() != 0;
     int current = !strcasecmp(style, "switch") ? (legacy && !layout_changed ? 2 : 1) : -1;
     const char *boot_style = romfs_prompt_style();
     const bool restart = boot_style && strcasecmp(style, boot_style) != 0;
-    opt_choice_list("DKB_PAD_PROMPTS", UI_MENU_PAD_PROMPTS, styles, style_names, 4, UI_MENU_PAD_PROMPTS_DESC,
-                    current, nullptr, nullptr, nullptr, restart);
+    opt_choice_list("DKB_PAD_PROMPTS", UI_MENU_PAD_PROMPTS, styles, style_names, 5, UI_MENU_PAD_PROMPTS_DESC,
+                    current, keyboard_stale ? menu_text(UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP) : nullptr, nullptr, nullptr,
+                    restart);
 }
 
 static void rows_controller(void) {
@@ -1736,6 +1765,10 @@ static void perf_gpu_once(const MenuTarget *t) {
     static bool done;
     if (done) return;
     done = true;
+    if (!t->phys) {   // Metal: no Vulkan device to ask
+        perfmon_set_gpu(t->gpu_name ? t->gpu_name : "GPU", NULL, -1, 0);
+        return;
+    }
     uint32_t ne = 0;
     vkEnumerateDeviceExtensionProperties(t->phys, NULL, &ne, NULL);
     VkExtensionProperties *ep = (VkExtensionProperties *)calloc(ne ? ne : 1, sizeof *ep);
@@ -2207,7 +2240,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     if (!g_ctx_ok) make_context();
     float scale = menu_scale(t->height);
     if (!vk_up(t) || (g_font_scale != scale && !fonts_up(scale))) {
-        rt_log("menu: Dear ImGui Vulkan back end set-up failed; the menu stays closed");
+        rt_log("menu: Dear ImGui %s back end set-up failed; the menu stays closed", t->instance ? "Vulkan" : "Metal");
         g_failed.store(1);
         set_open(0);
         return 0;
@@ -2248,7 +2281,7 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
         ev_n = 0;
         plat_mutex_unlock(&ev_lock);
     }
-    ImGui_ImplVulkan_NewFrame();
+    if (!g_metal) ImGui_ImplVulkan_NewFrame();
     // NewFrame can dismiss a dropdown on Escape/B. That press belongs to the dropdown, not to the menu.
     bool had_popup = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
     ImGui::NewFrame();
@@ -2273,12 +2306,44 @@ extern "C" int menu_overlay_frame(uint64_t frame, const MenuTarget *t, const cha
     return ImGui::GetDrawData()->TotalVtxCount > 0;
 }
 
-extern "C" void menu_overlay_draw(VkCommandBuffer cb) {
-    uint64_t t0 = plat_now_ns();
-    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cb);
+extern "C" int menu_draw_lists(float display[4]) {
+    ImDrawData *d = ImGui::GetDrawData();
+    if (!d || !d->Valid) return 0;
+    display[0] = d->DisplayPos.x, display[1] = d->DisplayPos.y, display[2] = d->DisplaySize.x, display[3] = d->DisplaySize.y;
+    return d->CmdListsCount;
+}
+
+extern "C" const void *menu_draw_list(int list, uint32_t *nvtx, const uint16_t **idx, uint32_t *nidx) {
+    static_assert(sizeof(ImDrawVert) == 20 && sizeof(ImDrawIdx) == 2, "menu.h describes this vertex and index layout");
+    const ImDrawList *l = ImGui::GetDrawData()->CmdLists[list];
+    *nvtx = (uint32_t)l->VtxBuffer.Size, *nidx = (uint32_t)l->IdxBuffer.Size;
+    *idx = l->IdxBuffer.Data;
+    return l->VtxBuffer.Data;
+}
+
+extern "C" int menu_draw_cmds(int list, MenuDrawCmd *out, int cap) {
+    const ImDrawList *l = ImGui::GetDrawData()->CmdLists[list];
+    int n = 0;
+    for (int i = 0; i < l->CmdBuffer.Size && n < cap; i++) {
+        const ImDrawCmd &c = l->CmdBuffer[i];
+        if (c.UserCallback || !c.ElemCount) continue;   // the menu adds no callbacks
+        out[n++] = {{c.ClipRect.x, c.ClipRect.y, c.ClipRect.z, c.ClipRect.w}, (uint64_t)c.GetTexID(), c.IdxOffset,
+                    c.VtxOffset, c.ElemCount};
+    }
+    return n;
+}
+
+// The CPU cost of an open frame: layout here, recording in menu_overlay_draw or the Metal back end (menu_overlay_drawn)
+extern "C" void menu_overlay_drawn(uint64_t t0) {
     g_cost_ns += plat_now_ns() - t0;
     if (++g_cost_frames == 600) {
         rt_log("menu: %.3f ms CPU per open frame (layout and recording, mean of 600)", g_cost_ns / 600 / 1e6);
         g_cost_ns = g_cost_frames = 0;
     }
+}
+
+extern "C" void menu_overlay_draw(VkCommandBuffer cb) {
+    uint64_t t0 = plat_now_ns();
+    ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cb);
+    menu_overlay_drawn(t0);
 }

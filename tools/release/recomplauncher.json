@@ -6,34 +6,39 @@
   "inputs": [
     {
       "id": "game",
-      "label": "Your Donkey Kong Bananza .nup (base 1.0.0, with or without update 3.2.0), or a folder containing its exefs and romfs",
+      "label": "Your Donkey Kong Bananza .nup (base 1.0.0, with or without the 3.2.0 update and DLC in it), or a folder containing its exefs and romfs",
       "formats": [{ "type": "file", "extensions": ["nup"] }, { "type": "folder" }]
     },
     {
       "id": "update",
       "role": "update",
-      "label": "Separately dumped 3.2.0 update (for a base game file)",
+      "label": "Separately dumped 3.2.0 update, or one .nup with both the update and DLC (for a base game file)",
       "optional": true,
       "formats": [{ "type": "file", "extensions": ["nup"] }]
     },
     {
       "id": "dlc",
       "role": "dlc",
-      "label": "Separately dumped DLC (for a base game file)",
+      "label": "Separately dumped DLC (for a base game file; leave it empty if your update .nup already has it)",
       "optional": true,
       "formats": [{ "type": "file", "extensions": ["nup"] }]
     }
   ],
   "prepare": {
     "program": ["setup.sh", "setup.command"],
-    "args": ["--prepare", "--source={input:game}", "--nup={input:update}", "--nup={input:dlc}", "--dest", "{install}/game"],
+    "args": ["--prepare", "--source={input:game}", "--update={input:update}", "--dlc={input:dlc}", "--dest", "{install}/game"],
     "label": "Building the game from your copy (it compiles everything on this computer and takes a while)",
-    "done": ["{install}/game/dkb"]
+    "done": ["{install}/game/.dkb-setup-done"],
+    "keeps_copy": true
   },
   "start": {
     "program": ["play.sh"]
   },
   "saves": ["{install}/game/profile"],
+  "folders": {
+    "game": [{ "path": "{install}/game" }],
+    "logs": [{ "path": "{install}/game/logs" }]
+  },
   "config": [
     { "id": "main", "format": "ini", "file": [{ "path": "{install}/game/dkb.ini" }] }
   ],

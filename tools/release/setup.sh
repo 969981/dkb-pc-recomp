@@ -61,6 +61,8 @@ check() {
     have_header zstd.h || miss "zstd development files"
     have_header vulkan/vulkan.h || miss "Vulkan headers"
     have spirv-as || miss "spirv-tools"
+    # the Metal back end (runtime/mtl_shader.m) links SPIRV-Cross on macOS
+    if [ "$os" = Darwin ]; then have_header spirv_cross/spirv_cross_c.h || miss "spirv-cross"; fi
     if have dotnet; then
         dotnet --list-sdks | grep -q '^10\.' || miss ".NET 10 SDK (dotnet is here, but no 10.x SDK)"
     else
@@ -72,7 +74,7 @@ check() {
         echo
         echo "Install what is missing, for example:"
         if [ "$os" = Darwin ]; then
-            echo "  brew install llvm ninja sdl3 molten-vk vulkan-headers vulkan-loader opus libvpx zstd spirv-tools dotnet uv git"
+            echo "  brew install llvm ninja sdl3 molten-vk vulkan-headers vulkan-loader opus libvpx zstd spirv-tools spirv-cross dotnet uv git"
         else
             echo "  Arch:   pacman -S --needed clang lld ninja make sdl3 opus libvpx zstd vulkan-headers vulkan-icd-loader \\"
             echo "              vulkan-validation-layers shaderc spirv-tools dotnet-sdk uv git"
@@ -106,6 +108,17 @@ esac
 
 check || exit 1
 cd "$here"
+if [ "${RECOMPLAUNCHER:-}" = 1 ]; then
+    # RecompLauncher moves, backs up and removes the game as this folder, so nothing goes anywhere else: uv's Python
+    # (by default ~/.local/share/uv/python), its cache and the dotnet and NuGet folders are set here even when the
+    # player's environment names others, and uv reads no user or system uv.toml
+    export UV_PYTHON_INSTALL_DIR="$here/build/uv-python"
+    export UV_CACHE_DIR="$here/build/uv-cache"
+    export UV_NO_CONFIG=1
+    export NUGET_PACKAGES="$here/build/nuget/packages"
+    export NUGET_HTTP_CACHE_PATH="$here/build/nuget/http-cache"
+    export DOTNET_CLI_HOME="$here/build/dotnet-home"
+fi
 # uv's download cache in this folder, not ~/.cache/uv, so deleting the folder leaves nothing behind (#402)
 export UV_CACHE_DIR="${UV_CACHE_DIR:-$here/build/uv-cache}"
 # the same for NuGet and the dotnet CLI (the translator build), and no telemetry or banner

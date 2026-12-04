@@ -15,7 +15,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from installer import bananza as b
-from installer.events import Reporter
+from installer.events import Reporter, load_catalog, render
 from installer.guilogic import Catalog, Form
 from installer.layout import Layout
 
@@ -100,8 +100,8 @@ for size in a[a.index('--presets')+1:]:
 import hashlib, pathlib, sys
 a=sys.argv; out=pathlib.Path(a[a.index('--out')+1])
 assert out.is_relative_to(pathlib.Path(a[a.index('--installer-workspace')+1])/'build')
-opt=next(opt for opt in ('--xbox-keys', '--keys', '--layout') if opt in a)
-assert a[a.index(opt)+1] in ('xbox','nintendo','senw','eswn','ABXY','ABYX','BAXY','BAYX')
+opt=next(opt for opt in ('--xbox-keys', '--keys', '--layout', '--keyboard') if opt in a)
+assert opt == '--keyboard' or a[a.index(opt)+1] in ('xbox','nintendo','senw','eswn','ABXY','ABYX','BAXY','BAYX')
 out.mkdir(parents=True); raw=('synthetic '+a[a.index(opt)+1]).encode(); (out/'resource.bin').write_bytes(raw)
 (out/'manifest.tsv').write_text('resource.bin\\t%d\\t%s\\t%s\\n' % (len(raw), hashlib.sha256(raw).hexdigest(), '0'*64))
 ''')
@@ -166,7 +166,10 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         with patch.object(b.layouts, 'find', return_value=self.layout), patch.object(b.Check, 'host'), \
                 patch.object(b, 'run_tool', side_effect=tool), contextlib.redirect_stdout(output):
             code = b.main(self.options)
-        return code, [json.loads(line) for line in output.getvalue().splitlines()]
+        lines = output.getvalue().splitlines()
+        if getattr(self.options, 'prepare', False):   # RecompLauncher's lines, not JSON events
+            return code, lines
+        return code, [json.loads(line) for line in lines]
 
     def host_warnings(self, **extra):
         host = dict(x86_64_v3=True, loader=True, devices=[{'name': 'gpu', 'api': [1, 3, 0]}], **extra)
@@ -1191,7 +1194,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         (self.romfs/'other.bin').write_bytes(b'a changed source')
         self.calls.clear()
         self.assertEqual(self.run_install()[0], 0)
-        self.assertEqual([step for step, _ in self.calls], ['dkb_data','lift','compile','dkb_shaders','dkb_shaders','dkb_shaders','dkb_wide']+['dkb_prompts']*11+['dkb_verify','dkb_verify'])
+        self.assertEqual([step for step, _ in self.calls], ['dkb_data','lift','compile','dkb_shaders','dkb_shaders','dkb_shaders','dkb_wide']+['dkb_prompts']*12+['dkb_verify','dkb_verify'])
 
     def test_source_mutation_during_pack_is_not_installed(self):
         def mutate(ctx, step, command):
@@ -1520,6 +1523,138 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.options.nup = None
         self.assertEqual(self.run_install()[0], 0)
         self.assertEqual(self.calls, [])
+
+    def test_launcher_rerun_without_the_copy_builds_from_the_kept_files(self):
+        # prepare.keeps_copy: the launcher leaves the copy out once it is gone, and still passes a picked DLC file.
+        base = self.write_nup()
+        dlc = Path(self.work.name) / 'dlc.nup'
+        dlc.write_bytes(build_nup([(2, self.TITLE + 0x1000, 1, {'romfs': {'d.bin': b'dlc'}})]))
+        for name in ('romfs_index.py', 'check_content.py'):
+            shutil.copy(ROOT/'tools'/name, self.root/'tools')
+        self.options.nup = [base, dlc]
+        self.assertEqual(self.run_install()[0], 0)
+        moved = base.rename(base.with_name('moved.nup'))
+        self.options.nup, self.options.addons = None, [('dlc', dlc)]
+        self.calls.clear()
+        code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertEqual(self.calls, [])   # the DLC is in the kept build already
+        # A DLC file the last build did not have is read with the base: the copy is asked for again.
+        other = Path(self.work.name) / 'other dlc.nup'
+        other.write_bytes(build_nup([(2, self.TITLE + 0x1000, 1, {'romfs': {'d.bin': b'other'}})]))
+        self.options.addons = [('dlc', other)]
+        code, events = self.run_install()
+        self.assertEqual(code, 1)
+        self.assertEqual([e['id'] for e in events if e['type'] == 'error'], ['dkb.addon_needs_copy'])
+        self.assertEqual((self.dest/'aoc-0'/'romfs.bin').read_bytes(), b'dlc')
+        # With the recorded copy back where it was, the new file goes with it.
+        moved.rename(base)
+        code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertEqual((self.dest/'aoc-0'/'romfs.bin').read_bytes(), b'other')
+        self.assertEqual(b.statefile.load(self.dest, b.STATE)['sources']['nup_extra'], [str(other.resolve())])
+
+    def test_launcher_rerun_after_the_copy_and_the_add_on_were_deleted(self):
+        # The player deleted the dump and the DLC file after the first build; the launcher's rerun leaves the copy out
+        # (prepare.keeps_copy) and still passes the DLC's old path: the kept build already holds it.
+        base = self.write_nup()
+        dlc = Path(self.work.name) / 'dlc.nup'
+        dlc.write_bytes(build_nup([(2, self.TITLE + 0x1000, 1, {'romfs': {'d.bin': b'dlc'}})]))
+        for name in ('romfs_index.py', 'check_content.py'):
+            shutil.copy(ROOT/'tools'/name, self.root/'tools')
+        self.options.nup = [base, dlc]
+        self.assertEqual(self.run_install()[0], 0)
+        sources = b.statefile.load(self.dest, b.STATE)['sources']
+        self.options.nup, self.options.addons = None, [('dlc', dlc)]
+        for gone in (dlc, base):   # the DLC file alone, then the copy too
+            gone.unlink()
+            self.calls.clear()
+            code, events = self.run_install()
+            self.assertEqual(code, 0, events)
+            self.assertEqual(self.calls, [])
+            self.assertEqual(b.statefile.load(self.dest, b.STATE)['sources'], sources)
+            self.assertEqual((self.dest/'aoc-0'/'romfs.bin').read_bytes(), b'dlc')
+        # A missing file the kept build never had is refused by its own path, so the launcher marks the DLC row.
+        other = Path(self.work.name) / 'other dlc.nup'
+        self.options.addons, self.options.prepare = [('dlc', other)], True
+        self.options.input_files = {str(other.resolve()): 'dlc'}
+        code, lines = self.run_install()
+        self.assertEqual(code, 1)
+        self.assertTrue(any(line.startswith('wrong-input dlc ') for line in lines), lines)
+
+    def test_launcher_done_marker_is_written_last_and_removed_at_the_start(self):
+        self.options.prepare = True
+        marker = self.dest / b.PREPARE_DONE
+        code, lines = self.run_install()
+        self.assertEqual(code, 0, lines)
+        self.assertEqual(marker.read_text(encoding='utf-8'), 'test\n')
+        self.assertTrue(lines[-1].startswith('progress 1.000 '), lines)
+        # A run that stops part way leaves no marker, and says why on a plain last line.
+        (self.dest / ('dkb' + b.EXE)).unlink()
+        def stop(ctx, step, command):
+            if step == 'compile':
+                raise b.InstallError('dkb.space', path=str(ctx.dest), need=40, free=3)
+        code, lines = self.run_install(fail=stop)
+        self.assertEqual(code, 1)
+        self.assertFalse(marker.exists())
+        self.assertFalse(lines[-1].startswith(('progress', 'wrong-input')), lines)
+        # Outside the launcher no marker is made.
+        self.options.prepare = False
+        self.assertEqual(self.run_install()[0], 0)
+        self.assertFalse(marker.exists())
+
+    def test_launcher_done_marker_goes_when_a_rerun_stops_on_a_wrong_input(self):
+        # 0.5.8 built and wrote the marker; the launcher installs 0.5.9 and runs the step again without the copy (it is
+        # gone) but with a newly picked DLC file, which needs the copy: the run stops before preflight passes, and the
+        # old marker must not tell the launcher the game is set up.
+        base = self.write_nup()
+        self.options.nup, self.options.prepare = [base], True
+        marker = self.dest / b.PREPARE_DONE
+        self.assertEqual(self.run_install()[0], 0)
+        self.assertTrue(marker.is_file())
+        base.rename(base.with_name('moved.nup'))
+        dlc = Path(self.work.name) / 'new dlc.nup'
+        dlc.write_bytes(build_nup([(2, self.TITLE + 0x1000, 1, {'romfs': {'d.bin': b'dlc'}})]))
+        self.layout = b.replace(self.layout, release='test-next')
+        self.options.nup, self.options.addons = None, [('dlc', dlc)]
+        self.options.input_files = {str(dlc.resolve()): 'dlc'}
+        code, lines = self.run_install()
+        self.assertEqual(code, 1)
+        self.assertFalse(marker.exists())
+        self.assertTrue(any(line.startswith('wrong-input game ') for line in lines), lines)
+        self.assertEqual(lines[-1], render(load_catalog(), 'dkb.addon_needs_copy'))
+        # The same for a state file the run cannot read
+        marker.write_text('test\n', encoding='utf-8')
+        (self.dest / b.STATE).write_text('{', encoding='utf-8')
+        self.assertEqual(self.run_install()[0], 1)
+        self.assertFalse(marker.exists())
+
+    def test_launcher_is_told_the_update_has_the_wrong_version(self):
+        # Every file opens and they open together, but the separate update holds an ExeFS of no supported version:
+        # the update's row is the wrong one, not the game's.
+        base = self.write_nup()
+        exefs = tree(self.exefs)
+        exefs['main'] = b'another version'
+        update = Path(self.work.name) / 'update.nup'
+        update.write_bytes(build_nup([(1, self.TITLE | 0x800, 393216, {'exefs': exefs, 'romfs': {'p.bin': b'p'}})]))
+        self.options.nup, self.options.prepare = [base, update], True
+        self.options.input_files = {str(update.resolve()): 'update'}
+        code, lines = self.run_install()
+        self.assertEqual(code, 1)
+        wrong = [line for line in lines if line.startswith('wrong-input ')]
+        self.assertEqual(len(wrong), 1, lines)
+        self.assertTrue(wrong[0].startswith(f'wrong-input update {update.resolve()} holds Bananza '), wrong)
+
+    def test_launcher_is_told_which_file_is_wrong(self):
+        base = self.write_nup()
+        bad = Path(self.work.name) / 'not a dlc.nup'
+        bad.write_bytes(b'NOPE')
+        self.options.nup, self.options.prepare = [base, bad], True
+        self.options.input_files = {str(bad.resolve()): 'dlc'}
+        code, lines = self.run_install()
+        self.assertEqual(code, 1)
+        self.assertTrue(any(line.startswith('wrong-input dlc ') for line in lines), lines)
+        self.assertFalse(self.dest.exists())
 
     def check_nup_dlc_change(self, split):
         base = self.write_nup()

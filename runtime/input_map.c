@@ -181,6 +181,37 @@ static void build_from_cfg(InputMap *m, int log) {
 
 void input_map_configure(void) { build_from_cfg(&input_map, 1); }
 
+static int line_cmp(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
+
+uint64_t input_bind_hash(const char *const *lines, int n) {
+    const char *sorted[ACTION_COUNT];
+    if (n > ACTION_COUNT) n = ACTION_COUNT;
+    memcpy(sorted, lines, (size_t)n * sizeof *sorted);
+    qsort(sorted, (size_t)n, sizeof *sorted, line_cmp);
+    uint64_t h = 0xcbf29ce484222325ull;
+    for (int i = 0; i < n; i++) {
+        for (const char *c = sorted[i]; *c; c++) h = (h ^ (uint8_t)*c) * 0x100000001b3ull;
+        h = (h ^ '\n') * 0x100000001b3ull;
+    }
+    return h;
+}
+
+uint64_t input_bind_hash_cfg(void) {
+    char text[ACTION_COUNT][320];
+    const char *lines[ACTION_COUNT];
+    int n = 0;
+    for (int a = 0; a < ACTION_COUNT; a++) {
+        char var[32];
+        snprintf(var, sizeof var, "DKB_BIND_%s", action_names[a]);
+        const char *v = cfg_get(var);
+        if (!v || !*v) continue;
+        snprintf(text[n], sizeof text[n], "BIND_%s=%s", action_names[a], v);
+        lines[n] = text[n];
+        n++;
+    }
+    return input_bind_hash(lines, n);
+}
+
 void input_map_face_spec(const InputMap *m, int layout, char out[5]) {
     static const char letter[PAD_COUNT] = {[PAD_SOUTH] = 's', [PAD_EAST] = 'e', [PAD_WEST] = 'w', [PAD_NORTH] = 'n'};
     static const int face[4] = {B_A, B_B, B_X, B_Y};

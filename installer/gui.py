@@ -1655,7 +1655,8 @@ def play_now(dest, layout=None):
 # Options only the command-line setup takes. DKB-Setup.exe and the Linux AppImage start this window with their own
 # arguments, so a frontend that passes one of these gets `python -m installer` (cli.py) with the whole command line
 # instead of a window that rejects it (#402).
-CLI_OPTIONS = ('--dest', '--source', '--prepare', '--nup', '--exefs', '--romfs', '--keys', '--update', '--verify', '--clean', '--uninstall')
+CLI_OPTIONS = ('--dest', '--source', '--prepare', '--nup', '--exefs', '--romfs', '--keys', '--update', '--dlc', '--verify', '--clean',
+               '--uninstall')
 
 
 def prefill_form(app, args):

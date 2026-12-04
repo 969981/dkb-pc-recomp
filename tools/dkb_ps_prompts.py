@@ -29,7 +29,8 @@ labelled with Switch letters (or an Xbox pad) sees the letter printed on the but
 --keyboard [dkb.ini] makes the overlay for mouse and keyboard play (pad_prompts = keyboard, romfs.c keys_prompts_init):
 each of A, B, X, Y, L, R, ZL, ZR, + and - shows the first key bound to it (the bind_ lines of the given dkb.ini over
 the defaults of runtime/input_map.c; no file: the defaults), as a one to three character label (KEY_LABELS) drawn by
-this tool from a 5x7 pixel font. The overlay is made for the bindings of the moment: rebinding needs this step again.
+this tool from a 5x7 pixel font. The overlay is made for the bindings of the moment: rebinding needs this step again
+(the manifest's first line carries binds=<hash of the bind_ lines>, so the game's menu can say when they differ).
 
 The symbols are original drawings, made here from straight strokes and arcs. Only the plates and the L and R letters
 come from the user's own font, at install time. Output: <out>/Font/Font*.Nin_Ounce_NVN2.bfarc.zs and
@@ -337,6 +338,29 @@ def binding_labels(ini_text=''):
         if label:
             out[button] = label
     return out
+
+
+# The names of the bind_ lines (runtime/input_map.c action_names). The overlay records a hash of the bind_ lines it was made
+# from, so the menu can tell when the bindings have moved on (runtime/input_map.c input_bind_hash is the same hash).
+BIND_NAMES = ('A', 'B', 'X', 'Y', 'LCLICK', 'RCLICK', 'L', 'R', 'ZL', 'ZR', 'PLUS', 'MINUS', 'LEFT', 'UP', 'RIGHT', 'DOWN',
+              'LSTICK_LEFT', 'LSTICK_UP', 'LSTICK_RIGHT', 'LSTICK_DOWN', 'RSTICK_LEFT', 'RSTICK_UP', 'RSTICK_RIGHT',
+              'RSTICK_DOWN')
+
+
+def bind_hash(ini_text=''):
+    """FNV-1a 64 over the sorted 'BIND_<NAME>=<value>' lines (each ended by a newline) of the bind_ lines in a dkb.ini; the
+    last line of a name counts and an empty value counts for nothing (runtime/input_map.c build_from_cfg), values are
+    trimmed as runtime/cfg.c cfg_load trims them. No lines: the offset basis."""
+    values = {}
+    for raw in ini_text.splitlines():
+        m = re.fullmatch(r'\s*bind_(\w+)\s*=\s*(.*?)\s*', raw, re.I)
+        if m and m.group(1).upper() in BIND_NAMES:
+            values[m.group(1).upper()] = m.group(2)
+    h = 0xcbf29ce484222325
+    for line in sorted(f'BIND_{n}={v}\n' for n, v in values.items() if v):
+        for b in line.encode():
+            h = (h ^ b) * 0x100000001b3 & 0xffffffffffffffff
+    return h
 
 
 def label_contours(label, cx, cy, max_w, max_h, cell=170):
@@ -910,13 +934,14 @@ def sarc_replace(data, new):
     return bytes(out)
 
 
-def generate(romfs, out, layout, keys=None, xbox_keys=None, labels=None):
+def generate(romfs, out, layout, keys=None, xbox_keys=None, labels=None, binds=None):
     index = json.loads((romfs / 'index.json').read_text(encoding='utf-8'))
     if index.get('status') != 'pass':
         raise ValueError('the RomFS index has not passed its extraction check')
     files = index['files']
     mode = '--keyboard' if labels is not None else f'--xbox-keys {xbox_keys}' if xbox_keys else f'--keys {keys}' if keys else f'--layout {layout}'
-    lines = [f'# path\tsize\tsha256\toriginal_sha256 (tools/dkb_ps_prompts.py {mode})']
+    lines = [f'# path\tsize\tsha256\toriginal_sha256 (tools/dkb_ps_prompts.py {mode})'
+             + (f' binds={binds:016x}' if binds is not None else '')]
     outputs, made = [], {}
     with romfs_index.open_image(romfs, index) as image:
         def read(row):
@@ -1004,11 +1029,12 @@ def main():
             keys_spec(args.keys or args.xbox_keys)
     except ValueError as error:
         ap.error(str(error))
-    labels = None
+    labels = binds = None
     if args.keyboard is not None:
-        labels = binding_labels(Path(args.keyboard).read_text(encoding='utf-8-sig') if args.keyboard else '')
+        ini_text = Path(args.keyboard).read_text(encoding='utf-8-sig') if args.keyboard else ''
+        labels, binds = binding_labels(ini_text), bind_hash(ini_text)
         print('keyboard labels:', ' '.join(f'{b}={l}' for b, l in labels.items()).encode('ascii', 'backslashreplace').decode())
-    generate(args.romfs, out, args.layout, args.keys, args.xbox_keys, labels)
+    generate(args.romfs, out, args.layout, args.keys, args.xbox_keys, labels, binds)
 
 
 if __name__ == '__main__':

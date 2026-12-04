@@ -23,6 +23,11 @@ from pathlib import Path
 
 CATALOG = Path(__file__).resolve().parent / 'text' / 'en.json'
 PROGRESS_EVERY = 0.5   # seconds between two progress events of one phase
+# Errors that mean the player's copy is not a Bananza 1.0.0 or 3.2.0 dump the setup can read (installer/bananza.py
+# preflight and nup_source); LauncherReporter reports them as `wrong-input game`.
+COPY_ERRORS = ('dkb.nup_invalid', 'dkb.nup_version', 'dkb.nup_zstd', 'dkb.exefs_invalid', 'dkb.romfs_empty',
+               'dkb.romfs_incomplete', 'dkb.pack_invalid', 'dkb.need_folders', 'dkb.update_unsupported',
+               'dkb.need_nup', 'dkb.addon_needs_copy')
 
 
 def load_catalog(path=CATALOG):
@@ -170,6 +175,9 @@ class LauncherReporter(Reporter):
         super().__init__(out, log_path)
         self.plan = []
         self.fraction = 0.0
+        # The files given beside the copy, as str paths, and the launcher input each came from: 'update', 'dlc', or
+        # None for a plain --nup (installer/bananza.py main)
+        self.inputs = {}
 
     def emit(self, type, **fields):
         event = {'type': type, 't': round(self.elapsed(), 2), **fields}
@@ -190,11 +198,36 @@ class LauncherReporter(Reporter):
             within = e['done'] / e['total'] if e.get('total') else 0.0
             return self.line(e['step'], within, render(self.catalog, f'phase.{e["step"]}.{e["phase"]}'))
         if kind == 'error':
-            return self.line(None, 0.0, render(self.catalog, e['id'], e.get('params')))
+            # The launcher leaves progress lines out of the last lines it shows for a failed step, so the reason also
+            # goes out as a plain line, the last one. An error about the player's copy names that input first
+            # (`wrong-input game <reason>`), and one about a separate update or DLC file names that one: Easy Setup
+            # then marks that row wrong and lets the player choose again.
+            text = ' '.join(render(self.catalog, e['id'], e.get('params')).split())
+            lines = [self.line(None, 0.0, text)]
+            wrong = self.wrong_input(e)
+            if wrong:
+                lines.append(f'wrong-input {wrong} {text}')
+            return '\n'.join(lines + [text])
         if kind == 'end' and e['result'] == 'ok':
             self.fraction = 1.0
             return self.line(None, 0.0, render(self.catalog, 'ui.state_done'))
         return None
+
+    def wrong_input(self, e):
+        """The launcher input an error says is wrong: 'update' or 'dlc' when its path is the file given with --update
+        or --dlc, 'game' for any other error about the player's copy, None otherwise. The path is the one file at
+        fault where installer/bananza.py nup_source can tell (a file that does not open alone, the file holding the
+        ExeFS package for dkb.nup_version and dkb.exefs_invalid); errors about the RomFS, merged from every file
+        (dkb.romfs_empty, dkb.romfs_incomplete), name them all and so mark the game row. A file given with a plain --nup
+        beside the copy is no launcher input (`inputs` maps it to None), so an error naming it has the plain line
+        only."""
+        if e['id'] not in COPY_ERRORS:
+            return None
+        path = str((e.get('params') or {}).get('path', ''))
+        for file, input_id in self.inputs.items():
+            if path.startswith(file):
+                return input_id
+        return 'game'
 
     def line(self, step, within, text):
         """The bar only moves forward: a step that runs a second phase from 0 does not pull it back."""

@@ -19,6 +19,11 @@ static void sample(uint32_t device, uint64_t now, uint64_t buttons, int fires, u
 }
 
 int main(void) {
+    // The keyboard prompts' bind hash, in any order, matches tools/dkb_ps_prompts.py bind_hash (tests/dkb_ps_prompts_test.py
+    // test_bind_hash checks the same value there).
+    const char *const binds[] = {"BIND_ZR=key:f", "BIND_A=pad:south, key:e"};
+    assert(input_bind_hash(binds, 2) == 0x486833ddcc985ea9ull);
+    assert(input_bind_hash(binds, 0) == 0xcbf29ce484222325ull);
     const uint64_t both = start | back, a = 1ull << B_A;
     // Default mode restores the original immediate menu chord, including its release latch.
     int held = 0;

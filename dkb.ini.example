@@ -340,12 +340,19 @@
 # menu_lang = en
 # Show a short hint about the settings menu (F1, or Minus + Plus on a controller) for 15 seconds at start-up: 0 or 1.
 # menu_hint = 1
+# Size of the F1 menu's text and rows in percent (50 to 200). 100 on a desktop; the handheld profiles use 120.
+# menu_scale = 100
 
 [audio]
 # none mixes without opening an audio device.
 # audio = default
 # Audio the output queues before it starts, in ms (0 to 500).
 # audio_prefill_ms = 20
+# The audio device's period in frames at 48 kHz, 0 for automatic (240 on Linux, and on Windows when the device opened
+# with a period that is not a multiple of 240). A device that crackles or hisses while the mix itself is clean (issue
+# #576) may want a longer one: 960 (20 ms) or 1024. SDL_AUDIO_DEVICE_SAMPLE_FRAMES wins when set. Takes effect at the
+# next start.
+# audio_period = 0
 # Volume in percent (0 to 100), on top of the game's own. Changes while the game runs take effect at once.
 # volume = 100
 # Speakers: auto (5.1 when the default output device has six or more channels, stereo otherwise), stereo or 5.1. The

@@ -66,8 +66,13 @@ class NoticeTest(unittest.TestCase):
             self.assertTrue(update.disabled())
         with patch.dict(os.environ, {}, clear=False):
             os.environ.pop('DKB_NO_UPDATE_CHECK', None)
+            os.environ.pop('RECOMPLAUNCHER', None)
             self.assertFalse(update.disabled())
             self.assertTrue(update.disabled(True))
+        # RecompLauncher installs and updates the release itself: no check, no offer, whatever the settings say
+        with patch.dict(os.environ, {'RECOMPLAUNCHER': '1'}):
+            os.environ.pop('DKB_NO_UPDATE_CHECK', None)
+            self.assertTrue(update.disabled())
 
     def test_text_in_both_languages(self):
         for lang in ('en', 'ru'):

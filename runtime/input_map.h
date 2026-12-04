@@ -85,6 +85,11 @@ void input_map_configure(void);
 // buttons give the same letters in both. The PlayStation prompt overlay made for these letters names every face button
 // by the one that does it (runtime/romfs.c ps_prompts_init, tools/dkb_ps_prompts.py --layout). Pure.
 void input_map_face_spec(const InputMap *m, int layout, char out[5]);
+// FNV-1a 64 over the n 'BIND_<ACTION>=<value>' lines, sorted and each ended by a newline: what tools/dkb_ps_prompts.py
+// bind_hash writes into the keyboard overlay's manifest. input_bind_hash_cfg takes the lines from the DKB_BIND_* settings
+// that have a value. Pure apart from the cfg read.
+uint64_t input_bind_hash(const char *const *lines, int n);
+uint64_t input_bind_hash_cfg(void);
 // The same for the defaults with the DKB_BIND_* lines applied, built on a copy (input_map is left alone).
 void input_map_face_spec_cfg(int layout, char out[5]);
 // The letter each Switch-letter glyph A, B, X, Y must show for a face spec (as above): the label printed at the

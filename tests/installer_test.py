@@ -3,6 +3,7 @@ with a newer release, dkb.ini and the event stream. No game files, no tools; std
 
 Run: python tests/installer_test.py
 """
+import contextlib
 import io
 import json
 import os
@@ -328,6 +329,15 @@ class EventsTest(unittest.TestCase):
         non_ascii = [k for k, v in catalog.items() if not v.isascii()]
         self.assertEqual(non_ascii, [])
 
+    def test_no_catalog_text_is_utf8_encoded_twice(self):
+        # Text that went through UTF-8 twice reads as Latin-1 pairs: Ð or Ñ (Cyrillic), Â, Ã or a CJK lead such as
+        # è, then a character from U+0080 to U+00BF, the second byte of the original sequence.
+        twice = re.compile('[Â-ô][\u0080-¿]')
+        for path in sorted((ROOT / 'installer' / 'text').glob('*.json')):
+            catalog = json.loads(path.read_text(encoding='utf-8'))
+            with self.subTest(path.name):
+                self.assertEqual([k for k, v in catalog.items() if twice.search(v)], [])
+
 
 class LauncherReporterTest(unittest.TestCase):
     """--prepare: the `progress <0..1> <text>` lines RecompLauncher's prepare step reads."""
@@ -361,6 +371,29 @@ class LauncherReporterTest(unittest.TestCase):
         rep.emit('plan', run=['check'])
         rep.error('check.disk_space', {'path': '/games', 'need_gb': 40, 'free_gb': 3}, step='check')
         self.assertIn('40 GB needed, 3 GB free', self.lines(rep)[-1])
+
+    def test_an_error_ends_on_a_plain_line(self):
+        # The launcher leaves progress lines out of a failed step's last lines.
+        rep = LauncherReporter(out=io.StringIO())
+        rep.error('dkb.space', {'path': '/games', 'need': 40, 'free': 3})
+        self.assertTrue(self.lines(rep)[0].startswith('progress '))
+        self.assertEqual(self.lines(rep)[-1], self.lines(rep)[0].split(' ', 2)[2])
+        self.assertFalse(any(line.startswith('wrong-input') for line in self.lines(rep)))
+
+    def test_a_wrong_file_names_the_input_it_came_from(self):
+        rep = LauncherReporter(out=io.StringIO())
+        rep.inputs = {'/d/update.nup': 'update', '/d/dlc.nup': 'dlc', '/d/extra.nup': None}
+        for path, expected in (('/d/base.nup', 'wrong-input game '), ('/d/dlc.nup', 'wrong-input dlc '),
+                               ('/d/update.nup (exefs/main)', 'wrong-input update '), ('/d/extra.nup', None)):
+            with self.subTest(path=path):
+                rep.out = io.StringIO()
+                rep.error('dkb.nup_invalid', {'path': path, 'detail': 'not a container'})
+                wrong = [line for line in self.lines(rep) if line.startswith('wrong-input')]
+                self.assertEqual([w[:len(expected)] for w in wrong], [expected] if expected else [])
+                self.assertIn('not a container', self.lines(rep)[-1])
+        rep.out = io.StringIO()
+        rep.error('dkb.addon_needs_copy', {})
+        self.assertTrue(self.lines(rep)[1].startswith('wrong-input game '))
 
     def test_a_finished_install_ends_at_one(self):
         rep = LauncherReporter(out=io.StringIO())
@@ -463,6 +496,89 @@ class SourceTest(unittest.TestCase):
                     self.assertTrue(options.prepare)
                     self.assertEqual(options.dest, Path(d) / 'game')
                     self.assertEqual(options.nup, [base, *extras.values()])
+                    # Each picked file is known by its launcher input, for `wrong-input update|dlc` lines
+                    self.assertEqual(options.input_files, {str(v.resolve()): k for k, v in extras.items()})
+
+    def test_launcher_profile_rebuilds_from_the_kept_install(self):
+        # prepare.keeps_copy: the copy is one argument (left out without it), the build folder is the first
+        # folders.game, and prepare.done is the marker a --prepare run writes last (installer/bananza.py PREPARE_DONE).
+        from installer.bananza import PREPARE_DONE
+        profile = json.loads((ROOT / 'tools/release/recomplauncher.json').read_text(encoding='utf-8'))
+        prepare = profile['prepare']
+        self.assertTrue(prepare['keeps_copy'])
+        self.assertEqual([a for a in prepare['args'] if '{input:game}' in a], ['--source={input:game}'])
+        self.assertEqual(profile['folders']['game'][0]['path'], '{install}/game')
+        self.assertEqual(prepare['done'], ['{install}/game/' + PREPARE_DONE])
+
+    def test_launcher_rerun_without_the_copy_keeps_the_add_ons_apart(self):
+        # prepare.keeps_copy: the launcher leaves --source={input:game} out and still passes a picked update or DLC.
+        with tempfile.TemporaryDirectory() as d:
+            update = Path(d) / 'update.nup'
+            update.touch()
+            with patch('installer.bananza.main', return_value=0) as setup:
+                self.assertEqual(cli_main(['--prepare', f'--update={update}', '--dest', str(Path(d) / 'game')]), 0)
+            options = setup.call_args.args[0]
+            self.assertIsNone(options.nup)
+            self.assertEqual(options.addons, [('update', update)])
+            self.assertIsNone(options.update)
+            # The player deleted the update along with the copy after the first build, and the launcher still passes
+            # its path: the setup decides from what the install kept (bananza.py preflight), not the command line.
+            gone = Path(d) / 'deleted update.nup'
+            with patch('installer.bananza.main', return_value=0) as setup:
+                self.assertEqual(cli_main(['--prepare', f'--update={gone}', '--dest', str(Path(d) / 'game')]), 0)
+            self.assertEqual(setup.call_args.args[0].addons, [('update', gone)])
+            # Nothing but --prepare and --dest, on a folder a stopped first build left without its state: still the
+            # Bananza setup, which then asks for the copy, not the TotK one.
+            with patch('installer.bananza.main', return_value=1) as setup:
+                self.assertEqual(cli_main(['--prepare', '--dest', str(Path(d) / 'game')]), 1)
+            setup.assert_called_once()
+
+    def test_update_with_totk_options_stays_the_totk_update(self):
+        with tempfile.TemporaryDirectory() as d:
+            with patch('installer.cli.run_steps', return_value='ok') as run, contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli_main(['--base', 'b.xci', '--update', 'u.nsp', '--keys', 'p.keys', '--temp', d,
+                                           '--dest', str(Path(d) / 'x')]), 0)
+            options = run.call_args.args[1].options
+            self.assertEqual((options.update, options.addons), (Path('u.nsp'), []))
+
+    def prepare_failure(self, args):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit) as stop:
+            cli_main(['--prepare', *args])
+        self.assertEqual(stop.exception.code, 2)
+        return out.getvalue().splitlines()
+
+    def test_launcher_gets_a_plain_reason_and_the_wrong_input(self):
+        with tempfile.TemporaryDirectory() as d:
+            lines = self.prepare_failure([f'--source={d}', '--dest', str(Path(d) / 'game')])
+            self.assertTrue(lines[0].startswith('wrong-input game Invalid command line: --source '), lines)
+            self.assertEqual(lines[-1], lines[0][len('wrong-input game '):])
+            copy = Path(d) / 'game.nup'
+            copy.touch()
+            lines = self.prepare_failure([f'--source={copy}', '--dlc', str(Path(d) / 'gone.nup'), '--dest',
+                                          str(Path(d) / 'game')])
+            self.assertTrue(lines[0].startswith('wrong-input dlc '), lines)
+            lines = self.prepare_failure(['--jobs', 'x', '--dest', d])
+            self.assertEqual(len(lines), 1)
+            self.assertFalse(lines[0].startswith(('wrong-input', 'progress', '{')), lines)
+
+    def test_a_refused_launcher_command_line_removes_the_done_marker(self):
+        # A finished older build left prepare.done; a --prepare command line refused before the setup starts must not
+        # leave it, or the launcher counts the game as set up. Without --prepare it stays.
+        from installer.bananza import PREPARE_DONE
+        with tempfile.TemporaryDirectory() as d:
+            game = Path(d) / 'game'
+            game.mkdir()
+            marker = game / PREPARE_DONE
+            for args in (['--jobs', 'x', '--dest', str(game)], [f'--source={d}', f'--dest={game}']):
+                with self.subTest(args=args):
+                    marker.write_text('old\n', encoding='utf-8')
+                    self.prepare_failure(args)
+                    self.assertFalse(marker.exists())
+            marker.write_text('old\n', encoding='utf-8')
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                cli_main(['--jobs', 'x', '--dest', str(game)])
+            self.assertTrue(marker.exists())
 
 
 if __name__ == '__main__':

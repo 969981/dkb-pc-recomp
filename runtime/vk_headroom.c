@@ -49,7 +49,8 @@ static void VKAPI_PTR on_allocate(VmaAllocator a, uint32_t type, VkDeviceMemory 
 
 const VmaDeviceMemoryCallbacks *vk_headroom_callbacks(void) {
     static const VmaDeviceMemoryCallbacks cb = {.pfnAllocate = on_allocate};
-    H.on = !cfg_get("DKB_VRAM_HEADROOM") || cfg_bool("DKB_VRAM_HEADROOM");
+    const char *on = cfg_get("DKB_VRAM_HEADROOM");   // read raw: no settings-table row, which cfg_bool needs
+    H.on = !on || strcmp(on, "0");
     return H.on ? &cb : NULL;
 }
 

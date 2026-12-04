@@ -247,6 +247,13 @@ class PsPromptsTest(unittest.TestCase):
         self.assertNotIn('ZL', e)   # a key with no label is left out
         self.assertEqual(e['L'], 'Q')
 
+    def test_bind_hash(self):   # the keyboard manifest's binds= tag; tests/controller_hold_test.c checks the C side
+        self.assertEqual(T.bind_hash(), 0xcbf29ce484222325)
+        ini = 'bind_a = pad:south, key:e\nbind_ZR = key:f\nbind_X =\nbind_skip = key:j\n'
+        self.assertEqual(T.bind_hash(ini), 0x486833ddcc985ea9)
+        # the last line of a name counts, names ignore case
+        self.assertEqual(T.bind_hash(ini + 'bind_ZR = key:g\n'), T.bind_hash('bind_A=pad:south, key:e\nbind_zr=key:g'))
+
     def test_keyboard_labels_never_overlap(self):   # cut-outs are clockwise and share no area, or the plate would refill
         for ch in T.GLYPH_ROWS:
             lit = sum(r.count('#') for r in T.GLYPH_ROWS[ch])

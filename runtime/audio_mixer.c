@@ -213,6 +213,21 @@ static void output_open(Mixer *m, int rate) {
         rt_log("audio: SDL audio init failed (%s): mixing without sound", SDL_GetError());
         return;
     }
+#ifdef SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES
+    // DKB_AUDIO_PERIOD (dkb.ini audio_period, frames; 0 or unset: automatic): the device period asked for, the same as
+    // SDL_AUDIO_DEVICE_SAMPLE_FRAMES, which wins when both are set. Above the defaults below, so the Linux request for one
+    // block and the Windows reopen at one block (both 240 frames) step aside: a device that crackles at 5 ms periods after
+    // a clean mix (#576) can be given 960 or 1024 without an environment variable.
+    {
+        int period = cfg_int("DKB_AUDIO_PERIOD");
+        if (period > 0 && !SDL_GetHint(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES)) {
+            char frames[16];
+            snprintf(frames, sizeof frames, "%d", period);
+            SDL_SetHintWithPriority(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES, frames, SDL_HINT_NORMAL);
+            rt_log("audio: asking for a %d-frame device period (DKB_AUDIO_PERIOD)", period);
+        }
+    }
+#endif
 #if defined(__linux__) && defined(SDL_HINT_AUDIO_DEVICE_SAMPLE_FRAMES)
     // PipeWire gives a 1024-frame period. Rendering in bursts of four or five 240-frame blocks after each period made
     // the output click at every block edge (#133); render_thread now paces blocks evenly, which is clean at 1024 frames

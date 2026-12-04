@@ -73,7 +73,9 @@ class UpdateError(Exception):
 
 
 def disabled(flag=False):
-    return flag or os.environ.get('DKB_NO_UPDATE_CHECK') == '1'
+    """No release check: --no-update-check, DKB_NO_UPDATE_CHECK=1, or started by RecompLauncher (RECOMPLAUNCHER=1),
+    which installs and updates the release itself, so the window offers no newer release there."""
+    return (flag or os.environ.get('DKB_NO_UPDATE_CHECK') == '1' or os.environ.get('RECOMPLAUNCHER') == '1')
 
 
 # ---- versions ----------------------------------------------------------------------------------------------------

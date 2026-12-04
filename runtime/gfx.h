@@ -29,6 +29,7 @@ int gfx_window_exiting(void);                              // an exit released t
 int gfx_window_closing(void);                              // the exit has started: the swapchain and the present passes are being freed
 int gfx_window_dirty(void);                                // the window changed size since the last take; leaves the mark
 int gfx_window_take_dirty(void);                           // the window changed size since the last call; clears the mark
+void gfx_window_settings_live(void (*backend)(int first)); // the present path: apply a settings change (gfx_window.c)
 // The rectangle {x, y, w, h} a cw x ch picture is presented in inside a dw x dh image (DKB_ASPECT); the rest is black.
 void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
 #ifdef __APPLE__
@@ -166,8 +167,11 @@ typedef struct {
 } GfxExecFrame;
 enum { GFX_TOOL_PREPARE_SHADERS, GFX_TOOL_TRANSLATE_SHADERS, GFX_TOOL_WARM_SHADERS, GFX_TOOL_WARM_SHADERS_IF_NEEDED };   // GfxBackend.shader_tool
 enum { GFX_SPLASH_START, GFX_SPLASH_GUEST };                                            // GfxBackend.splash
+// GfxBackend.window_api: what the window system makes the window for. NONE opens no window (null back end).
+enum { GFX_WINDOW_NONE, GFX_WINDOW_VULKAN, GFX_WINDOW_METAL };
 typedef struct {
     const char *name;
+    int window_api;                 // GFX_WINDOW_*: gfx_window_sdl.c picks the SDL window flag and library by it
     // ---- guest side: called by the NVN front end (nvn_api_*.c, nvn_ext.c) on guest threads.
     int  (*pool_init)(pool_t *p);                          // 0 fails MemoryPoolInitialize
     void (*pool_fini)(pool_t *p);
@@ -219,9 +223,26 @@ typedef struct {
     const GfxExecFrame *(*exec_frame)(void);   // the replay counters; they grow until the back end's frame log resets them
     int  (*device_text)(char *buf, size_t n);  // the system info's GPU and driver lines; 0 while there is no device
     void (*dump_request)(void);     // F9 in the game window: the frame dump of DKB_DUMP=key
+    // A back end that replays submissions on a thread of its own (mtl_backend.m; the Vulkan back end answers for
+    // itself in vk_backend.c): replay_async 1 when submissions are queued for that thread, replayed_submits the newest
+    // submit number (nvn_submit_count) replayed. Both or neither: NULL replays on the submitting thread.
+    int (*replay_async)(void);
+    uint64_t (*replayed_submits)(void);
 } GfxBackend;
 extern const GfxBackend gfx_null_backend, gfx_vulkan_backend;
-const GfxBackend *gfx_backend(void);                       // DKB_GPU=null|vulkan (default vulkan)
+// DKB_METAL4: this build has the Metal back end (mtl_*.m), which needs the macOS 26 SDK's Metal 4 headers (Xcode 26).
+// A build made with an older SDK leaves those files empty and runs on Vulkan (MoltenVK) only. -DDKB_METAL4=0 forces it.
+#if defined(__APPLE__) && !defined(DKB_METAL4)
+#if __has_include(<Metal/MTL4CommandQueue.h>)
+#define DKB_METAL4 1
+#else
+#define DKB_METAL4 0
+#endif
+#endif
+#if defined(__APPLE__) && DKB_METAL4
+extern const GfxBackend gfx_metal_backend;                 // mtl_backend.m; macOS 26 (Metal 4) and later
+#endif
+const GfxBackend *gfx_backend(void);                       // DKB_GPU=null|vulkan|metal (default vulkan; metal: macOS)
 int gfx_shader_tool(int tool);                             // the chosen back end's shader_tool; main.c's --*-shaders modes
 
 // ---- NVN front end (nvn_procs.c)
