@@ -580,6 +580,37 @@ class SourceTest(unittest.TestCase):
                 cli_main(['--jobs', 'x', '--dest', str(game)])
             self.assertTrue(marker.exists())
 
+    def test_abbreviated_options_are_refused_before_the_setup(self):
+        # forget_prepared and the --prepare check read the full names only: an abbreviation argparse took as --dest or
+        # --prepare would run the setup with the older build's marker left in place. Refused instead, before anything
+        # runs, so the install and its marker stay as the last finished build left them.
+        from installer.bananza import PREPARE_DONE
+        with tempfile.TemporaryDirectory() as d:
+            game = Path(d) / 'game'
+            game.mkdir()
+            marker = game / PREPARE_DONE
+            # With --prepare and --dest in full, another abbreviation is a wrong option on a --prepare command line,
+            # which removes the marker first (test_a_refused_launcher_command_line_removes_the_done_marker)
+            cases = ((['--prepare', '--des', str(game)], True), (['--prepare', f'--des={game}'], True),
+                     (['--prep', '--dest', str(game)], True), (['--prepare', '--dest', str(game), '--verif'], False))
+            for args, kept in cases:
+                with self.subTest(args=args), patch('installer.bananza.main', return_value=0) as setup, \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    marker.write_text('old\n', encoding='utf-8')
+                    with self.assertRaises(SystemExit) as stop:
+                        cli_main(args)
+                    self.assertEqual(stop.exception.code, 2)
+                    setup.assert_not_called()
+                    self.assertEqual(marker.exists(), kept)
+            # The full names still work, and a --prepare run removes the marker first
+            for args in (['--prepare', '--dest', str(game)], ['--prepare', f'--dest={game}']):
+                with self.subTest(args=args), patch('installer.bananza.main', return_value=0) as setup:
+                    marker.write_text('old\n', encoding='utf-8')
+                    self.assertEqual(cli_main(args), 0)
+                    setup.assert_called_once()
+                    self.assertEqual(setup.call_args.args[0].dest, game)
+                    self.assertFalse(marker.exists())
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -101,7 +101,9 @@ def forget_prepared(argv):
 
 def main(argv=None):
     ensure_utf8_stdio()
-    ap = Parser(prog='python -m installer', description=__doc__.splitlines()[0])
+    # No abbreviated options: forget_prepared and the --prepare check below read the command line by the full names,
+    # so `--des X` or `--prep` is refused instead of running as --dest or --prepare with the old marker left in place
+    ap = Parser(prog='python -m installer', description=__doc__.splitlines()[0], allow_abbrev=False)
     ap.prepare = '--prepare' in (sys.argv[1:] if argv is None else argv)
     if ap.prepare:
         forget_prepared(sys.argv[1:] if argv is None else list(argv))

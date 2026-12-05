@@ -1,7 +1,8 @@
-"""The host text catalog (runtime/ui_text.c) in the menu's three languages: the real ui_text.c is compiled with the
+"""The host text catalog (runtime/ui_text.c) in the menu's four languages: the real ui_text.c is compiled with the
 fixture tests/ui_text_langs_test.c, which stubs the four functions it calls (the settings, the system and the game's
-language). The fixture checks the texture detail row's amd choice (UI_MENU_LOD_BIAS_AMD) in English, Russian and
-Chinese against the row's description, and that every id has English text. No game files, window or device.
+language). The fixture checks the texture detail row's amd choice (UI_MENU_LOD_BIAS_AMD) in English, Russian, Chinese and
+Brazilian Portuguese against the row's description, that every id has English text, and that every id of the
+Brazilian Portuguese catalog keeps the English printf conversions. No game files, window or device.
 
 Usage: python tests/ui_text_langs_test.py --cc <clang> [--out <folder>]
 """

@@ -280,18 +280,19 @@ static void wake_sync_waiters(void) {
     }
 }
 
-// DKB_MUTEX_SPIN=<microseconds> (off unless set): a thread about to sleep in a guest mutex or condition variable wait,
-// or in a wait for a virtual core, first polls for that long without the kernel lock, pausing the host core between
-// reads. A hand-off that comes within it (a mutex convoy passes the mutex every few microseconds) then costs no host
-// sleep and wake-up: a condition variable wake-up costs 3-4 us on Windows (--probe-kernel), twice per pass of a convoy
-// (the mutex to its waiter, the core back to the thread that gave it up). Then the thread sleeps as before.
+// DKB_MUTEX_SPIN=<microseconds> (its default is set in cores_enabled): a thread about to sleep in a guest mutex or
+// condition variable wait, or in a wait for a virtual core, first polls for that long without the kernel lock, pausing
+// the host core between reads. A hand-off that comes within it (a mutex convoy passes the mutex every few
+// microseconds) then costs no host sleep and wake-up: a condition variable wake-up costs 3-4 us on Windows
+// (--probe-kernel), twice per pass of a convoy (the mutex to its waiter, the core back to the thread that gave it up).
+// Then the thread sleeps as before.
 static uint64_t g_mspin_ns;
 static int32_t g_mspin_cap;
 static volatile int32_t g_mspin_now;
 static void mspin_count(int woke, int got, uint64_t ns);
 
 // Holding G on entry and return, not meanwhile: polls *p until it is nonzero (woke) or >= 0 (!woke), or until end.
-// Capped at half the usable logical processors so holders always keep cores on 4-6 LP hosts, and yields every 256
+// Capped by g_mspin_cap (cores_enabled) so the core holders keep host processors, and yields every 256
 // iterations so a descheduled holder on the same core can run.
 static void mspin(const int *p, int woke, uint64_t end) {
     int32_t cap = g_mspin_cap;
@@ -386,15 +387,34 @@ static int cores_enabled(void) {
         if (g_ho_mode)
             rt_log("kernel: directed core hand-off at SVC return %s (DKB_SCHED_HANDOFF)",
                    g_ho_mode == 2 ? "in the B blocks of DKB_AB" : "on");
+        // Unset, it is 20 us on Windows with the core gate on, at most cpus - NCORE - 2 threads polling at once (16
+        // usable logical processors: 8; 12: 4; 10: 2; 8 or fewer: off), so the six core holders and the render, window
+        // and audio threads keep their processors. Breaking terrain on 3.2.0 (#570) passes a guest mutex between the
+        // priority-53 thread and another one 2,200-3,400 times in a frame, two host wake-ups per pass, 17-22 ms of the
+        // main thread's wait. With 20, over 1,900 frames of punching on a 5700X (16 LP; four runs with 20, two
+        // without), frames with over 1,000 critical-path lock hand-offs went from 2-3 per run to none (worst 34.6 ms
+        // -> 29.7-31.5 ms), and the process CPU time stayed within the run-to-run spread (166-183 s against 177-178 s
+        // in 94 s).
+        // Linux and macOS have their own spin-then-sleep locks and other wake-up costs and are not measured, so they
+        // keep it off unless set; so do the handheld profiles (cfg.c PROFILES), where the CPU and GPU share one power
+        // budget and polling CPU time can take clock from the GPU (#671: a Legion Go's GPU drops to 800 MHz when the
+        // game's CPU time rises). Set explicitly, the cap is half the usable processors, as before.
         const char *e = cfg_get("DKB_MUTEX_SPIN");
-        long us = e && *e ? atol(e) : 0;
         uint32_t cpus = plat_cpu_usable();
-        g_mspin_cap = cpus >= 2 ? (int32_t)(cpus / 2) : 0;
+        int set = e && *e;
+        int32_t safe = (int32_t)cpus - NCORE - 2, half = cpus >= 2 ? (int32_t)(cpus / 2) : 0;
+#ifdef _WIN32
+        int def_on = g_cores_on && safe > 0 && !strcmp(cfg_device_profile(), "desktop");
+#else
+        int def_on = 0;
+#endif
+        long us = set ? atol(e) : def_on ? 20 : 0;
+        g_mspin_cap = set ? half : (safe < half ? safe : half);
         g_mspin_ns = us > 0 && g_mspin_cap > 0 ? (uint64_t)(us > 1000 ? 1000 : us) * 1000 : 0;
         if (g_mspin_ns)
             rt_log("kernel: mutex, condition variable and core waits poll %llu us before they sleep "
-                   "(DKB_MUTEX_SPIN, at most %d threads at once on %u logical processors)",
-                   (unsigned long long)(g_mspin_ns / 1000), g_mspin_cap, cpus);
+                   "(DKB_MUTEX_SPIN%s, at most %d threads at once on %u logical processors)",
+                   (unsigned long long)(g_mspin_ns / 1000), set ? "" : " default", g_mspin_cap, cpus);
     }
     return g_cores_on;
 }

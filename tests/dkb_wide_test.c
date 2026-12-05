@@ -10,6 +10,7 @@ static unsigned checks, failures, page_reads, fs_calls, fs_out[2], fs_scene_on;
 static int setting, set_index, scene_index, switched, scene_switched, heapdef_grown, fs_wide;
 static int native_index = -1, native_switched, native_switches;
 static int tall_index = -1, tall_switched, host_registered;
+static int render3d_index = -1, render3d_switched;   // the 3.2.0 image-scale set; -1 is update 1.0.0
 static unsigned settings_version;
 static const char *resolution, *scene_res, *upscaler = "fsr", *dlss_mode = "auto";
 static uint8_t test_page[4096];
@@ -32,16 +33,17 @@ const char *cfg_value(const char *key) {
 unsigned cfg_version(void) { return settings_version; }
 int rt_patch_set(const char *name) {
     if (!strcmp(name, "dkbscene")) return scene_index;
-    if (!strcmp(name, "render3d")) return -1;
+    if (!strcmp(name, "render3d")) return render3d_index;
     if (!strcmp(name, "dkbnative")) return native_index;
     if (!strcmp(name, "dkbtall")) return tall_index;
     CHECK(!strcmp(name, "dkbwide"));
     return set_index;
 }
 void rt_patch_switch(int set, int on) {
-    CHECK(set == 0 || set == scene_index || set == native_index || set == tall_index);
+    CHECK(set == 0 || set == scene_index || set == native_index || set == tall_index || set == render3d_index);
     if (set == 0) switched = on;
     else if (set == tall_index) tall_switched = on;
+    else if (set == render3d_index) render3d_switched = on;
     else if (set == native_index) native_switched = on, native_switches++;
     else scene_switched = on;
 }
@@ -67,6 +69,8 @@ static void reset(const char *text) {
     native_index = -1;
     native_switched = native_switches = 0;
     tall_index = 3;
+    render3d_index = -1;
+    render3d_switched = 0;
     tall_switched = 1;
     host_registered = 0;
     scene_index = -1;
@@ -292,8 +296,60 @@ static void native_aa(void) {
     CHECK(dkb_native_aa() == 0 && native_switches == 0);
 }
 
+// dlss_mode = auto with a temporal upscaler on update 3.2.0 (issue #649): scene_res auto, a temporal upscaler, a
+// dlss_mode of auto and the render3d set give the ratio DKB_AUTO_TEMPORAL_RATIO, and the upscaler then writes the whole
+// display; every other combination keeps what it had. One row per case.
+static void auto_ratio(void) {
+    static const struct {
+        int render3d; const char *upscaler, *scene_res, *dlss_mode;
+        float ratio;   // written at page +0x118, 0 when the scene is not switched
+        unsigned out_w, out_h;   // dkb_wide_upscale_output at a 2560x1440 display
+    } rows[] = {
+        {4, "fsr3", "auto", "auto", 2.25f, 2560, 1440},
+        {4, "fsr4", "auto", "auto", 2.25f, 2560, 1440},
+        {4, "dlss", "auto", "auto", 2.25f, 2560, 1440},
+        {4, "fsr", "auto", "auto", 0, 1706, 960},
+        {4, "bilinear", "auto", "auto", 0, 1706, 960},
+        {4, "fsr3", "auto", "quality", 1.5f, 2560, 1440},
+        {4, "fsr3", "full", "auto", 1.0f, 2560, 1440},
+        {4, "fsr4", "1.5", "auto", 1.5f, 2560, 1440},
+        {-1, "fsr3", "auto", "auto", 0, 2560, 1440},
+        {-1, "fsr3", "auto", "quality", 1.5f, 2560, 1440},
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        reset("2560x1440");
+        heapdef_grown = 1, scene_index = 1;
+        memset(test_page, 0, sizeof test_page);
+        render3d_index = rows[i].render3d, upscaler = rows[i].upscaler, scene_res = rows[i].scene_res;
+        dlss_mode = rows[i].dlss_mode;
+        dkb_wide_init();
+        float ratio;
+        memcpy(&ratio, test_page + 0x118, 4);
+        unsigned out[2];
+        dkb_wide_upscale_output(out);
+        if (ratio != rows[i].ratio || out[0] != rows[i].out_w || out[1] != rows[i].out_h ||
+            (scene_switched != 0) != (rows[i].ratio != 0))
+            fprintf(stderr, "auto_ratio row %zu: ratio %.3f (want %.3f), output %ux%u (want %ux%u), scene set %d\n", i,
+                    ratio, rows[i].ratio, out[0], out[1], rows[i].out_w, rows[i].out_h, scene_switched);
+        CHECK(ratio == rows[i].ratio);
+        CHECK(out[0] == rows[i].out_w && out[1] == rows[i].out_h);
+        CHECK((scene_switched != 0) == (rows[i].ratio != 0));
+        // render3d's image scale is on exactly when dkb_wide_scene wrote the scale of 1.0 for it
+        CHECK(render3d_switched == (rows[i].render3d >= 0 && rows[i].ratio != 0));
+    }
+    // The GSys heap at 2.25: the game sized its pool for 1.5, so a ratio above 1.5 shrinks nothing (dkb_scene_pool
+    // keeps the pool), and the extra is the output's own pool above the stock 200 MiB. 3840x2160 makes it non-zero.
+    reset("3840x2160");
+    render3d_index = 4, scene_index = 1, upscaler = "fsr3";
+    uint32_t pool = dkb_wide_pool_bytes(3840, 2160), scene = dkb_scene_pool(pool, 2.25f);
+    uint64_t want = scene > 0xc800000u ? (scene - 0xc800000u) >> 10 : 0;
+    CHECK(want > 0 && scene == pool);
+    CHECK(dkb_wide_heap_extra_kib() == want);
+}
+
 int main(void) {
     native_aa();
+    auto_ratio();
     heap_extras();
     ordering();
     scene_pool();

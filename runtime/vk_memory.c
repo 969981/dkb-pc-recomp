@@ -80,6 +80,7 @@ typedef struct PoolRec {
     VmaAllocation salloc;
     uint8_t *smap;                     // its mapping; offsets as in buf (from import_lo)
     uint32_t sgen;                     // gen_lock: every page write stamped up to this generation is in the shadow
+    uint32_t sep;                      // gen_lock: DKB_SHADOW_SNAP: the epoch whose write-watch query covered it
     volatile uint8_t stouched;         // on the touched list: the GPU may use it in the submission being recorded
     // Staged mirror (DKB_MIRROR_STAGED, "staged mirror" below). staged is set by vk_pool_init and never changes;
     // sfeed is set by mirror_create before it stores MS_ON and never changes.
@@ -1645,6 +1646,8 @@ static uint64_t snap_regions(uint64_t r0, uint64_t r1, uint32_t epoch) {
 
 int vk_mem_changed_snap(uint64_t addr, uint64_t size, uint32_t since, uint32_t epoch, uint32_t *now) {
     if (!size) { *now = since; return 0; }
+    // With DKB_WB_LAZY (Linux, off by default) this copy into a region already snapped in this epoch is stamped only
+    // at the next snapshot, newer than a render stamped from this one (vk_texture.c gpu_written_entry)
     wb_open(addr, size);
     uint64_t lo = addr & ~0xfffull, hi = (addr + size + 0xfff) & ~0xfffull;
     uint64_t r0 = lo >> SNAP_SHIFT, r1 = (hi - 1) >> SNAP_SHIFT;
@@ -1998,25 +2001,110 @@ static void shadow_copy(PoolRec *r, uint64_t a, uint64_t b) {
     if (a < b) shadow_put(r, a, b);
 }
 
+// DKB_SHADOW_SNAP (off by default; 1 on, ab alternates with the A/B blocks of DKB_AB): the shadow sync takes the CPU's
+// writes from the per-submission write-watch snapshots of the 2 MiB regions (snap_regions, shared with the mirrors'
+// pre-snapshot and the texture checks) instead of querying the pool's own range again at every part. A region is then
+// queried at most once per guest submission by all consumers together; the pages are copied by their generations as
+// before. A write another thread makes into a region after its snapshot of this submission is copied at the next
+// submission's sync, the freshness the VRAM mirrors and the texture checks have always had; the host's own writes
+// (vk_guest_written, the fence write-backs) stamp the generation table directly and are copied at the next sync.
+static int shadow_snap = -1;
+static uint64_t s_snap_syncs, s_snap_queries;     // shadow_lock: since the last log
+
+// DKB_SHADOW_CHECK=1 (test, off by default): after each pool's sync, SCHK_PAGES pages of it, at an offset that moves on
+// with every sync, are compared with guest memory. A page that differs, lies outside the pending GPU writes (sblocked)
+// and has its write-watch bit clear (no CPU write since the last query over it) is a write the shadow missed; one with
+// the bit set was written after the query that last covered it (counted apart: the lag).
+#define SCHK_PAGES 4
+#define SCHK_LOG 16
+static int shadow_check = -1;
+static uint64_t schk_pages[2], schk_lag[2], schk_bad[2], schk_rot;   // shadow_lock; [1]: DKB_SHADOW_SNAP syncs
+
+static int shadow_blocked_any(uint64_t a, uint64_t b) {   // shadow_lock: [a, b) meets a pending GPU write
+    int lo = 0, hi = nsblocked;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (sblocked[mid].hi <= a) lo = mid + 1;
+        else hi = mid;
+    }
+    return lo < nsblocked && sblocked[lo].lo < b;
+}
+
+static void shadow_check_pool(PoolRec *r, int snap) {
+    static int logged;
+    uint64_t lo = r->import_lo & ~0xfffull, hi = r->import_hi, n = (hi - lo + 0xfff) >> GEN_PAGE_SHIFT;
+    if (!n) return;
+    uint64_t first = (schk_rot++ * 7919u) % n;
+    for (uint64_t k = 0; k < SCHK_PAGES && k < n; k++) {
+        uint64_t p = lo + (((first + k) % n) << GEN_PAGE_SHIFT);
+        uint64_t a = p > r->import_lo ? p : r->import_lo, b = p + (1ull << GEN_PAGE_SHIFT) < hi ? p + (1ull << GEN_PAGE_SHIFT) : hi;
+        if (shadow_blocked_any(a, b)) continue;
+        schk_pages[snap]++;
+        const uint8_t *s = r->smap + (a - r->import_lo), *g = (const uint8_t *)(uintptr_t)a;
+        if (!memcmp(s, g, b - a)) continue;
+        uint64_t pg[1];
+        if (mem_written_peek(p, 1ull << GEN_PAGE_SHIFT, pg, 1) != 0) { schk_lag[snap]++; continue; }
+        schk_bad[snap]++;
+        if (logged++ < SCHK_LOG) {
+            uint64_t i = 0;
+            while (i < b - a && s[i] == g[i]) i++;
+            const uint32_t *gs = gen_slot(p, 0);
+            rt_log("mem: shadow check: pool %#llx+%#llx page %#llx differs from guest memory at byte %#llx (shadow %02x guest "
+                   "%02x) with no write-watch bit (%s sync, page generation %u, pool's %u, region frozen %d)",
+                   (unsigned long long)r->lo, (unsigned long long)r->size, (unsigned long long)p, (unsigned long long)i,
+                   s[i], g[i], snap ? "snapshot" : "per-part", gs ? *gs : 0, r->sgen, mem_frozen(p & ~((1ull << REG_SHIFT) - 1)));
+        }
+    }
+}
+
 // shadow_lock and gen_lock held: stamps the pool's written pages and copies those newer than its shadow.
 static void shadow_sync_pool(PoolRec *r) {
     uint64_t lo = r->import_lo, hi = r->import_hi;
-    uint32_t g = ++gen_now;
-    int tracked = 1;
-    for (uint64_t a = lo; a < hi;) {   // one query per run of regions that are not frozen
-        uint64_t b = (a | ((1ull << REG_SHIFT) - 1)) + 1;
-        if (b > hi) b = hi;
-        if (mem_frozen(a)) { a = b; continue; }
-        while (b < hi && !mem_frozen(b)) b = b + (1ull << REG_SHIFT) < hi ? b + (1ull << REG_SHIFT) : hi;
-        s_queries++;
-        if (!ww_stamp(a, b, g, WW_SHADOW)) tracked = 0;
-        a = b;
+    int tracked = 1, snap = 0;
+    uint32_t ep = RT_KNOB_ON(shadow_snap) ? vk_texture_epoch() : 0;
+    if (ep && ((hi - 1) >> SNAP_SHIFT) < SNAP_REGIONS) {
+        // Queried once per submission: the pool's own range, less the frozen regions and those a snapshot of this
+        // submission covered (snap_regions: the mirrors' pre-snapshot, the texture checks), whose pages the generation
+        // table already has.
+        snap = 1, s_snap_syncs++;
+        if (r->sep != ep) {
+            uint32_t g = 0;
+            for (uint64_t a = lo; a < hi;) {
+                uint64_t b = (a | ((1ull << REG_SHIFT) - 1)) + 1, k = a >> SNAP_SHIFT;
+                if (b > hi) b = hi;
+                if (snap_at[k] == ep) {
+                    if (snap_untracked[k]) tracked = 0;
+                    a = b;
+                    continue;
+                }
+                if (mem_frozen(a)) { a = b; continue; }
+                while (b < hi && !mem_frozen(b) && snap_at[b >> SNAP_SHIFT] != ep)
+                    b = b + (1ull << REG_SHIFT) < hi ? b + (1ull << REG_SHIFT) : hi;
+                if (!g) g = ++gen_now;
+                s_queries++, s_snap_queries++;
+                if (!ww_stamp(a, b, g, WW_SHADOW)) tracked = 0;
+                a = b;
+            }
+            if (tracked) r->sep = ep;   // an untracked pool is copied whole at every sync, as before
+        }
+    } else {
+        uint32_t g = ++gen_now;
+        for (uint64_t a = lo; a < hi;) {   // one query per run of regions that are not frozen
+            uint64_t b = (a | ((1ull << REG_SHIFT) - 1)) + 1;
+            if (b > hi) b = hi;
+            if (mem_frozen(a)) { a = b; continue; }
+            while (b < hi && !mem_frozen(b)) b = b + (1ull << REG_SHIFT) < hi ? b + (1ull << REG_SHIFT) : hi;
+            s_queries++;
+            if (!ww_stamp(a, b, g, WW_SHADOW)) tracked = 0;
+            a = b;
+        }
     }
     uint32_t since = r->sgen;
     r->sgen = gen_now;
     if (!tracked) {   // nothing tells which pages changed: all of them
         s_untracked++;
         shadow_copy(r, lo, hi);
+        if (shadow_check) shadow_check_pool(r, snap);
         return;
     }
     uint64_t run = 0;
@@ -2036,12 +2124,15 @@ static void shadow_sync_pool(PoolRec *r) {
         }
     }
     if (run) shadow_copy(r, run, hi);
+    if (shadow_check) shadow_check_pool(r, snap);
 }
 
 // The pools marked since the last call (shadow_touch) take the CPU's writes. A part's sync may take several calls
 // (vk_sync.c prologue_impl); vk_mem_shadow_sync_done ends it.
 void vk_mem_shadow_sync_pools(void) {
     if (!shadow_on) return;
+    if (shadow_snap < 0) shadow_snap = rt_knob("SHADOW_SNAP", "0");
+    if (shadow_check < 0) shadow_check = rt_knob("SHADOW_CHECK", "0") != 0;
     uint64_t t0 = qpc();
     plat_mutex_lock(&shadow_lock);
     if (nstouch) {
@@ -2623,6 +2714,16 @@ static void shadow_log(uint64_t frame) {
            (unsigned long long)s_queries, s_copied / 1048576.0, (unsigned long long)s_untracked, s_wb_bytes / 1048576.0,
            qpc_ms(s_ticks), nspend, s_cmp_bytes / 1048576.0, qpc_ms(s_put_ticks),
            qpc_ms((uint64_t)__atomic_exchange_n(&s_wb_ticks, 0, __ATOMIC_RELAXED)), s_wb_same / 1048576.0);
+    if (shadow_snap > 0)
+        rt_log("mem: shadow snap at frame %llu: %llu of the pool syncs from the submission's snapshots, %llu queries",
+               (unsigned long long)frame, (unsigned long long)s_snap_syncs, (unsigned long long)s_snap_queries);
+    if (shadow_check > 0)
+        rt_log("mem: shadow check at frame %llu: per-part syncs %llu pages compared, %llu written since their query, %llu "
+               "missed; snapshot syncs %llu, %llu, %llu", (unsigned long long)frame, (unsigned long long)schk_pages[0],
+               (unsigned long long)schk_lag[0], (unsigned long long)schk_bad[0], (unsigned long long)schk_pages[1],
+               (unsigned long long)schk_lag[1], (unsigned long long)schk_bad[1]);
+    s_snap_syncs = s_snap_queries = 0;
+    schk_pages[0] = schk_pages[1] = schk_lag[0] = schk_lag[1] = schk_bad[0] = schk_bad[1] = 0;
     s_syncs = s_queries = s_copied = s_untracked = s_wb_bytes = s_ticks = 0;
     s_cmp_bytes = s_put_ticks = s_wb_same = 0;
     plat_mutex_unlock(&shadow_lock);

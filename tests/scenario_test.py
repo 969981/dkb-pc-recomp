@@ -272,6 +272,7 @@ class Suites(unittest.TestCase):
         self.assertGreaterEqual(len(entries), 2)
         for e in entries:
             sc.load(e['scenario'])
+            self.assertTrue(e.get('build', 'build/').startswith('build/'), e)   # relative to the checkout
         self.assertEqual(sc.entry_argv(dict(scenario='a', seconds=25, sweep='X$', repeat=2, env=dict(K=1))),
                          ['a', '--seconds', '25', '--sweep', 'X$', '--repeat', '2', '--env', 'K=1'])
 

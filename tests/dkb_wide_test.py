@@ -15,7 +15,7 @@ def main():
     out = args.out.resolve()
     out.relative_to((ROOT / 'build').resolve())
     out.mkdir(parents=True, exist_ok=True)
-    for name, libs in (('dkb_wide_test', []), ('res_heapdef_test', ['-lzstd'])):
+    for name, libs in (('dkb_wide_test', ['-lm']), ('res_heapdef_test', ['-lzstd'])):
         exe = out / (name + '.exe')
         command = [args.cc, '-std=gnu11', '-O' + args.opt, '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
                    '-Wno-sign-compare', '-Wno-missing-field-initializers', '-I', ROOT / 'runtime',

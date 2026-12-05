@@ -1015,7 +1015,7 @@ static void probe_fonts(void) {
 // The host catalog (ui_text.c): every menu id has its own English, Russian and Chinese text, the software keyboard
 // keeps its game-language rows, and menu_text follows DKB_MENU_LANG.
 static void probe_menu_text(void) {
-    static const char *const langs[] = {"en", "ja", "fr", "de", "it", "es", "nl", "pt", "ru", "zh-Hans", "zh-Hant", "ko"};
+    static const char *const langs[] = {"en", "ja", "fr", "de", "it", "es", "nl", "pt", "ru", "zh-Hans", "zh-Hant", "ko", "pt-BR"};
     for (int id = UI_MENU_FIRST; id <= UI_MENU_LAST_ID; id++) {
         CHECK(ui_text_defined("en", (UiTextId)id) && ui_text_defined("ru", (UiTextId)id) &&
               ui_text_defined("zh-Hans", (UiTextId)id), "menu text id %d lacks en, ru or zh-Hans", id);
@@ -1035,7 +1035,7 @@ static void probe_menu_text(void) {
     CHECK(!strcmp(ui_text_in("ru", UI_SWKBD_OK), "ОК") && !strcmp(ui_text_in("de", UI_SWKBD_CANCEL), "Abbrechen") &&
           !strcmp(ui_text_in("en", UI_SWKBD_OK), "OK"), "keyboard texts changed");
     // language names: the same string in every row
-    for (int id = UI_MENU_LANGNAME_EN; id <= UI_MENU_LANGNAME_KO; id++)
+    for (int id = UI_MENU_LANGNAME_EN; id <= UI_MENU_LANGNAME_PT_BR; id++)
         for (size_t i = 1; i < sizeof langs / sizeof *langs; i++)
             CHECK(!strcmp(ui_text_in(langs[i], (UiTextId)id), ui_text_in("en", (UiTextId)id)), "language name %d differs in %s", id, langs[i]);
     CHECK(!strcmp(ui_text_in("en", UI_MENU_LANGNAME_RU), "Русский"), "Russian is not shown as Russian");
@@ -1054,9 +1054,13 @@ static void probe_menu_text(void) {
     cfg_set("DKB_MENU_LANG", "zh-Hans");
     CHECK(menu_text(UI_MENU_CONTINUE) == ui_text_in("zh-Hans", UI_MENU_CONTINUE),
           "menu_text did not follow MENU_LANG=zh-Hans");
+    cfg_set("DKB_MENU_LANG", "pt-BR");
+    CHECK(menu_text(UI_MENU_CONTINUE) == ui_text_in("pt-BR", UI_MENU_CONTINUE),
+          "menu_text did not follow MENU_LANG=pt-BR");
     cfg_set("DKB_MENU_LANG", "");
     const char *sys = plat_ui_language();
-    const char *auto_lang = !strncmp(sys, "ru", 2) ? "ru" : !strncmp(sys, "zh", 2) ? "zh-Hans" : "en";
+    const char *auto_lang = !strncmp(sys, "ru", 2) ? "ru" : !strncmp(sys, "zh", 2) ? "zh-Hans"
+                          : !strncmp(sys, "pt", 2) ? "pt-BR" : "en";
     CHECK(menu_text(UI_MENU_CONTINUE) == ui_text_in(auto_lang, UI_MENU_CONTINUE),
           "menu_text auto ignores the system language");
 }

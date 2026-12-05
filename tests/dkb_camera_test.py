@@ -58,6 +58,7 @@ uint8_t *plat_file_read(const char *p,uint64_t *s) {abort();}
 int plat_file_exists(const char *p) {abort();}
 int64_t plat_file_size(const char *p) {abort();}
 int plat_file_write_atomic(const char *p,const void *d,size_t n) {abort();}
+void plat_firmware_ids(char a[64],char b[64],char c[64],char d[64]) {a[0]=b[0]=c[0]=d[0]=0;}   // cfg.c's device profile: none
 int plat_exe_path(char *p,size_t n) {abort();}
 int plat_setenv(const char *n,const char *v) {abort();}
 uint32_t plat_cpu_usable(void) {abort();}

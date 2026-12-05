@@ -547,6 +547,7 @@ tier = 1
 area = "gfx"
 cmd = ["{python}", "tests/dkb_wide_test.py", "--cc", "{cc}", "--out", "{out}"]
 needs = ["cc"]
+paths = ["runtime/dkb_wide.c"]
 
 [[test]]
 name = "aoc-romfs"

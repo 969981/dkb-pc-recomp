@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from dkb_wide_layout import BACKGROUNDS, HUD_ANCHORS, TITLE_EFFECT_PATHS, members, patch_archive, patch_title_effect, zstd
+from dkb_wide_layout import BACKGROUNDS, CAPTURES, HUD_ANCHORS, TITLE_EFFECT_PATHS, members, patch_archive, patch_title_effect, zstd
 
 
 def archive(entries):
@@ -99,6 +99,25 @@ class LayoutTests(unittest.TestCase):
             got = struct.unpack_from('<2f', out, 20 + 76)
             self.assertAlmostEqual(got[0], size[0], places=2)
             self.assertAlmostEqual(got[1], size[1], places=2)
+
+    def test_capture_widens_about_its_centre_and_fails_closed_on_another_size(self):
+        def capture(w, h):
+            p = pane('P_3d_00', -300)
+            struct.pack_into('<2f', p, 76, w, h)
+            bg = pane('P_BgCapture_00', 0)   # MenuSkill's full-frame backdrop, also patched
+            struct.pack_into('<2f', bg, 44, 0, 0)
+            struct.pack_into('<2f', bg, 76, 1920, 1080)
+            return archive([('blyt/MenuSkill.bflyt', layout_header(b'FLYT', [p, bg]))])
+        factor = (3840 / 1600) / (16 / 9)
+        out = unpack(patch_archive(capture(1150, 1150), 'MenuSkill', factor))['blyt/MenuSkill.bflyt']
+        self.assertEqual(struct.unpack_from('<f', out, 20 + 44)[0], -300)
+        w, h = struct.unpack_from('<2f', out, 20 + 76)
+        self.assertAlmostEqual(w, 1150 * factor, places=2)
+        self.assertEqual(h, 1150)
+        tall = unpack(patch_archive(capture(1150, 1150), 'MenuSkill', (16 / 9) / (1920 / 1200), tall=True))
+        self.assertEqual(struct.unpack_from('<2f', tall['blyt/MenuSkill.bflyt'], 20 + 76), (1150, 1150))
+        with self.assertRaisesRegex(ValueError, 'unexpected capture size'):
+            patch_archive(capture(1000, 1150), 'MenuSkill', factor)
 
     def test_edges_translate_without_scaling_or_changing_animation_tangents(self):
         original = unpack(fixture())
@@ -195,15 +214,17 @@ class TitleEffectTests(unittest.TestCase):
 def resource_files(version='dkb100'):
     """Complete synthetic RomFS inputs for the installer/generator integration test."""
     files = {}
-    for name in dict.fromkeys((*BACKGROUNDS, *HUD_ANCHORS)):
+    for name in dict.fromkeys((*BACKGROUNDS, *CAPTURES, *HUD_ANCHORS)):
         panes = []
-        for key in dict.fromkeys((*BACKGROUNDS.get(name, {}), *HUD_ANCHORS.get(name, {}))):
+        for key in dict.fromkeys((*BACKGROUNDS.get(name, {}), *CAPTURES.get(name, {}), *HUD_ANCHORS.get(name, {}))):
             if version == 'dkb458752' and name == 'DialogConfirm' and key == 'P_LightBgColor_01':
                 continue
             p = pane(key, HUD_ANCHORS.get(name, {}).get(key, (0, 0))[0])
             if key in BACKGROUNDS.get(name, {}):
                 struct.pack_into('<2f', p, 44, 0, 0)
                 struct.pack_into('<2f', p, 76, 1920, 1080)
+            if key in CAPTURES.get(name, {}):
+                struct.pack_into('<2f', p, 76, *CAPTURES[name][key])
             panes.append(p)
         files[f'Layout/{name}.Nin_Ounce_NVN2.blarc.zs'] = archive([
             (f'blyt/{name}.bflyt', layout_header(b'FLYT', panes))])

@@ -395,24 +395,25 @@ def preflight(layout, options, dest, temp, rep):
     # changes nothing: when every picked file is in the kept build and one is gone, the run uses the recorded sources
     # as a whole, so no file the last build read is left out. Otherwise a missing file is refused by its own path,
     # which names its launcher row (events.py LauncherReporter.wrong_input): a new file is read together with the
-    # others, so each of them has to be there.
+    # others, so each of them has to be there. With the recorded copy gone, a new file that is there asks for the copy
+    # first (on the game row), before any missing file: without the copy it cannot be read whatever else is found, so
+    # a deleted update the kept build holds would mark the update row for a file that alone does not help.
     addons = [path for _, path in getattr(options, 'addons', None) or ()]
     if addons and not (nup_arg or options.exefs or options.romfs):
         kept = {os.path.normcase(p) for p in recorded.get('nup_extra', ())}
-        if (not all(p.is_file() for p in addons) and
-                all(os.path.normcase(str(p.resolve())) in kept for p in addons)):
+        new = [p for p in addons if os.path.normcase(str(p.resolve())) not in kept]
+        base = Path(recorded['nup']) if recorded.get('nup') else None
+        has_base = bool(base and base.is_file())
+        if not has_base and any(p.is_file() for p in new):
+            raise InstallError('dkb.addon_needs_copy')
+        if not new and not all(p.is_file() for p in addons):
             addons = []
         for p in addons:
             if not p.is_file():
                 raise InstallError('dkb.need_nup', path=str(p.resolve()))
-    if addons and not (nup_arg or options.exefs or options.romfs):
-        base = Path(recorded['nup']) if recorded.get('nup') else None
-        if base and base.is_file():
+        # Every file is there: with the copy they go with it; without it, none is new and the kept build has them all
+        if addons and has_base:
             nup_arg = [base, *addons]
-        else:
-            kept = {os.path.normcase(p) for p in recorded.get('nup_extra', ())}
-            if any(os.path.normcase(str(p.resolve())) not in kept for p in addons):
-                raise InstallError('dkb.addon_needs_copy')
     use_recorded_source = not (nup_arg or options.exefs or options.romfs)
     if use_recorded_source and recorded.get('nup'):
         nup_arg = [Path(recorded['nup']), *map(Path, recorded.get('nup_extra', ()))]

@@ -542,6 +542,7 @@ static VkPipeline gpl_link(const VkPipeState *s, const GKey *k, void *l, int b, 
     (void)s; (void)k; (void)l; (void)b; *f = 1; return VK_NULL_HANDLE;
 }
 static void promote(Pipe *p) { (void)p; }
+static void lb_promote(void) {}
 static void job_steal(Pipe *p) { (void)p; }
 static void plat_cond_broadcast(int *c) { (void)c; }
 static void plat_cond_wait_ms(int *c, MockLock *l, uint32_t ms) { (void)c; (void)l; (void)ms; }

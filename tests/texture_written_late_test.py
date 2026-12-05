@@ -88,6 +88,13 @@ static void destroy_tex(Tex *e) { (void)e; rt_fatal("unexpected destroy: fewer t
 static int storage_rewritten(const Tex *e, uint32_t since, uint32_t *now) {
     (void)e; (void)since; rewritten++; *now = 77; return 0;
 }
+// DKB_GPU_WRITE_SNAP: on, its default; gpu_written_entry then stamps from the submission's snapshot, counted the same way
+static uint32_t submit_epoch = 1;
+int rt_knob(const char *name, const char *def) { (void)name; (void)def; return 1; }
+int rt_ab(void) { return 0; }
+int vk_mem_changed_snap(uint64_t addr, uint64_t size, uint32_t since, uint32_t epoch, uint32_t *now) {
+    (void)addr; (void)size; (void)since; (void)epoch; rewritten++; *now = 77; return 0;
+}
 typedef struct PoolRec PoolRec;
 // No pass end is held back (vk_exec.c par_defer): the texture cache's barrier never waits.
 int vk_exec_held_pending(void) { return 0; }

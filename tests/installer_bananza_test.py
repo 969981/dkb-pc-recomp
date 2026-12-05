@@ -1629,6 +1629,40 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(self.run_install()[0], 1)
         self.assertFalse(marker.exists())
 
+    def test_launcher_asks_for_the_copy_before_a_deleted_kept_update(self):
+        # The first build read the copy and a separate update; the player deleted both, then picked a new DLC file.
+        # Without the copy the DLC cannot be read, so the launcher is told about the copy (the game row), not about the
+        # deleted update, which the kept build holds and which alone would not let the run go on.
+        base = self.write_nup()
+        update = Path(self.work.name) / 'update.nup'
+        update.write_bytes(build_nup([(1, self.TITLE | 0x800, 1, {'exefs': tree(self.exefs),
+                                                                  'romfs': {'patch.bin': b'patch'}})]))
+        for name in ('romfs_index.py', 'check_content.py'):
+            shutil.copy(ROOT/'tools'/name, self.root/'tools')
+        self.options.nup, self.options.prepare = [base, update], True
+        marker = self.dest / b.PREPARE_DONE
+        code, lines = self.run_install()
+        self.assertEqual(code, 0, lines)
+        self.assertTrue(marker.is_file())
+        sources = b.statefile.load(self.dest, b.STATE)['sources']
+        self.assertEqual(sources['nup_extra'], [str(update.resolve())])
+        base.unlink()
+        update.unlink()
+        dlc = Path(self.work.name) / 'new dlc.nup'
+        dlc.write_bytes(build_nup([(2, self.TITLE + 0x1000, 1, {'romfs': {'d.bin': b'dlc'}})]))
+        self.options.nup, self.options.addons = None, [('update', update), ('dlc', dlc)]
+        self.options.input_files = {str(update.resolve()): 'update', str(dlc.resolve()): 'dlc'}
+        self.calls.clear()
+        code, lines = self.run_install()
+        self.assertEqual(code, 1)
+        self.assertFalse(marker.exists())
+        wrong = [line for line in lines if line.startswith('wrong-input ')]
+        self.assertEqual(len(wrong), 1, lines)
+        self.assertTrue(wrong[0].startswith('wrong-input game '), lines)
+        self.assertEqual(lines[-1], render(load_catalog(), 'dkb.addon_needs_copy'))
+        self.assertEqual(self.calls, [])
+        self.assertEqual(b.statefile.load(self.dest, b.STATE)['sources'], sources)
+
     def test_launcher_is_told_the_update_has_the_wrong_version(self):
         # Every file opens and they open together, but the separate update holds an ExeFS of no supported version:
         # the update's row is the wrong one, not the game's.

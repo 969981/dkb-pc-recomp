@@ -423,7 +423,9 @@ uint64_t frame_step_ticks(void);                           // game time since th
 // without DKB_AB. rt_knob(name, def) reads the switch
 // DKB_<name> once per call (def when unset): 0 off, 2 for "ab" (on in the B blocks only), 1 for anything else;
 // callers keep it and test it with RT_KNOB_ON. The perf line counts the B frames of its window (tools/ab_summary.py
-// compares the windows that are wholly A or wholly B).
+// compares the windows that are wholly A or wholly B). With DKB_AB set, the fps lines (frame_rate.c speed_report, every
+// 120 presents) are printed without DKB_TRACE=perf too, with their window's B frames and world clock, so an A/B can
+// run without the perf trace's own costs (its CPU-time reads around each write-watch query, for one).
 int rt_ab(void);
 int rt_knob(const char *name, const char *def);
 #define RT_KNOB_ON(mode) ((mode) == 2 ? rt_ab() : (mode))

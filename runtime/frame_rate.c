@@ -363,6 +363,8 @@ double frame_step_limit_hz(void) {
 
 // ---- DKB_TRACE=perf speed lines
 static uint64_t win_t0, win_frames, win_hist[4];   // win_hist: frames by present interval 1, 2, 3+ ([0] unused)
+static uint64_t win_ab;                             // DKB_AB: frames of the window in B blocks (rt_ab), for A/B runs
+                                                    // without DKB_TRACE=perf
 static double win_game;
 static int probe = -1;
 static float last_pos[3];
@@ -411,13 +413,14 @@ static void speed_report(uint64_t now, double step, int interval) {
     win_frames++;
     win_game += step;
     win_hist[interval < 1 ? 1 : interval > 3 ? 3 : interval]++;
+    win_ab += (uint64_t)rt_ab();
     if (win_frames < 120) return;
     if (probe < 0) {
         const char *e = cfg_get("DKB_SPEED_PROBE");
         probe = e && !strcmp(e, "1");
     }
     double wall = (double)(now - win_t0) * 1e-9;
-    char pos[160] = "";
+    char pos[200] = "";
     float p[3];
     if (probe && player_pos(p)) {
         double d = last_pos_ns ? hypot(p[0] - last_pos[0], p[2] - last_pos[2]) : 0,
@@ -426,6 +429,11 @@ static void speed_report(uint64_t now, double step, int interval) {
                  s > 0 ? d / s : 0);
         memcpy(last_pos, p, sizeof p);
         last_pos_ns = now;
+    }
+    if (cfg_get("DKB_AB")) {
+        size_t o = strlen(pos);
+        snprintf(pos + o, sizeof pos - o, "; ab %llu/%llu; world %.1f s", (unsigned long long)win_ab,
+                 (unsigned long long)win_frames, (double)frame_step_world_us() * 1e-6);
     }
     if (step_word)
         rt_log("fps: %llu frames in %.3f s (%.1f fps), %.3f s game stepped, speed %.3f; interval 1/2/3+ %llu/%llu/%llu%s",
@@ -438,6 +446,7 @@ static void speed_report(uint64_t now, double step, int interval) {
     win_t0 = now;
     win_frames = 0;
     win_game = 0;
+    win_ab = 0;
     memset(win_hist, 0, sizeof win_hist);
 }
 
@@ -507,5 +516,9 @@ void frame_step_present(uint64_t display_ns, uint64_t phase_ns, int interval) {
     atomic_store_explicit(&game_us, atomic_load_explicit(&game_us, memory_order_relaxed) + (uint64_t)(game * 1e6 + 0.5),
                           memory_order_relaxed);
     world_clock(game);
-    if (rt_trace & RT_TRACE_PERF) speed_report(display_ns, step_min ? game : step, interval);
+    // DKB_AB alone (no DKB_TRACE=perf) also gets the fps lines, with the world clock: an in-run A/B without the
+    // perf trace's own costs (its per-query CPU-time reads in the replay).
+    static int ab_lines = -1;
+    if (ab_lines < 0) ab_lines = cfg_get("DKB_AB") != NULL;
+    if ((rt_trace & RT_TRACE_PERF) || ab_lines) speed_report(display_ns, step_min ? game : step, interval);
 }

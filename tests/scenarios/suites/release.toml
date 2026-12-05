@@ -1,5 +1,6 @@
 # The gate before a release, run locally (GitHub CI has no game or saves): python tools/scenario.py --suite release
-# Around 17 minutes on one GPU: the cave at its own length, then 20 stages of 25 s of game time (about 30 s each).
+# Around 19 minutes on one GPU: the cave at its own length, then 20 stages of 25 s of game time (about 30 s each), then
+# the 3.2.0 open world from #411's save (skipped without build/saves/i411/ or a 3.2.0 build).
 [[entry]]
 scenario = "tutorial-cave"
 
@@ -7,3 +8,8 @@ scenario = "tutorial-cave"
 scenario = "tutorial-cave"
 sweep = 'LevelStage$'   # the 20 layers, each started by warping the cave's save (tools/save_warp.py)
 seconds = 25
+
+[[entry]]
+scenario = "i411"
+build = "build/dkb458752"   # the save is 3.2.0 with the DLC
+seconds = 70                # the title and the save load take about 57 s

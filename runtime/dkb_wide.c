@@ -25,9 +25,10 @@ static uint32_t dkb_wide_pool_bytes(unsigned w, unsigned h) {
 }
 
 // The size of the image the game's upscaler writes: the virtual display, or two thirds of it where update 3.2.0's render
-// parameters scale the 3D image (the render3d set exists and dkb_wide_scene left it off: scene_res auto). Issue #152
-// and the Hilltop Layer give 2560x1440 -> 1706x960 and 3840x2160 -> 2560x1440 with scene_res auto, 3840x2160 with
-// scene_res set (vk_dlss.c vk_dlss_warm makes its feature for it).
+// parameters scale the 3D image (the render3d set exists and dkb_wide_scene left it off: scene_res auto, except with a
+// temporal upscaler at dlss_mode auto, where dkb_scene_ratio gives DKB_AUTO_TEMPORAL_RATIO and the image is the whole
+// display). Issue #152 and the Hilltop Layer give 2560x1440 -> 1706x960 and 3840x2160 -> 2560x1440 with scene_res auto
+// and the game's own upscaler, 3840x2160 with scene_res set (vk_dlss.c vk_dlss_warm makes its feature for it).
 void dkb_wide_upscale_output(unsigned out[2]) {
     memcpy(out, wide_output, sizeof wide_output);
     if (rt_patch_set("render3d") >= 0 && !image_full) out[0] = out[0] * 2 / 3, out[1] = out[1] * 2 / 3;
@@ -50,10 +51,19 @@ float dkb_dlss_mode_ratio(const char *mode) {
     return 0;
 }
 
+// The scene ratio dlss_mode = auto gives a temporal upscaler on update 3.2.0 (the render3d set exists). The game's own
+// control settles at 1.5 under the recomp, and 3.2.0 draws its 3D image at two thirds of the display, so the display
+// divided by 1.5 / (2/3) = 2.25 draws the scene at about the size the game settles on, and the upscaler then writes the
+// whole display instead of two thirds that the game stretches by 1.5 (issue #649). It assumes the game's control does
+// not move under the recomp: measured on #649, 0 size changes after the first in four heavy runs.
+#define DKB_AUTO_TEMPORAL_RATIO 2.25f
+
 // DKB_SCENE_RES: "auto" leaves the game's dynamic resolution alone. "full" (ratio 1.0) or a ratio from 1.0 to 4.0
 // draws the 3D scene at the virtual display divided by that ratio: the patched store in the controller at main
 // 3c12b4 (patches-dkb100.txt, set dkbscene) loads the ratio from page +0x118. Under emulation the game's own
 // control settles at 1.5, so the pool the game sizes for that 3D size (page +0x110) grows by (1.5 / ratio)^2.
+// With a temporal upscaler (dlss, fsr3, fsr4), scene_res auto and dlss_mode auto, update 3.2.0 (render3d) gets
+// DKB_AUTO_TEMPORAL_RATIO; without the render3d set (1.0.0), or with a named dlss_mode, nothing changes.
 // Returns the ratio in effect, 0 for auto. Needs the dkbwide pool word, so it runs after that set is configured.
 static float dkb_scene_ratio(void) {
     const char *value = cfg_value("DKB_SCENE_RES");
@@ -61,12 +71,19 @@ static float dkb_scene_ratio(void) {
     char tail;
     // dlss_mode names a ratio for the temporal upscalers, and applies only while scene_res is auto
     const char *up = cfg_value("DKB_UPSCALER");
-    if (!strcmp(value, "auto") && (!strcmp(up, "dlss") || !strcmp(up, "fsr3") || !strcmp(up, "fsr4")) &&
-        (ratio = dkb_dlss_mode_ratio(cfg_value("DKB_DLSS_MODE"))) != 0) {
+    int temporal = !strcmp(up, "dlss") || !strcmp(up, "fsr3") || !strcmp(up, "fsr4");
+    if (!strcmp(value, "auto") && temporal && (ratio = dkb_dlss_mode_ratio(cfg_value("DKB_DLSS_MODE"))) != 0) {
         static int logged;
         if (!logged++) rt_log("Bananza resolution: dlss_mode = %s sets the 3D scene ratio %.3f (scene_res is auto)",
                               cfg_value("DKB_DLSS_MODE"), ratio);
         return ratio;
+    }
+    if (!strcmp(value, "auto") && temporal && rt_patch_set("render3d") >= 0) {
+        static int logged;
+        if (!logged++)
+            rt_log("Bananza resolution: dlss_mode = auto sets the 3D scene ratio %.3f with a temporal upscaler "
+                   "on 3.2.0 (the upscaler writes the whole display; scene_res is auto)", DKB_AUTO_TEMPORAL_RATIO);
+        return DKB_AUTO_TEMPORAL_RATIO;
     }
     if (!strcmp(value, "full")) ratio = 1.0f;
     else if (sscanf(value, "%f%c", &ratio, &tail) != 1 || ratio < 1.0f || ratio > 4.0f) ratio = 0;

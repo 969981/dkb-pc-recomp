@@ -1,6 +1,6 @@
 // Catalog of the text the host shows the player (ui_text.h). One array per catalog language, indexed by UiTextId: a new
 // string gets an id in ui_text.h and an entry in every language that has one (a missing entry falls back to English).
-// The software keyboard has every language; the menu has English, Russian and Chinese.
+// The software keyboard has every language; the menu has English, Russian, Chinese and Brazilian Portuguese.
 #include <stdatomic.h>
 #include <string.h>
 
@@ -16,7 +16,8 @@ typedef struct { const char *lang; const char *const *text; } Row;
     [UI_MENU_LANGNAME_EN] = "English", [UI_MENU_LANGNAME_JA] = "日本語", [UI_MENU_LANGNAME_FR] = "Français", \
     [UI_MENU_LANGNAME_DE] = "Deutsch", [UI_MENU_LANGNAME_IT] = "Italiano", [UI_MENU_LANGNAME_ES] = "Español", \
     [UI_MENU_LANGNAME_NL] = "Nederlands", [UI_MENU_LANGNAME_RU] = "Русский", \
-    [UI_MENU_LANGNAME_ZH_HANS] = "简体中文", [UI_MENU_LANGNAME_ZH_HANT] = "繁體中文", [UI_MENU_LANGNAME_KO] = "한국어"
+    [UI_MENU_LANGNAME_ZH_HANS] = "简体中文", [UI_MENU_LANGNAME_ZH_HANT] = "繁體中文", [UI_MENU_LANGNAME_KO] = "한국어", \
+    [UI_MENU_LANGNAME_PT_BR] = "Português (Brasil)"
 
 // SWKBD: TITLE, PROMPT, DEFAULT_NAME (at most 9 UTF-16 units, no '@' '%' '\'), OK, CANCEL, PAD_HINT.
 #define SWKBD(title, prompt, name, ok, cancel, hint) \
@@ -402,7 +403,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_BIND_DESC_R] = "Throw a weapon.", [UI_BIND_DESC_ZL] = "Shield, lock on.", [UI_BIND_DESC_ZR] = "Bow.",
     [UI_BIND_DESC_PLUS] = "Menu, inventory.", [UI_BIND_DESC_MINUS] = "Map.",
     [UI_BIND_DESC_DPAD] = "Quick-select.",
-    [UI_BIND_DESC_MOVE] = "Moves Link like the left stick. The controller's left stick always works too.",
+    [UI_BIND_DESC_MOVE] = "Moves DK like the left stick. The controller's left stick always works too.",
     [UI_BIND_DESC_CAMERA] = "Turns the camera like the right stick. The mouse and the controller's right stick always "
                             "work too.",
     [UI_DKB_BIND_A] = "Jump. Confirms selections in menus.",
@@ -945,7 +946,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_BIND_DESC_R] = "Бросок оружия.", [UI_BIND_DESC_ZL] = "Щит, захват цели.", [UI_BIND_DESC_ZR] = "Лук.",
     [UI_BIND_DESC_PLUS] = "Меню, инвентарь.", [UI_BIND_DESC_MINUS] = "Карта.",
     [UI_BIND_DESC_DPAD] = "Быстрый выбор.",
-    [UI_BIND_DESC_MOVE] = "Двигает Линка, как левый стик. Левый стик контроллера тоже всегда работает.",
+    [UI_BIND_DESC_MOVE] = "Двигает DK, как левый стик. Левый стик контроллера тоже всегда работает.",
     [UI_BIND_DESC_CAMERA] = "Поворачивает камеру, как правый стик. Мышь и правый стик контроллера тоже всегда "
                             "работают.",
     [UI_DKB_BIND_A] = "Прыжок. Подтверждение в меню.",
@@ -1501,7 +1502,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_BIND_DESC_PLUS] = "菜单、道具袋。",
     [UI_BIND_DESC_MINUS] = "地图。",
     [UI_BIND_DESC_DPAD] = "快捷选择。",
-    [UI_BIND_DESC_MOVE] = "像左摇杆一样移动林克。手柄左摇杆始终可用。",
+    [UI_BIND_DESC_MOVE] = "像左摇杆一样移动 DK。手柄左摇杆始终可用。",
     [UI_BIND_DESC_CAMERA] = "像右摇杆一样转动镜头。鼠标和手柄右摇杆始终可用。",
     [UI_DKB_BIND_A] = "跳跃。在菜单中确认选择。",
     [UI_DKB_BIND_B] = "向下出拳。在菜单中返回。",
@@ -1809,6 +1810,577 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_SUPPORT] = "支持本项目：ko-fi.com/lucasblippng",
 };
 
+// Brazilian Portuguese: the menu catalog. It is a menu language only ("pt-BR" in DKB_MENU_LANG); the game's own
+// Portuguese keyboard row stays "pt" (ui_text_lang maps the Switch code pt-BR to it).
+static const char *const text_pt_br[UI_TEXT_COUNT] = {
+    [UI_MENU_SPLASH_STARTING] = "INICIANDO", [UI_MENU_SPLASH_SHADERS] = "PREPARANDO SHADERS",
+    [UI_MENU_SPLASH_PIPELINES] = "CRIANDO PIPELINES", [UI_MENU_SPLASH_GAME] = "INICIANDO O JOGO",
+    [UI_MENU_SPLASH_COUNT_SHADERS] = "%s de %s shaders", [UI_MENU_SPLASH_COUNT_PIPELINES] = "%s de %s pipelines",
+    [UI_MENU_SPLASH_LEFT_SECONDS] = "cerca de %d s restantes nesta etapa",
+    [UI_MENU_SPLASH_LEFT_MINUTES] = "cerca de %d min restantes nesta etapa",
+    [UI_MENU_SPLASH_VERSION] = "v%s  \xc2\xb7  jogo %s",
+    [UI_MENU_SPLASH_TIP_FULLSCREEN] = "F11 alterna entre janela e tela cheia.",
+    [UI_MENU_SPLASH_TIP_SETTINGS] = "No jogo, F1 ou Esc abre as configurações, assim como o botão Home do controle.",
+    [UI_MENU_SPLASH_TIP_OVERLAY] = "No jogo, F10 mostra o painel de desempenho.",
+    [UI_MENU_SPLASH_TIP_GRAPHICS] = "O upscaler e o HDR ficam na aba Gráficos das configurações.",
+    [UI_MENU_SPLASH_TIP_FRAME_RATE] = "O limite de taxa de quadros e a geração de quadros ficam na aba Tela das configurações.",
+    [UI_MENU_SPLASH_TIP_REMAP] = "Botões e teclas podem ser remapeados na aba Controles das configurações.",
+    [UI_MENU_SPLASH_TIP_KEPT] = "O que é preparado agora fica guardado, então as próximas inicializações são mais rápidas.",
+    [UI_MENU_SPLASH_TIP_TABS] = "Nas configurações, Q e E alternam entre as abas.",
+    [UI_MENU_PAD_DEVICE] = "Dispositivo de controle", [UI_MENU_PAD_DEVICE_AUTO_FMT] = "Automático: %s",
+    [UI_MENU_PAD_DEVICE_DESC] = "Escolha qual controle usar. As mudanças valem na hora.\n\n"
+        "Com o Co-op desligado, controles recém-conectados podem assumir o Jogador 1. Se o controle ativo se desconectar, outro controle disponível assume.\n\n"
+        "As escolhas manuais valem na hora. Single-player e co-op guardam atribuições separadas do Jogador 1. "
+        "Automático começa com um controle disponível.\n\n"
+        "Teclado e mouse continuam disponíveis.",
+    [UI_MENU_COOP] = "Co-op",
+    [UI_MENU_COOP_DESC] = "Ligado: um segundo controle conectado pode jogar como Jogador 2.\n\n"
+        "Desligado: um controle recém-conectado pode assumir o Jogador 1. Reconecte um controle que já esteja conectado ou selecione-o em Dispositivo de controle.",
+    [UI_MENU_PAD2_DEVICE] = "Controle do Jogador 2",
+    [UI_MENU_PAD2_DEVICE_DESC] = "Automático usa um controle disponível. Uma atribuição manual reserva esse controle para o Jogador 2 "
+        "quando outro controle pode jogar como Jogador 1. O Jogador 1 tem prioridade se as duas atribuições apontarem para o mesmo controle.",
+    [UI_MENU_PAD2_NEEDS_COOP] = "Requer Co-op",
+    [UI_MENU_PAD_SHORTCUTS] = "Atalhos do controle",
+    [UI_MENU_PAD_SHORTCUTS_DESC] = "Ligado: Plus + Minus ou Guide/Home abre as configurações, L3 + R3 alterna o painel de desempenho.\n\nDesligado: o controle não tem atalhos e todos os botões vão para o jogo (útil no Steam Deck, cujos atalhos usam esses botões). F1 no teclado ainda abre as configurações.",
+    [UI_MENU_PAD_FULLSCREEN_HOLD] = "Atalho de tela cheia por segurar",
+    [UI_MENU_PAD_FULLSCREEN_HOLD_DESC] = "Desligado: Plus + Minus abre ou fecha as configurações.\n\nLigado: segure Plus + Minus por 0,5 segundo para alternar a tela cheia.\n\nGuide/Home e F1 no teclado continuam disponíveis nos dois modos.",
+    [UI_MENU_SHORTCUT_SETTINGS_COMBO_DESC] = "Pressione juntos os botões Plus e Minus mostrados para abrir ou fechar as configurações.\n\nEste atalho segue os botões configurados.\n\nEquivalente no teclado: F1.",
+    [UI_MENU_SHORTCUTS] = "Atalhos",
+    [UI_MENU_SHORTCUT_READONLY] = "Atalhos somente leitura",
+    [UI_MENU_SHORTCUT_SETTINGS] = "Abrir menu de configurações",
+    [UI_MENU_SHORTCUT_SETTINGS_DESC] = "Pressione o botão Guide ou Home para abrir ou fechar as configurações.\n\nEquivalente no teclado: F1.\n\nO cliente ou o sistema operacional precisa repassar este botão ao jogo.",
+    [UI_MENU_SHORTCUT_FULLSCREEN] = "Alternar tela cheia",
+    [UI_MENU_SHORTCUT_FULLSCREEN_DESC] = "Segure juntos os dois botões mostrados por 0,5 segundo para alternar a tela cheia.\n\nSolte os dois antes de repetir.\n\nEquivalente no teclado: F11.",
+    [UI_MENU_SHORTCUT_PERFORMANCE] = "Alternar dados de desempenho",
+    [UI_MENU_SHORTCUT_PERFORMANCE_DESC] = "Pressione juntos os dois cliques de analógico para percorrer os dados de desempenho: Desligado, FPS, Completo e Detalhado.\n\nEste atalho segue os cliques de analógico configurados.\n\nEquivalente no teclado: F10.",
+    [UI_MENU_PAD_CONNECTED] = "Conectado",
+    [UI_MENU_PAD_WAITING] = "Conecte um controle para continuar",
+    [UI_MENU_PAD_NONE] = "Nenhum controle conectado",
+    [UI_MENU_PAD_SAVED] = "Controle salvo",
+    SWKBD("Entrada de texto", "Digite um nome", "Cavalo", "OK", "Cancelar", "Controle: A = OK, B = Cancelar"),
+
+    [UI_MENU_TITLE] = "Configurações",
+    [UI_MENU_TAB_DISPLAY] = "Tela", [UI_MENU_TAB_GRAPHICS] = "Gráficos",
+    [UI_MENU_TAB_GAME] = "Jogo", [UI_MENU_TAB_SOUND] = "Som",
+    [UI_MENU_TAB_CONTROLS] = "Controles", [UI_MENU_TAB_MENU] = "Menu", [UI_MENU_TAB_ADVANCED] = "Avançado",
+    [UI_MENU_TAB_AMIIBO] = "Amiibo",
+    [UI_MENU_CONTINUE] = "Continuar", [UI_MENU_QUIT] = "Sair do jogo",
+    [UI_MENU_ON] = "Ligado", [UI_MENU_OFF] = "Desligado", [UI_MENU_AUTO] = "Automático", [UI_MENU_IS_DEFAULT] = "Padrão",
+    [UI_MENU_AFTER_RESTART] = "Requer reinício", [UI_MENU_SET_BY_ENV] = "Bloqueado por variável de ambiente",
+    [UI_MENU_SAVE_FAILED] = "não foi possível salvar as configurações",
+    [UI_MENU_VERSION] = "DKB Recomp %s, jogo %s",
+    [UI_MENU_SUPPORT] = "Apoie o projeto: ko-fi.com/lucasblippng",
+
+    [UI_MENU_FULLSCREEN] = "Tela cheia", [UI_MENU_FULLSCREEN_DESC] = "Preenche a tela com o jogo; F11 alterna.",
+    [UI_MENU_WINDOW_MODE] = "Modo de janela",
+    [UI_MENU_WINDOW_MODE_DESC] = "F11 alterna entre Em janela e o último modo de tela cheia que você usou.",
+    [UI_MENU_WINDOW_MODE_WINDOWED] = "Em janela", [UI_MENU_WINDOW_MODE_BORDERLESS] = "Sem bordas",
+    [UI_MENU_WINDOW_MODE_FULLSCREEN] = "Tela cheia",
+    [UI_MENU_WINDOW_SIZE] = "Tamanho da janela", [UI_MENU_WINDOW_SIZE_DESC] = "Define o tamanho da janela da área de trabalho no modo Em janela.",
+    [UI_MENU_WINDOW_SIZE_CUSTOM] = "Personalizado",
+    [UI_MENU_WINDOWED_ONLY] = "Disponível apenas no modo Em janela",
+    [UI_MENU_PRESENT] = "Sincronia de quadros", [UI_MENU_PRESENT_DESC] = "VSync espera a tela atualizar.\n"
+                             "Mailbox mostra o último quadro pronto a cada atualização, quando houver suporte.\n"
+                             "Imediato envia os quadros assim que ficam prontos e pode causar tearing.",
+    [UI_MENU_PRESENT_MAILBOX] = "Mailbox", [UI_MENU_PRESENT_VSYNC] = "VSync", [UI_MENU_PRESENT_IMMEDIATE] = "Imediato",
+    [UI_MENU_PRESENT_IN_USE] = "em uso: %s",
+    [UI_MENU_FRAME_GEN] = "Geração de quadros (experimental)",
+    [UI_MENU_FRAME_GEN_DESC] = "Mostra quadros gerados entre cada dois quadros do jogo para um movimento mais suave, ao custo de um pouco de atraso nos comandos. "
+                               "Movimentos rápidos e cortes de câmera podem mostrar artefatos.\n\n"
+                               "Desligado: só os quadros do próprio jogo, sem atraso extra. Automático: um quadro para cada atualização da tela, "
+                               "mostrado um quadro do jogo depois. 2x a 8x: essa quantidade de quadros para cada um do jogo, sem passar do que a tela consegue mostrar.\n\n"
+                               "Requer a Sincronia de quadros em Mailbox ou Imediato. "
+                               "Os quadros gerados são omitidos após uma travada e quando o próximo quadro do jogo já está esperando.",
+    [UI_MENU_FRAME_GEN_2X] = "2x", [UI_MENU_FRAME_GEN_3X] = "3x", [UI_MENU_FRAME_GEN_4X] = "4x", [UI_MENU_FRAME_GEN_5X] = "5x",
+    [UI_MENU_FRAME_GEN_6X] = "6x", [UI_MENU_FRAME_GEN_7X] = "7x", [UI_MENU_FRAME_GEN_8X] = "8x",
+    [UI_MENU_FRAME_GEN_VSYNC] = "inativo com VSync",
+    [UI_MENU_FRAME_GEN_BY] = "Geração de quadros feita por",
+    [UI_MENU_FRAME_GEN_BY_DESC] = "Integrado cria os quadros só a partir da imagem. O AMD FSR 3.1 também usa a profundidade e o movimento da cena "
+                                  "e um fluxo óptico, o que exige mais tempo da GPU. O NVIDIA DLSS usa as mesmas entradas com o DLSS Frame Generation, "
+                                  "em uma RTX 40 ou mais nova (o NGX decide; só no Windows). "
+                                  "Os dois criam apenas os quadros 2x.\n\n"
+                                  "Os dois exigem um upscaler temporal (DLSS, FSR 3.1 ou FSR 4) com o 3D desenhado abaixo do tamanho de saída; "
+                                  "um quadro que eles não conseguem criar recebe o integrado.",
+    [UI_MENU_FRAME_GEN_BUILTIN] = "Integrado", [UI_MENU_FRAME_GEN_FSR3] = "AMD FSR 3.1",
+    [UI_MENU_FRAME_GEN_DLSS] = "NVIDIA DLSS",
+    [UI_MENU_FRAME_GEN_BY_NEEDS] = "requer DLSS, FSR 3.1 ou FSR 4 com o 3D abaixo do tamanho de saída",
+    [UI_MENU_MIRROR_BUDGET] = "Limite de memória espelho",
+    [UI_MENU_MIRROR_BUDGET_DESC] = "Um teto para a memória de vídeo que as cópias da memória do jogo (modo de memória da GPU: Mirror) ocupam juntas, para sobrar espaço para texturas em uma placa pequena. "
+                                   "Automático permite um quarto da placa, no máximo 3 GiB, e um oitavo em uma placa de 4,5 GiB ou menos. "
+                                   "A memória que teve a cópia recusada é lida pela GPU a partir da memória do sistema. Experimente quando o jogo ficar lento depois de um tempo em uma placa com 8 GB ou menos.",
+    [UI_MENU_MIRROR_BUDGET_NONE] = "Sem limite", [UI_MENU_FMT_MIB] = "%s MiB",
+    [UI_MENU_LOD_BIAS] = "Detalhe das texturas com upscaling (experimental)",
+    [UI_MENU_LOD_BIAS_AMD] = "Regra da AMD",
+    [UI_MENU_LOD_BIAS_DESC] = "Com FSR 3.1, FSR 4 ou DLSS e a resolução da cena 3D diferente de Completa, as texturas são escolhidas para a imagem pequena e ficam borradas depois do upscaling.\n\n"
+                              "Desligado: o detalhe de textura do próprio jogo. Automático: as texturas são escolhidas para o tamanho ampliado, então superfícies e textos sobre elas ficam mais nítidos; "
+                              "padrões finos podem tremer mais. Regra da AMD: um passo mais nítido que o Automático, como recomenda a documentação do FSR da AMD; "
+                              "padrões finos podem tremer ainda mais. Não tem efeito com o upscaler do próprio jogo.\n\nVale após reiniciar.",
+    [UI_MENU_GPU] = "Placa de vídeo", [UI_MENU_GPU_DESC] = "Escolha qual placa de vídeo executa o jogo. Use Automático, a menos que precise selecionar uma placa específica.",
+    [UI_MENU_GPU_AUTO] = "Automático",
+    [UI_MENU_PERF_OVERLAY] = "Painel de desempenho",
+    [UI_MENU_PERF_OVERLAY_DESC] = "Mostra o FPS no canto superior direito. Contador mostra um número grande, sem fundo. Completo também mostra um gráfico do tempo de quadro e estatísticas do hardware. "
+                                  "Detalhado divide cada quadro do gráfico em suas partes: o trabalho do próprio jogo, a preparação do quadro para a GPU, "
+                                  "as esperas por motivo e o limite de taxa de quadros. Pressione F10 para percorrer os modos.",
+    [UI_MENU_PERF_OFF] = "Desligado", [UI_MENU_PERF_FPS] = "FPS", [UI_MENU_PERF_FULL] = "Completo", [UI_MENU_PERF_BREAKDOWN] = "Detalhado",
+    [UI_MENU_PERF_COUNTER] = "Contador",
+    // printf format of the overlay line in FPS mode: the frame rate
+    [UI_PERF_LINE_FPS] = "%.0f fps",
+    [UI_PERF_LINE_FPS_FG] = "%.0f fps (%.0f) FG",
+    // the small label beside the number in Counter mode
+    [UI_PERF_FPS_LABEL] = "FPS",
+    [UI_MENU_RESOLUTION_GROUP] = "Resolução",
+    [UI_MENU_DISPLAY_OUTPUT] = "Saída de vídeo",
+    [UI_MENU_RENDER_OPTIONS] = "Opções de renderização",
+    [UI_MENU_OUTPUT_RES] = "Resolução de renderização",
+    [UI_MENU_ULTRAWIDE] = "Ultrawide",
+    [UI_MENU_ENABLE_ULTRAWIDE] = "Ativar ultrawide",
+    [UI_MENU_ULTRAWIDE_DESC] = "Alarga a visão do jogo para telas 21:9 e 32:9.",
+    [UI_MENU_WIDE_RES] = "Resolução de renderização",
+    [UI_MENU_WIDE_RES_DESC] = "Define a resolução da imagem do jogo antes de ela ser ajustada à sua tela. "
+                             "Resoluções maiores podem ficar mais nítidas e usam mais GPU e memória de vídeo.\n\n"
+                             "Ative o Ultrawide para ver as opções 21:9 e 32:9.",
+    [UI_MENU_HUD_POSITION] = "Posição da HUD",
+    [UI_MENU_HUD_POSITION_DESC] = "Coloca os indicadores de canto perto das bordas da tela ou os mantém dentro de uma "
+                                 "área 16:9 centralizada. Menus e marcadores de mira continuam centralizados.",
+    [UI_MENU_HUD_EDGES] = "Bordas da tela", [UI_MENU_HUD_CENTERED] = "Centralizada (16:9)",
+    [UI_MENU_WIDE_DISABLED] = "Ative o Ultrawide primeiro",
+    [UI_MENU_OUTPUT_RES_DESC] = "O tamanho em que o jogo desenha a imagem e a interface. Acima de 1920 x 1080 o jogo precisa de "
+                                "mais memória de vídeo e tempo de GPU. Um tamanho mais largo (21:9) alarga a visão da câmera e leva "
+                                "a HUD para os cantos da tela; um mais alto (16:10, Steam Deck) a leva para as bordas "
+                                "superior e inferior.",
+    [UI_MENU_RENDER_SCALE] = "Escala de renderização 3D",
+    [UI_MENU_RENDER_SCALE_DESC] = "Tamanho da cena 3D em relação à resolução do jogo; o FSR do jogo a ajusta para "
+                                  "esse tamanho. Acima de 100 % suaviza serrilhados (supersampling) com um alto custo de GPU.",
+    [UI_MENU_RENDER_SCALE_GAME] = "Jogo (83 %)",
+    [UI_MENU_SCENE_RES] = "Resolução da cena 3D",
+    [UI_MENU_SCENE_RES_DESC] = "Auto deixa o jogo ajustar a cena 3D conforme a carga, em geral a dois terços da resolução de renderização "
+                               "em cada lado, e depois ampliá-la. Completa desenha a cena 3D na resolução de renderização inteira: uma "
+                               "imagem mais nítida com custo maior de GPU, e o upscaler e o DLSS não são usados. Vale na próxima inicialização.",
+    [UI_MENU_SCENE_RES_AUTO] = "Auto (jogo)", [UI_MENU_SCENE_RES_FULL] = "Completa",
+    [UI_MENU_UPSCALER] = "Método de upscaling",
+    [UI_MENU_UPSCALER_DESC] = "O que amplia a cena 3D do jogo. Do próprio jogo mantém o upscaler do jogo. NVIDIA DLSS (versão para Windows, GPU RTX, "
+                              "nvngx_dlss.dll ao lado do dkb.exe), AMD FSR 3.1 e AMD FSR 4 o substituem; o DLSS vale na próxima inicialização. "
+                              "Como a imagem pronta é ajustada à janela depois fica a cargo do Filtro de escala da janela.",
+    [UI_MENU_UPSCALER_GAME] = "Do próprio jogo", [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
+    [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3.1", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
+    [UI_MENU_DLSS_WINDOWS_ONLY] = "O DLSS requer a versão para Windows",
+    [UI_MENU_PRESET] = "Predefinição de desempenho",
+    [UI_MENU_PRESET_DESC] = "Define a resolução de renderização, o upscaler, a compressão de texturas e a geração de quadros "
+                            "para uma classe de PC. Recomendada escolhe o nível pela memória da GPU, pela RAM e pelo número de processadores. "
+                            "As opções que você ajusta à mão sobrepõem a predefinição. Vale na próxima inicialização.",
+    [UI_MENU_PRESET_CUSTOM] = "Personalizada", [UI_MENU_PRESET_RECOMMENDED] = "Recomendada", [UI_MENU_PRESET_MINIMUM] = "1 Mínimo",
+    [UI_MENU_PRESET_LOW] = "2 Baixo", [UI_MENU_PRESET_MEDIUM] = "3 Médio", [UI_MENU_PRESET_HIGH] = "4 Alto",
+    [UI_MENU_PRESET_ULTRA] = "5 Ultra",
+    [UI_MENU_PRESET_DECK_ACTIVE] = "Perfil de portátil ativo",
+    [UI_MENU_PRESET_DECK_DESC] = "O perfil de portátil (device_profile) traz seus próprios padrões. Você pode ajustar opções individuais. "
+                                 "Para usar as predefinições de desempenho, defina device_profile como desktop e reinicie.",
+    [UI_MENU_DLSS_MODE] = "Modo de qualidade do upscaler",
+    [UI_MENU_DLSS_MODE_DESC] = "Quanto a cena 3D é ampliada por DLSS, FSR 3.1 ou FSR 4: DLAA a desenha no tamanho de saída, "
+                               "Ultra Desempenho em um terço dele. Usado enquanto a resolução da cena 3D está em Auto. Vale na próxima inicialização.",
+    [UI_MENU_DLSS_MODE_DLAA] = "DLAA (nativo)", [UI_MENU_DLSS_MODE_QUALITY] = "Qualidade",
+    [UI_MENU_DLSS_MODE_BALANCED] = "Equilibrado", [UI_MENU_DLSS_MODE_PERFORMANCE] = "Desempenho",
+    [UI_MENU_DLSS_MODE_ULTRA_PERF] = "Ultra Desempenho",
+    [UI_MENU_FILTER] = "Filtro de escala da janela",
+    [UI_MENU_FILTER_DESC] = "Como a imagem pronta é ajustada à janela, com qualquer Método de upscaling. AMD FSR 1, o padrão, "
+                            "amplia com o upscaler adaptativo a bordas da AMD quando a janela é maior que a imagem, como antes. "
+                            "Linear é o mais simples e suave; Catmull-Rom e Lanczos mantêm as bordas mais nítidas, Lanczos ainda mais. "
+                            "Esses três também aumentam a nitidez com Nitidez em qualquer tamanho de janela e ajustam a imagem HDR do próprio jogo. "
+                            "Uma janela menor que a imagem é filtrada sobre os pixels que cada pixel da janela cobre.",
+    [UI_MENU_FILTER_LINEAR] = "Linear", [UI_MENU_FILTER_CATMULL_ROM] = "Catmull-Rom", [UI_MENU_FILTER_LANCZOS] = "Lanczos",
+    [UI_MENU_FILTER_FSR1] = "AMD FSR 1",
+    [UI_MENU_FILTER_SHARPNESS_ONLY] = "janela = saída: só importa para a Nitidez",
+    [UI_MENU_ASPECT] = "Escala da tela",
+    [UI_MENU_ASPECT_DESC] = "Padrão mantém a proporção do jogo e adiciona barras pretas se preciso.\n"
+                            "Esticar para preencher usa a janela ou a tela inteira. A imagem só estica se as proporções forem diferentes.",
+    [UI_MENU_ASPECT_FIT] = "Padrão", [UI_MENU_ASPECT_STRETCH] = "Esticar para preencher",
+    [UI_MENU_FOV] = "Campo de visão",
+    [UI_MENU_FOV_DESC] = "Ajusta a visão da câmera como porcentagem do ângulo original. 100% usa a visão padrão do jogo.",
+    [UI_MENU_SHARPNESS] = "Nitidez",
+    [UI_MENU_SHARPNESS_DESC] = "Aumenta a nitidez da imagem pronta ao ajustá-la à janela: com AMD FSR 1 onde ele amplia, e "
+                               "com Linear, Catmull-Rom ou Lanczos em qualquer tamanho de janela, inclusive o da saída. 0 desliga. "
+                               "Demais mostra halos ao redor das bordas.",
+    [UI_MENU_SHARPNESS_NO_EFFECT] = "sem efeito com este filtro de escala aqui: escolha outro",
+    [UI_MENU_NO_UPSCALING] = "Requer uma imagem de jogo menor",
+    [UI_MENU_SMAA] = "Antisserrilhado (SMAA)",
+    [UI_MENU_SMAA_DESC] = "Suaviza serrilhados na imagem do jogo e na HUD. Opções mais altas usam mais tempo de GPU.",
+    [UI_MENU_SMAA_LOW] = "Baixo", [UI_MENU_SMAA_MEDIUM] = "Médio", [UI_MENU_SMAA_HIGH] = "Alto",
+    [UI_MENU_CRT] = "Filtro CRT",
+    [UI_MENU_CRT_DESC] = "Dá à imagem pronta, inclusive à HUD do jogo, o visual de uma tela CRT. Este menu e o painel continuam limpos. "
+                         "Muda na hora.\n\n"
+                         "Desligado: sem passes extras e sem memória extra. Grade de abertura Lottes: o crt-lottes de Timothy Lottes, uma grade de abertura "
+                         "plana (visual parecido com PVM, não um modelo calibrado). TV comum Lottes: o mesmo shader, curvo, com máscara de sombra e brilho "
+                         "do feixe. Hyllian Fast: o crt-hyllian-fast de Hyllian, linhas de varredura e uma máscara magenta e verde. zfast CRT: o "
+                         "zfast de Greg Hogan, linhas de varredura mais suaves e uma máscara de abertura monocromática.\n\n"
+                         "São filtros SDR: com o HDR do próprio jogo eles são ignorados, e a escolha é mantida.",
+    [UI_MENU_CRT_LOTTES_GRILLE] = "Grade de abertura Lottes", [UI_MENU_CRT_LOTTES_TV] = "TV comum Lottes",
+    [UI_MENU_CRT_HYLLIAN] = "Hyllian Fast", [UI_MENU_CRT_ZFAST] = "zfast CRT",
+    [UI_MENU_CRT_NATIVE_HDR] = "ignorado com o HDR do próprio jogo",
+    [UI_MENU_CRT_LINES] = "Linhas do CRT",
+    [UI_MENU_CRT_LINES_DESC] = "As linhas da tela CRT virtual em que a imagem é desenhada, não a resolução de renderização. No máximo metade "
+                               "da altura da janela; a largura segue a proporção da imagem. Uma altura de janela que não é "
+                               "múltiplo exato das linhas pode mostrar moiré.",
+    [UI_MENU_CRT_LINES_240] = "240", [UI_MENU_CRT_LINES_480] = "480", [UI_MENU_CRT_LINES_720] = "720",
+    [UI_MENU_COLOR] = "Cor",
+    [UI_MENU_COLOR_PRESET] = "Perfil de cor",
+    [UI_MENU_COLOR_PRESET_DESC] = "Padrão do jogo usa as cores originais.\nVívido (OLED) aumenta o contraste e a cor.\n"
+                                  "Clareza deixa a imagem um pouco mais clara e vívida.\n\n"
+                                  "Ajustar qualquer controle deslizante muda o perfil para Personalizado.",
+    [UI_MENU_COLOR_DEFAULT] = "Padrão do jogo", [UI_MENU_COLOR_VIVID] = "Vívido (OLED)", [UI_MENU_COLOR_CLARITY] = "Clareza",
+    [UI_MENU_COLOR_CUSTOM] = "Personalizado",
+    [UI_MENU_COLOR_BRIGHTNESS] = "Brilho", [UI_MENU_COLOR_BRIGHTNESS_DESC] = "Deixa a imagem mais clara ou mais escura. O padrão é 0%.",
+    [UI_MENU_COLOR_CONTRAST] = "Contraste",
+    [UI_MENU_COLOR_CONTRAST_DESC] = "Valores maiores deixam as áreas escuras mais escuras e as claras mais claras. O padrão é 100%.",
+    [UI_MENU_COLOR_SATURATION] = "Saturação",
+    [UI_MENU_COLOR_SATURATION_DESC] = "Valores maiores deixam as cores mais vívidas. O padrão é 100%.",
+    [UI_MENU_COLOR_GAMMA] = "Gama",
+    [UI_MENU_COLOR_GAMMA_DESC] = "Abaixo de 1,00 clareia sombras e tons médios. Acima de 1,00 os escurece.",
+    [UI_MENU_HDR_GROUP] = "HDR (experimental)",
+    [UI_MENU_HDR] = "Saída HDR",
+    [UI_MENU_HDR_DESC] = "Realça as luzes da imagem SDR do jogo em uma tela HDR.\n\n"
+                         "Ative o HDR antes nas configurações de vídeo do sistema.",
+    [UI_MENU_HDR_NATIVE] = "HDR do próprio jogo",
+    [UI_MENU_HDR_NATIVE_DESC] = "Usa o HDR do próprio jogo na atualização 3.2.0. As luzes seguem o Brilho de pico até 1400 nits. "
+                                "Este modo desativa FSR 1, SMAA e os ajustes de cor.",
+    [UI_MENU_HDR_PEAK] = "Brilho de pico",
+    [UI_MENU_HDR_PEAK_DESC] = "Ajusta as luzes mais fortes ao brilho de pico da sua tela, em nits.",
+    [UI_MENU_HDR_GAME] = "Brilho do jogo",
+    [UI_MENU_HDR_GAME_DESC] = "Define o brilho dos brancos comuns no jogo e na HUD. Aumente se a imagem parecer escura demais.",
+    [UI_MENU_HDR_UI] = "Brilho do menu de configurações",
+    [UI_MENU_HDR_UI_DESC] = "Define o brilho dos brancos neste menu de configurações. A HUD do jogo segue o Brilho do jogo.",
+
+    [UI_MENU_FRAME_RATE_GROUP] = "Taxa de quadros",
+    [UI_MENU_FPS_LIMIT] = "Limite de taxa de quadros",
+    [UI_MENU_DKB_FPS_LIMIT_DESC] = "Limita a taxa de quadros do jogo. Taxa do monitor usa a taxa de atualização atual da sua tela.",
+    [UI_MENU_FPS_LIMIT_DESC] = "O máximo de quadros por segundo que o jogo desenha. Acima de 60 é experimental e requer que a Velocidade do jogo "
+                               "siga o relógio. Ilimitado é experimental.",
+    [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
+    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
+    // the monitor's refresh rate; printf format with the rate in Hz when it is known
+    [UI_MENU_FPS_DISPLAY] = "Taxa do monitor", [UI_MENU_FPS_DISPLAY_HZ] = "Taxa do monitor (%.0f Hz)",
+    [UI_MENU_FPS_UNLIMITED] = "Ilimitado",
+    [UI_MENU_FPS_NEEDS_REALTIME] = "Ative \"Permitir taxas de quadros maiores\" e reinicie",
+    [UI_MENU_REALTIME] = "Velocidade do jogo segue o relógio",
+    [UI_MENU_REALTIME_DESC] = "Avança o jogo pelo tempo real, então um quadro lento não deixa o jogo mais lento.",
+    [UI_MENU_DKB_REALTIME] = "Permitir taxas de quadros maiores",
+    [UI_MENU_DKB_REALTIME_DESC] = "Libera a opção Limite de taxa de quadros, inclusive taxas acima de 60 FPS. "
+                                "O tempo do jogo se adapta conforme o FPS muda. Este modo é experimental.",
+    [UI_MENU_ANTILAG] = "AMD Anti-Lag 2 (experimental)",
+    [UI_MENU_ANTILAG_DESC] = "GPUs AMD: cada quadro começa o mais tarde possível, para menos atraso nos comandos. Aparece só onde o "
+                             "driver oferece suporte.",
+    [UI_MENU_CLOTH_REALTIME] = "Tecidos pelo relógio",
+    [UI_MENU_CLOTH_REALTIME_DESC] = "Avança tecidos e cabelos também pelo tempo real.",
+    [UI_MENU_HIGHFPS_FIX] = "Correções de taxa de quadros alta",
+    [UI_MENU_HIGHFPS_FIX_DESC] = "Corrige a física que se comporta mal acima de 30 quadros por segundo e objetos que ficam transparentes ou invisíveis acima de 60.",
+    [UI_MENU_GAME_LANG] = "Idioma do jogo", [UI_MENU_GAME_LANG_DESC] = "Idioma dos textos e das vozes do jogo.",
+    [UI_MENU_GAME_LANG_AUTO] = "Automático",
+    [UI_MENU_OPERATION_MODE] = "Modo do console",
+    [UI_MENU_OPERATION_MODE_DESC] = "Escolha qual modo do Switch o jogo usa. Dock é o perfil de TV. Portátil usa o perfil portátil.",
+    [UI_MENU_MODE_DOCKED] = "Dock", [UI_MENU_MODE_HANDHELD] = "Portátil",
+    [UI_MENU_ASSUME_FOCUS] = "Continuar em segundo plano",
+    [UI_MENU_ASSUME_FOCUS_DESC] = "Mantém o jogo rodando enquanto você usa outra janela. Desligue para pausar ao trocar de janela.\n\n"
+                                  "Pausar durante um carregamento pode impedir que ele termine.",
+
+    [UI_MENU_AMIIBO_FOLDER] = "Pasta de amiibo",
+    [UI_MENU_AMIIBO_FOLDER_DESC] = "Qual subpasta da sua pasta de amiibo a lista abaixo mostra.",
+    [UI_MENU_AMIIBO_TOP] = "Pasta principal",
+    [UI_MENU_AMIIBO] = "Amiibo no leitor",
+    [UI_MENU_AMIIBO_DESC] = "O amiibo que o jogo encontra quando pede para você escanear um. Escolha-o e use a opção de amiibo "
+                            "do jogo ou fale com um personagem que peça um; ele é escaneado cada vez que o jogo procura.\n\n"
+                            "Nenhum: o jogo é informado de que não há leitor NFC.",
+    [UI_MENU_AMIIBO_NONE] = "Nenhum",
+    [UI_MENU_AMIIBO_EMPTY] = "Ainda não há arquivos de amiibo. Abra a pasta de amiibo abaixo e coloque nela seus próprios dumps de tags "
+                             "(.bin ou .nfc do Flipper), em subpastas se quiser. Eles aparecem aqui em poucos segundos.",
+    [UI_MENU_AMIIBO_OPEN] = "Arquivos de amiibo",
+    [UI_MENU_AMIIBO_OPEN_DO] = "Abrir pasta",
+    [UI_MENU_AMIIBO_OPEN_DESC] = "Abre a pasta de onde os arquivos de amiibo são lidos, para você adicioná-los ou removê-los. "
+                                 "A tela inicial do programa de instalação também pode copiar arquivos ou uma pasta inteira para ela.\n\n"
+                                 "amiibo_dir no dkb.ini indica outra pasta.",
+
+    [UI_MENU_VOLUME] = "Volume", [UI_MENU_VOLUME_DESC] = "Ajusta o volume geral do jogo. Defina 0% para silenciar o jogo.",
+    [UI_MENU_AUDIO_CHANNELS] = "Saída de áudio",
+    [UI_MENU_AUDIO_CHANNELS_DESC] = "Escolha Estéreo ou surround 5.1. Automático usa 5.1 quando seu dispositivo de áudio padrão tem pelo menos seis canais.",
+    [UI_MENU_CHANNELS_AUTO] = "Automático", [UI_MENU_CHANNELS_STEREO] = "Estéreo", [UI_MENU_CHANNELS_51] = "Surround 5.1",
+
+    [UI_MENU_CONTROLLER] = "Controle", [UI_MENU_MOUSE_KEYBOARD] = "Mouse e teclado",
+    [UI_MENU_MOTION] = "Controles de movimento", [UI_MENU_MOTION_DESC] = "Mirar com o giroscópio do controle.",
+    [UI_MENU_GYRO_CALIBRATION] = "Calibração do desvio do giroscópio",
+    [UI_MENU_GYRO_CALIBRATION_DESC] = "Subtrai o desvio do controle em repouso, medido com a linha de calibração "
+                                      "abaixo. Os valores medidos continuam salvos quando isto está desligado.",
+    [UI_MENU_GYRO_CALIBRATE] = "Calibrar giroscópio",
+    [UI_MENU_GYRO_CALIBRATE_DESC] = "Mede o desvio do giroscópio em repouso e o remove. Apoie o controle em uma superfície ou "
+                                    "segure-o parado por dois segundos.",
+    [UI_MENU_GYRO_CALIBRATE_WAIT] = "Calibrando...",
+    [UI_MENU_GYRO_CALIBRATED] = "%s, calibrado",
+    [UI_MENU_GYRO_CALIBRATE_FAILED] = "A calibração falhou",
+    [UI_MENU_GYRO_CALIBRATE_MOVED] = "O controle se mexeu: segure-o parado e tente de novo",
+    [UI_MENU_GYRO_AUTO_BIAS] = "Aprender o desvio do giroscópio em repouso",
+    [UI_MENU_GYRO_AUTO_BIAS_DESC] = "Aprende o desvio que sobra no giroscópio sempre que o controle fica parado sobre uma "
+                                    "mesa e o subtrai. Para uma mira que escorrega devagar mesmo depois da "
+                                    "calibração. Um controle segurado na mão não é usado para aprender. Experimental.",
+    [UI_MENU_RUMBLE_STRENGTH] = "Intensidade da vibração",
+    [UI_MENU_RUMBLE_STRENGTH_DESC] = "Quão forte o controle vibra.",
+    [UI_MENU_RUMBLE_CURVE] = "Curva da vibração",
+    [UI_MENU_RUMBLE_CURVE_DESC] = "Valores menores deixam as vibrações sutis mais fáceis de sentir.",
+    [UI_MENU_RUMBLE_TRIGGERS] = "Vibração nos gatilhos (Xbox)",
+    [UI_MENU_RUMBLE_TRIGGERS_DESC] = "Ativa a vibração nos gatilhos de controles Xbox compatíveis.",
+    [UI_MENU_RENHDRUM] = "Vibração detalhada (RenHDrum)",
+    [UI_MENU_RENHDRUM_DESC] = "Reproduz a vibração HD do jogo pelo RenHDrum em controles DualSense, Switch Pro e Xbox. Automático usa o renhdrum.dll quando ele está ao lado do dkb.exe (a instalação o baixa); Desligado nunca o carrega, por exemplo se um controle Switch Pro de terceiros se comportar mal. Vale na próxima inicialização.",
+    [UI_MENU_SWITCH2] = "Controles do Switch 2 (Bluetooth)",
+    [UI_MENU_SWITCH2_DESC] = "Joy-Con 2 e Pro Controller 2 por Bluetooth, com vibração HD. Para emparelhar um, segure o botão Sync com o jogo aberto; depois disso qualquer botão o reconecta. Por USB funcionam sem esta opção. Vale na próxima inicialização.",
+    [UI_MENU_PAD_LIBUSB] = "Controles do Switch 2 (USB / libusb)",
+    [UI_MENU_PAD_LIBUSB_DESC] = "Controla o backend libusb do SDL, que ativa controles do Switch 2 e adaptadores de GameCube da Nintendo por USB sem o Steam. Automático o ativa no Windows só quando um deles já está conectado ao iniciar, evitando travamentos com alguns controles XInput; Ligado o mantém ativo para conectar com o jogo aberto; Desligado nunca carrega o libusb. Vale na próxima inicialização.",
+    [UI_MENU_PAD_LAYOUT] = "Layout dos botões",
+    [UI_MENU_PAD_LAYOUT_DESC] = "Escolha o layout físico dos botões frontais. Automático usa o layout do Switch quando o botão "
+                                "da direita é marcado como A e troca A/B e X/Y no caso contrário.\n\n"
+                                "Layout do Switch põe o A à direita e o X em cima. Trocar A/B e X/Y põe o A embaixo "
+                                "e o X à esquerda, mantendo as letras de sempre nas indicações.\n\n"
+                                "Layout do Switch + letras trocadas mantém as posições dos botões do Switch e troca A/B e X/Y "
+                                "nas indicações de letras após reiniciar. Os símbolos do PlayStation seguem o layout ao iniciar.",
+    [UI_MENU_PAD_LAYOUT_AUTO] = "Automático", [UI_MENU_PAD_LAYOUT_NINTENDO] = "Layout do Switch",
+    [UI_MENU_PAD_LAYOUT_XBOX] = "Trocar A/B e X/Y", [UI_MENU_PAD_LAYOUT_XBOX_PROMPTS] = "Layout do Switch + letras trocadas",
+    [UI_MENU_PAD_LAYOUT_IN_USE] = "em uso: %s",
+    [UI_MENU_PAD_LAYOUT_PROMPTS_MISSING] = "faltam os arquivos de indicações: execute a instalação de novo",
+    [UI_MENU_PAD_LAYOUT_PROMPTS_RESTART] = "As indicações mudam após reiniciar",
+    [UI_MENU_DKB_PAD_LAYOUT_RESTART_DETAIL] = "Reinicie o jogo para atualizar as indicações de botões na tela conforme o layout escolhido.",
+    [UI_MENU_PAD_PROMPTS] = "Estilo das indicações de botões",
+    [UI_MENU_DKB_PAD_LAYOUT_DESC] = "Layout do Switch põe o A à direita e o X em cima. "
+                                    "Trocar A/B e X/Y põe o A embaixo e o X à esquerda. Os controles mudam "
+                                    "na hora. As indicações na tela são atualizadas após reiniciar.",
+    [UI_MENU_PAD_PROMPTS_DESC] = "Escolha os ícones de botões na tela. Nintendo e Xbox usam suas respectivas letras. "
+                                "PlayStation usa símbolos. Automático detecta controles PlayStation ao iniciar. "
+                                "Todos os estilos de indicações valem após reiniciar.",
+    [UI_MENU_PAD_PROMPTS_NINTENDO] = "Nintendo", [UI_MENU_PAD_PROMPTS_XBOX] = "Xbox",
+    [UI_MENU_PAD_PROMPTS_PLAYSTATION] = "PlayStation",
+    [UI_MENU_PAD_PROMPTS_KEYBOARD] = "Teclado",
+    [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "As indicações de teclado exigem executar a instalação de novo (ou tools/dkb_ps_prompts.py --keyboard)",
+    [UI_MENU_STICK_DEADZONE] = "Zona morta do analógico",
+    [UI_MENU_STICK_DEADZONE_DESC] = "Define quanto um analógico precisa se mover para ser registrado. Aumente se o personagem ou a câmera andar sozinho.",
+    [UI_MENU_PAD_BACKGROUND] = "Controle em segundo plano",
+    [UI_MENU_PAD_BACKGROUND_DESC] = "Ligado: o controle continua funcionando enquanto outra janela está na frente.\n\n"
+                                   "Desligado: o jogo ignora o controle até a janela voltar para a frente, como faz com o teclado. "
+                                   "Botões segurados quando a janela volta só contam depois de soltos.",
+    [UI_MENU_MOUSE_CAMERA] = "Câmera direta com o mouse",
+    [UI_MENU_MOUSE_CAMERA_DESC] = "O movimento do mouse gira diretamente a câmera de seguimento. Os outros modos de câmera interpretam o movimento do mouse como entrada de analógico.",
+    [UI_MENU_MOUSE_SENS] = "Sensibilidade do mouse",
+    [UI_MENU_MOUSE_SENS_DESC] = "Define quanto a câmera gira quando você move o mouse.",
+
+    [UI_BINDS_HELP_KEYS] = "Clique em uma atribuição ou pressione Enter e depois pressione uma tecla ou botão do mouse. Delete ou Backspace a limpa. "
+                           "Uma tecla já em uso passa para a nova ação.",
+    [UI_BINDS_HELP_PAD] = "Pressione A em uma atribuição e depois um botão do controle. X a limpa. Botões já em uso "
+                          "são trocados. O analógico esquerdo move e o direito controla a câmera.",
+    [UI_BINDS_COL_KEY1] = "Principal", [UI_BINDS_COL_KEY2] = "Secundária",
+    [UI_BINDS_GROUP_BUTTONS] = "Botões", [UI_BINDS_GROUP_MOVE] = "Movimento", [UI_BINDS_GROUP_CAMERA] = "Câmera",
+    [UI_BINDS_PRESS_KEY] = "Pressione uma tecla ou botão do mouse para %s",
+    [UI_BINDS_PRESS_PAD] = "Pressione um botão do controle para %s",
+    [UI_BINDS_CANCEL_HINT] = "Esc cancela, ou aguarde %d s",
+    [UI_BINDS_TAKEN] = "%s foi tirado de %s", [UI_BINDS_SWAPPED] = "%s trocou com %s",
+    [UI_BINDS_RESET] = "Redefinir todas as atribuições",
+    [UI_BINDS_RESET_DESC] = "Volta às teclas e aos botões de controle padrão. O layout de botões acima vale de novo: botões de controle remapeados ficam onde você os pôs até esta redefinição.",
+    [UI_BIND_A] = "A", [UI_BIND_B] = "B", [UI_BIND_X] = "X", [UI_BIND_Y] = "Y",
+    [UI_BIND_LCLICK] = "Clique do analógico esquerdo", [UI_BIND_RCLICK] = "Clique do analógico direito", [UI_BIND_L] = "L",
+    [UI_BIND_R] = "R", [UI_BIND_ZL] = "ZL", [UI_BIND_ZR] = "ZR", [UI_BIND_PLUS] = "Plus", [UI_BIND_MINUS] = "Minus",
+    [UI_BIND_LEFT] = "Direcional para a esquerda", [UI_BIND_UP] = "Direcional para cima",
+    [UI_BIND_RIGHT] = "Direcional para a direita", [UI_BIND_DOWN] = "Direcional para baixo",
+    [UI_BIND_LSTICK_LEFT] = "Mover para a esquerda", [UI_BIND_LSTICK_UP] = "Mover para a frente",
+    [UI_BIND_LSTICK_RIGHT] = "Mover para a direita", [UI_BIND_LSTICK_DOWN] = "Mover para trás",
+    [UI_BIND_RSTICK_LEFT] = "Câmera para a esquerda", [UI_BIND_RSTICK_UP] = "Câmera para cima",
+    [UI_BIND_RSTICK_RIGHT] = "Câmera para a direita", [UI_BIND_RSTICK_DOWN] = "Câmera para baixo",
+    [UI_BIND_DESC_A] = "Interagir, pegar, falar.", [UI_BIND_DESC_B] = "Correr, cancelar, voltar.",
+    [UI_BIND_DESC_X] = "Pular.", [UI_BIND_DESC_Y] = "Atacar.", [UI_BIND_DESC_LCLICK] = "Agachar.",
+    [UI_BIND_DESC_RCLICK] = "Visão em primeira pessoa.", [UI_BIND_DESC_L] = "Habilidades.",
+    [UI_BIND_DESC_R] = "Arremessar uma arma.", [UI_BIND_DESC_ZL] = "Escudo, fixar alvo.", [UI_BIND_DESC_ZR] = "Arco.",
+    [UI_BIND_DESC_PLUS] = "Menu, inventário.", [UI_BIND_DESC_MINUS] = "Mapa.",
+    [UI_BIND_DESC_DPAD] = "Seleção rápida.",
+    [UI_BIND_DESC_MOVE] = "Move o DK como o analógico esquerdo. O analógico esquerdo do controle também sempre funciona.",
+    [UI_BIND_DESC_CAMERA] = "Gira a câmera como o analógico direito. O mouse e o analógico direito do controle também "
+                            "sempre funcionam.",
+    [UI_DKB_BIND_A] = "Pular. Confirma seleções nos menus.",
+    [UI_DKB_BIND_B] = "Socar para baixo. Volta nos menus.",
+    [UI_DKB_BIND_X] = "Socar para cima.",
+    [UI_DKB_BIND_Y] = "Socar para a frente ou balançar o bloco que você está segurando.",
+    [UI_DKB_BIND_LCLICK] = "Usa a ação do clique do analógico esquerdo definida nos controles do Bananza.",
+    [UI_DKB_BIND_RCLICK] = "Usa a ação do clique do analógico direito definida nos controles do Bananza.",
+    [UI_DKB_BIND_L] = "Segure para assobiar e revelar o caminho até o seu objetivo.",
+    [UI_DKB_BIND_R] = "Usa o Tapa para coletar itens por perto e revelar objetos escondidos.",
+    [UI_DKB_BIND_ZL] = "Rolar para a frente ou surfar no terreno enquanto segura um bloco.",
+    [UI_DKB_BIND_ZR] = "Agarrar um bloco de terreno ou arremessar o bloco que você está segurando.",
+    [UI_DKB_BIND_PLUS] = "Abrir o menu de pausa.",
+    [UI_DKB_BIND_MINUS] = "Abrir o mapa.",
+    [UI_DKB_BIND_LEFT] = "Ir para a forma Bananza desbloqueada anterior.",
+    [UI_DKB_BIND_UP] = "Abrir o menu de Habilidades.",
+    [UI_DKB_BIND_RIGHT] = "Ir para a próxima forma Bananza desbloqueada.",
+    [UI_DKB_BIND_DOWN] = "Abrir o Modo Foto quando disponível.",
+    [UI_DKB_BIND_MOVE] = "Mover o Donkey Kong nesta direção.",
+    [UI_DKB_BIND_CAMERA] = "Girar a câmera nesta direção.",
+    [UI_KEY_SPACE] = "Espaço", [UI_KEY_TAB] = "Tab", [UI_KEY_LSHIFT] = "Shift esquerdo", [UI_KEY_LCTRL] = "Ctrl esquerdo",
+    [UI_KEY_UP] = "Seta para cima", [UI_KEY_DOWN] = "Seta para baixo", [UI_KEY_LEFT] = "Seta para a esquerda",
+    [UI_KEY_RIGHT] = "Seta para a direita",
+    [UI_KEY_MOUSE_L] = "Mouse esquerdo", [UI_KEY_MOUSE_R] = "Mouse direito", [UI_KEY_MOUSE_M] = "Mouse do meio",
+    [UI_KEY_MOUSE_X1] = "Mouse 4", [UI_KEY_MOUSE_X2] = "Mouse 5",
+    [UI_KEY_ENTER] = "Enter", [UI_KEY_BACKSPACE] = "Backspace", [UI_KEY_RSHIFT] = "Shift direito",
+    [UI_KEY_RCTRL] = "Ctrl direito", [UI_KEY_LALT] = "Alt", [UI_KEY_CAPSLOCK] = "Caps Lock", [UI_KEY_INSERT] = "Insert",
+    [UI_KEY_DELETE] = "Delete", [UI_KEY_HOME] = "Home", [UI_KEY_END] = "End", [UI_KEY_PAGEUP] = "Page Up",
+    [UI_KEY_PAGEDOWN] = "Page Down", [UI_KEY_NUM_FMT] = "Num %s",
+    [UI_PAD_SOUTH] = "Botão inferior", [UI_PAD_EAST] = "Botão direito", [UI_PAD_WEST] = "Botão esquerdo",
+    [UI_PAD_NORTH] = "Botão superior", [UI_PAD_LSTICK] = "Analógico esquerdo", [UI_PAD_RSTICK] = "Analógico direito",
+    [UI_PAD_L] = "Bumper esquerdo", [UI_PAD_R] = "Bumper direito", [UI_PAD_START] = "Start", [UI_PAD_BACK] = "Voltar",
+    [UI_PAD_DPAD_LEFT] = "Direcional para a esquerda", [UI_PAD_DPAD_UP] = "Direcional para cima",
+    [UI_PAD_DPAD_RIGHT] = "Direcional para a direita", [UI_PAD_DPAD_DOWN] = "Direcional para baixo",
+    [UI_PAD_ZL] = "Gatilho esquerdo", [UI_PAD_ZR] = "Gatilho direito",
+    [UI_PAD_LPADDLE1] = "Botão traseiro esquerdo", [UI_PAD_RPADDLE1] = "Botão traseiro direito",
+    [UI_PAD_LPADDLE2] = "Botão traseiro esquerdo 2", [UI_PAD_RPADDLE2] = "Botão traseiro direito 2", [UI_PAD_TOUCHPAD] = "Touchpad",
+    [UI_PAD_CROSS] = "Cruz", [UI_PAD_CIRCLE] = "Círculo", [UI_PAD_SQUARE] = "Quadrado", [UI_PAD_TRIANGLE] = "Triângulo",
+
+    [UI_MENU_MENU_LANG] = "Idioma das configurações", [UI_MENU_MENU_LANG_DESC] = "Define o idioma do menu de configurações e do painel de desempenho. Padrão do sistema segue "
+                             "o idioma do seu sistema: chinês se for chinês, russo se for russo, português do Brasil se for português e inglês nos demais casos.",
+    [UI_MENU_MENU_LANG_AUTO] = "Padrão do sistema",
+    [UI_MENU_THEME] = "Tema do menu", [UI_MENU_THEME_DK] = "Donkey Kong", [UI_MENU_THEME_CLASSIC] = "Clássico",
+    [UI_MENU_THEME_DESC] = "Escolha o tema do Donkey Kong ou o tema clássico verde e dourado.",
+    [UI_MENU_HINT] = "Dica ao iniciar", [UI_MENU_HINT_TEXT] = "F1 ou Minus + Plus: configurações e Sair do jogo",
+    [UI_MENU_STALE_BUILD] = "Este jogo foi compilado com %s; a instalação é %s. Execute a instalação de novo para atualizar o jogo.",
+    [UI_MENU_HINT_DESC] = "Mostra por alguns segundos como abrir o menu de configurações quando o jogo inicia.",
+
+    [UI_MENU_ADV_WARNING] = "Estas opções servem para testes e solução de problemas. Altere-as só se souber o motivo.",
+    [UI_MENU_GROUP_SCHED] = "Agendamento", [UI_MENU_GROUP_SHADERS] = "Shaders e pipelines",
+    [UI_MENU_GROUP_TEXMEM] = "Texturas e memória", [UI_MENU_GROUP_FIXES] = "Correções de renderização",
+    [UI_MENU_GROUP_VULKAN] = "Vulkan", [UI_MENU_GROUP_DIAG] = "Diagnóstico",
+    [UI_MENU_ASYNC_PREEMPT] = "Preempção de núcleo virtual",
+    [UI_MENU_ASYNC_PREEMPT_DESC] = "Permite que uma thread do jogo interrompa outra no mesmo núcleo virtual.",
+    [UI_MENU_PREEMPT_OFF] = "Desligado", [UI_MENU_PREEMPT_ON] = "Ligado", [UI_MENU_PREEMPT_INHERIT] = "Só herança",
+    [UI_MENU_REPLAY_ASYNC] = "Preparação de quadros da GPU em thread própria",
+    [UI_MENU_REPLAY_ASYNC_DESC] = "Prepara os quadros para a GPU em uma thread separada em vez da thread do jogo. Adiciona até um quadro de latência.",
+    [UI_MENU_REPLAY_THREADS] = "Threads gravando passes de renderização grandes",
+    [UI_MENU_REPLAY_THREADS_DESC] = "Grava os desenhos dos passes de renderização grandes nesta quantidade de threads ao mesmo tempo. Automático usa 6 threads com 12 ou mais processadores lógicos e 4 com 6 a 11 (na AMD só placas dedicadas, no driver proprietário ou no RADV, onde foi medido); Desligado as grava em uma thread. Mais rápido em áreas cheias em CPUs com muitos núcleos.",
+    [UI_MENU_TIMER_1MS] = "Timer de 1 ms do Windows",
+    [UI_MENU_TIMER_1MS_DESC] = "Aumenta a resolução do timer do sistema para 1 ms, para um ritmo de quadros mais estável.",
+    [UI_MENU_PIPE_WAIT] = "Tratamento de desenhos em espera",
+    [UI_MENU_PIPE_WAIT_DESC] = "Padrão mantém o agendamento atual com um worker reservado para desenhos em espera; Antigo (draw) usa o agendamento anterior.",
+    [UI_MENU_PIPE_WAIT_DEFAULT] = "Padrão", [UI_MENU_PIPE_WAIT_DRAW] = "Antigo (draw)",
+    [UI_MENU_PIPE_SKIP] = "Desenhos ignorados enquanto um pipeline é criado",
+    [UI_MENU_PIPE_SKIP_DESC] = "Quais desenhos são descartados em vez de esperar pelo pipeline.",
+    [UI_MENU_PIPE_SKIP_STRICT] = "Estrito", [UI_MENU_PIPE_SKIP_ANY] = "Qualquer",
+    [UI_MENU_PIPE_SKIP_FULLSCREEN] = "Passes de tela cheia",
+    [UI_MENU_LIB_PREBUILD] = "Pré-criação de bibliotecas de estágio",
+    [UI_MENU_LIB_PREBUILD_DESC] = "Cria bibliotecas de estágios de shader antecipadamente, em segundo plano.",
+    [UI_MENU_LIB_PREBUILD_THREADS] = "Threads da pré-criação de bibliotecas",
+    [UI_MENU_LIB_PREBUILD_THREADS_DESC] = "Threads usadas na pré-criação; Automático escolhe um número a partir da sua CPU.",
+    [UI_MENU_PIPE_PREBUILD] = "Pré-criação de pipelines",
+    [UI_MENU_PIPE_PREBUILD_DESC] = "Cria antecipadamente os pipelines conhecidos.",
+    [UI_MENU_PREWARM_XLATE] = "Pré-aquecimento do tradutor",
+    [UI_MENU_PREWARM_XLATE_DESC] = "Threads que traduzem shaders conhecidos ao iniciar; Automático usa metade das threads da CPU, no máximo 16.",
+    [UI_MENU_GPL] = "Biblioteca de pipelines gráficos",
+    [UI_MENU_GPL_DESC] = "Usa a extensão de biblioteca de pipelines do Vulkan; desligue se o seu driver se comportar mal com ela.",
+    [UI_MENU_ASTC] = "Decodificação de texturas ASTC", [UI_MENU_ASTC_DESC] = "Onde as texturas ASTC comprimidas são decodificadas.",
+    [UI_MENU_ASTC_AUTO] = "Automático", [UI_MENU_ASTC_GPU] = "Shader da GPU", [UI_MENU_ASTC_NATIVE] = "Nativo",
+    [UI_MENU_ASTC_CPU] = "CPU",
+    [UI_MENU_MEMORY] = "Modo de memória da GPU", [UI_MENU_MEMORY_DESC] = "Como a memória do jogo é compartilhada com a GPU.",
+    [UI_MENU_MEMORY_AUTO] = "Automático", [UI_MENU_MEMORY_IMPORT] = "Import", [UI_MENU_MEMORY_MIRROR] = "Mirror",
+    [UI_MENU_MEMORY_VERIFY] = "Verify",
+    [UI_MENU_TEX_ALIAS] = "Aliasing de texturas", [UI_MENU_TEX_ALIAS_DESC] = "Uma textura nova criada sobre a memória de uma textura ativa começa com o conteúdo dela em vez de vazia.",
+    [UI_MENU_TEX_VRAM_PRESSURE] = "Limite de memória de texturas", [UI_MENU_TEX_VRAM_PRESSURE_DESC] = "Porcentagem da memória de vídeo acima da qual as texturas liberadas pelo jogo são descartadas (voltam do armazenamento quando usadas de novo). 0 as mantém.",
+    [UI_MENU_ASTC_BC] = "Comprimir ASTC para BC3", [UI_MENU_ASTC_BC_DESC] = "Com o decodificador na GPU: recodifica as texturas ASTC decodificadas para BC3, um quarto da memória de vídeo. Para GPUs com 4 GB ou menos; as texturas ficam um pouco mais quadriculadas.",
+    [UI_MENU_LOD_GUARD] = "Proteção de LOD", [UI_MENU_LOD_GUARD_DESC] = "Evita objetos piscando no lugar errado ou um fundo distante achatado por um quadro, esperando o jogo terminar de reescrever os dados de nível de detalhe antes de a GPU os ler.",
+    [UI_MENU_FIX_C0] = "Correção do buffer de constantes",
+    [UI_MENU_FIX_C0_DESC] = "Preenche o banco de constantes c0 reservado do driver (tamanhos de armazenamento, tamanho do dispatch, tamanho do ponto, instância base) em vez de ler zeros.",
+    [UI_MENU_FIX_ZERO] = "Zerar a nova memória da GPU",
+    [UI_MENU_FIX_ZERO_DESC] = "Novos pools de memória da GPU começam preenchidos com zeros, como a memória do Switch.",
+    [UI_MENU_LIST_RESTART] = "Reinício de primitivas em listas",
+    [UI_MENU_LIST_RESTART_DESC] = "Aplica o reinício de primitivas do jogo aos desenhos de listas de triângulos, como o Switch faz. Sem isso os índices de reinício são desenhados como vértices: triângulos longos e esticados, por exemplo no mapa. Requer uma GPU com primitiveTopologyListRestart.",
+    [UI_MENU_BIND_SKIP] = "Pular binds repetidos",
+    [UI_MENU_BIND_SKIP_DESC] = "Otimização: pula os binds que não mudaram.",
+    [UI_MENU_SHADER_MEMO] = "Memo de shaders", [UI_MENU_SHADER_MEMO_DESC] = "Otimização: lembra as buscas de shaders.",
+    [UI_MENU_PIPE_MEMO] = "Memo de pipelines", [UI_MENU_PIPE_MEMO_DESC] = "Otimização: reaproveita o pipeline do desenho anterior quando o estado se repete.",
+    [UI_MENU_TEX_MEMO] = "Memo de binds de texturas", [UI_MENU_TEX_MEMO_DESC] = "Otimização: lembra os descritores de texturas entre desenhos.",
+    [UI_MENU_DESC_TEMPLATE] = "Templates de descritores",
+    [UI_MENU_DESC_TEMPLATE_DESC] = "Otimização: atualiza descritores em lote.",
+    [UI_MENU_PUSH_SKIP] = "Pular push constants repetidas",
+    [UI_MENU_PUSH_SKIP_DESC] = "Otimização: pula as push constants que não mudaram.",
+    [UI_MENU_SPLIT_DRAWS] = "Envio antecipado para a GPU",
+    [UI_MENU_SPLIT_DRAWS_DESC] = "Envia o trabalho da GPU em partes a cada N desenhos entre passes, para a GPU começar mais cedo; 0 desliga.",
+    [UI_MENU_VK_VALIDATION] = "Camada de validação",
+    [UI_MENU_VK_VALIDATION_DESC] = "Verifica cada chamada do Vulkan e deixa o jogo bem mais lento.",
+    [UI_MENU_VK_VALIDATION_MISSING] = "A camada de validação não está instalada.",
+    [UI_MENU_VK_DYN_VERTEX] = "Estado de vértices dinâmico",
+    [UI_MENU_VK_DYN_VERTEX_DESC] = "Força a entrada de vértices dinâmica ligada ou desligada; o padrão depende da GPU.",
+    [UI_MENU_VK_DYN_A2C] = "Alpha to coverage dinâmico",
+    [UI_MENU_VK_DYN_A2C_DESC] = "Força o alpha to coverage dinâmico ligado ou desligado. Padrão: desligado no driver da AMD para RDNA 2 e "
+                                "anteriores, que desenha os personagens pretos com ele, e ligado nos demais.",
+    [UI_MENU_VK_SUBGROUP_PIN] = "Fixar tamanho do subgrupo", [UI_MENU_VK_SUBGROUP_PIN_DESC] = "Fixa o tamanho do subgrupo dos shaders.",
+    [UI_MENU_TRACE] = "Registro de desempenho", [UI_MENU_TRACE_DESC] = "Grava os tempos dos quadros em um arquivo.",
+    [UI_MENU_FLIGHT] = "Gravador de voo",
+    [UI_MENU_FLIGHT_DESC] = "Guarda um histórico curto e o salva quando um quadro trava.",
+    [UI_MENU_FLIGHT_SPIKE_MS] = "Limite de travada (ms)",
+    [UI_MENU_FLIGHT_SPIKE_MS_DESC] = "Tempo de quadro que conta como travada.",
+    [UI_MENU_INPUT_RECORD] = "Gravação de comandos",
+    [UI_MENU_INPUT_RECORD_DESC] = "Grava seus comandos em um arquivo para relatórios de bugs.",
+    [UI_MENU_OPEN_LOG] = "Abrir pasta de logs", [UI_MENU_OPEN_LOG_DESC] = "Mostra a pasta com os arquivos de log.",
+    [UI_MENU_COPY_INFO] = "Copiar informações do sistema",
+    [UI_MENU_COPY_INFO_DESC] = "Copia GPU, driver, CPU, RAM e as configurações alteradas para a área de transferência.",
+    [UI_MENU_SAVE_REPORT] = "Salvar relatório de bug",
+    [UI_MENU_SAVE_REPORT_DESC] = "Grava um zip com as informações do sistema, logs e configurações na pasta reports ao lado do dkb.exe e a mostra. Anexe-o a uma issue do GitHub.",
+    [UI_MENU_SAVE_REPORT_DONE] = "Salvo",
+    [UI_MENU_COPY_INFO_DONE] = "Copiado", [UI_MENU_ACTION_FAILED] = "não funcionou",
+    [UI_MENU_RESET] = "Redefinir todas as configurações para o padrão", [UI_MENU_RESET_DESC] = "Vale para todas as abas.",
+    [UI_MENU_RESET_CONFIRM] = "Redefinir todas as configurações para o padrão?", [UI_MENU_RESET_YES] = "Redefinir",
+    [UI_MENU_RESET_NO] = "Cancelar",
+    [UI_MENU_TAB_MODS] = "Mods",
+    [UI_MENU_MODS_NOTE] = "As mudanças valem na próxima inicialização. Clique em um mod ou pressione A para ligá-lo ou desligá-lo; esquerda e direita o movem na ordem, e o primeiro mod vence quando dois usam o mesmo arquivo.",
+    [UI_MENU_MODS_EMPTY] = "Ainda não há mods. Coloque cada mod em sua própria pasta dentro da pasta mods ao lado do dkb.exe (Abrir pasta de mods abaixo) e reinicie o jogo. Veja docs/mods.md.",
+    [UI_MENU_MODS_OFF] = "Os mods estão desligados (DKB_ROMFS_MODS=0).",
+    [UI_MENU_MODS_OPEN] = "Abrir pasta de mods",
+    [UI_MENU_MODS_OPEN_DESC] = "Mostra a pasta de mods ao lado do dkb.exe e a cria se ela não existir.",
+    [UI_MENU_MODS_LOOSE] = "Arquivos soltos",
+    [UI_MENU_MODS_BY] = "por %s", [UI_MENU_MODS_FILES] = "%u arquivos",
+    [UI_MENU_MODS_OVERRIDDEN] = "%u sobrescritos por mods superiores",
+    [UI_MENU_MODS_PATCHES] = "patches de código exigem a instalação",
+    [UI_MENU_MODS_DETAIL] = "%u substituem, %u adicionam. Pasta: %s (layout %s).",
+    [UI_MENU_TAB_DEBUG] = "Debug",
+    [UI_MENU_DBG_NOTE] = "Para testes e relatórios de bugs: aparece porque debug_menu está ligado no dkb.ini (ou DKB_DEBUG_MENU=1). Mudar uma opção aqui pode deixar o jogo mais lento ou instável.",
+    [UI_MENU_DBG_GROUP_LIVE] = "Números ao vivo",
+    [UI_MENU_DBG_GROUP_SWITCHES] = "Opções de debug",
+    [UI_MENU_DBG_GROUP_ACTIONS] = "Relatório",
+    [UI_MENU_DBG_FPS] = "Taxa de quadros",
+    [UI_MENU_DBG_FRAME] = "Tempo de quadro",
+    [UI_MENU_DBG_REPLAY] = "Tempo de replay",
+    [UI_MENU_DBG_DRAWS] = "Desenhos por quadro",
+    [UI_MENU_DBG_PIPES_BUILT] = "Pipelines criados",
+    [UI_MENU_DBG_PIPES_QUEUED] = "Pipelines na fila",
+    [UI_MENU_DBG_PIPES_DESC] = "Pipelines gráficos criados desde que a aba foi aberta pela primeira vez nesta sessão (os contadores rodam enquanto esta aba ou o painel completo está visível).",
+    [UI_MENU_DBG_COUNTER_DESC] = "Somente leitura; atualizado enquanto esta aba está aberta.",
+    [UI_MENU_DBG_STALLS] = "Travamentos",
+    [UI_MENU_DBG_STALLS_DESC] = "Vezes em que o watchdog de travamento não encontrou quadro apresentado durante o Tempo de dump de travamento; cada uma tem um dump no log.",
+    [UI_MENU_DBG_PROFILE] = "Perfil do dispositivo",
+    [UI_MENU_DBG_MODS] = "Mods ativos",
+    [UI_MENU_DBG_BUILD] = "Versão do jogo",
+    [UI_MENU_DBG_FIX_VS_FAULT] = "Pular light-quad",
+    [UI_MENU_DBG_FIX_VS_FAULT_ALL] = "Todas as GPUs",
+    [UI_MENU_DBG_FIX_VS_FAULT_DESC] = "O salto do estágio de vértices que causa falha em GPUs NVIDIA na descida do Snow World (docs/dkb-testing.md). Todas as GPUs o executa em qualquer lugar, para comparar uma perda de dispositivo na AMD.",
+    [UI_MENU_DBG_STALL_DUMP] = "Tempo de dump de travamento",
+    [UI_MENU_DBG_STALL_DUMP_DESC] = "Segundos sem quadro apresentado antes de o log receber o dump do agendador. 0 desliga.",
+
+    [UI_MENU_OV_FPS] = "%.0f FPS", [UI_MENU_OV_FPS_FG] = "%.0f (%.0f) FG", [UI_MENU_OV_FRAME_MS] = "%.1f ms", [UI_MENU_OV_GAME_PCT] = "jogo %.0f%%",
+    [UI_MENU_OV_MAX_MS] = "máx. %.1f ms",
+    [UI_MENU_OV_GPU] = "GPU", [UI_MENU_OV_CPU] = "CPU", [UI_MENU_OV_RAM] = "RAM", [UI_MENU_OV_VRAM] = "VRAM",
+    [UI_MENU_OV_TEMP] = "Temperatura", [UI_MENU_OV_POWER] = "Consumo", [UI_MENU_OV_CLOCK] = "Clock",
+    [UI_MENU_OV_NONE] = "-",
+    [UI_MENU_OV_REPLAY] = "Preparação de quadros da GPU", [UI_MENU_OV_GPU_TIME] = "GPU ocupada por quadro",
+    [UI_MENU_OV_PIPE_WAIT] = "Esperas de pipeline",
+    [UI_MENU_OV_SHADER_WAIT] = "Esperas de shader", [UI_MENU_OV_TEX_UPLOADS] = "Envios de textura",
+    [UI_MENU_OV_PART_GAME] = "Jogo", [UI_MENU_OV_PART_TEX] = "Esperas de textura", [UI_MENU_OV_PART_FENCE] = "Esperas da GPU",
+    [UI_MENU_OV_PART_PRESENT] = "Esperas de apresentação", [UI_MENU_OV_PART_PACE] = "Limite de quadros",
+    [UI_MENU_OV_FMT_PCT] = "%.0f%%", [UI_MENU_OV_FMT_TEMP] = "%.0f °C", [UI_MENU_OV_FMT_POWER] = "%.0f W",
+    [UI_MENU_OV_FMT_MHZ] = "%.0f MHz", [UI_MENU_OV_FMT_GB] = "%.1f GB", [UI_MENU_OV_FMT_GB_OF] = "/ %.1f GB",
+    [UI_MENU_OV_GAME_GB] = "jogo %.1f GB", [UI_MENU_OV_FMT_MS] = "%.2f ms", [UI_MENU_OV_PER_FRAME] = "%.1f por quadro",
+    [UI_MENU_OV_WINDOW] = "Janela", [UI_MENU_OV_OUTPUT] = "Imagem do jogo", [UI_MENU_OV_SCENE] = "Cena 3D",
+    [UI_MENU_OV_SCALING] = "Escala", [UI_MENU_OV_LIMIT] = "Limite de quadros", [UI_MENU_OV_PRESENT] = "Apresentação",
+    [UI_MENU_OV_GAME_TIMING] = "Tempo do jogo",
+    [UI_MENU_OV_FMT_SIZE] = "%ux%u", [UI_MENU_OV_FMT_SCENE] = "%ux%u, %.0f%%",
+    [UI_MENU_OV_FMT_UPSCALE] = "%ux%u -> %ux%u",
+    [UI_MENU_OV_NO_UPSCALER] = "sem upscaler",
+    [UI_MENU_OV_FMT_SHARP] = "%s, nitidez %d%%", [UI_MENU_OV_SCALE_NONE] = "nenhuma (1:1)",
+    [UI_MENU_OV_SCALE_BILINEAR] = "bilinear",
+};
+
 #define SWKBD_ONLY(name, ...) static const char *const name[UI_TEXT_COUNT] = {SWKBD(__VA_ARGS__)}
 SWKBD_ONLY(text_ja, "文字入力", "名前を入力してください", "ウマ", "OK", "キャンセル", "コントローラー: A = OK、B = キャンセル");
 SWKBD_ONLY(text_fr, "Saisie de texte", "Entrez un nom", "Cheval", "OK", "Annuler", "Manette : A = OK, B = Annuler");
@@ -1825,6 +2397,7 @@ static const Row rows[] = {
     {"en", text_en}, {"ja", text_ja}, {"fr", text_fr}, {"de", text_de}, {"it", text_it}, {"es", text_es},
     {"nl", text_nl}, {"pt", text_pt}, {"ru", text_ru}, {"zh-Hans", text_zh_hans}, {"zh-Hant", text_zh_hant},
     {"ko", text_ko},
+    {"pt-BR", text_pt_br},   // menu only: ui_text_lang maps the game's pt-BR to "pt", never to this row
 };
 
 const char *ui_text_lang(const char *code) {
@@ -1855,18 +2428,20 @@ const char *ui_text_in(const char *lang, UiTextId id) {
 
 const char *ui_text(UiTextId id) { return ui_text_in(ui_text_lang(ov_language()), id); }
 
-// The menu language, re-read when cfg_version changes. DKB_MENU_LANG "en", "ru" or "zh-Hans"; anything else (unset
-// included) follows the system UI language: Chinese for "zh", "zh-CN", "zh_CN"..., Russian for "ru", "ru-RU"...,
-// else English.
+// The menu language, re-read when cfg_version changes. DKB_MENU_LANG "en", "ru", "zh-Hans" or "pt-BR" ("pt" too);
+// anything else (unset included) follows the system UI language: Chinese for "zh", "zh-CN", "zh_CN"..., Russian for
+// "ru", "ru-RU"..., Brazilian Portuguese for "pt", "pt-BR", "pt_BR", "pt-PT"..., else English.
 static const char *resolve_menu_lang(void) {
     const char *v = cfg_value("DKB_MENU_LANG");
     if (v && !strcmp(v, "ru")) return "ru";
     if (v && !strcmp(v, "en")) return "en";
     if (v && !strncmp(v, "zh", 2)) return "zh-Hans";   // the catalog holds Simplified; Traditional reads it too
+    if (v && !strncmp(v, "pt", 2)) return "pt-BR";
     const char *sys = plat_ui_language();
     if (!sys) return "en";
     if (!strcmp(sys, "ru") || !strncmp(sys, "ru-", 3) || !strncmp(sys, "ru_", 3)) return "ru";
     if (!strncmp(sys, "zh", 2) && (!sys[2] || sys[2] == '-' || sys[2] == '_')) return "zh-Hans";
+    if (!strncmp(sys, "pt", 2) && (!sys[2] || sys[2] == '-' || sys[2] == '_')) return "pt-BR";
     return "en";
 }
 

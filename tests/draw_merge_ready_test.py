@@ -33,9 +33,11 @@ def extract_function(text, signature):
 def build_keys_source():
     source = (ROOT / 'runtime' / 'vk_pipeline.c').read_text(encoding='utf-8')
     fnv_fn = extract_function(source, 'static uint64_t fnv(')
-    start = source.index('#define KEYS_VERSION 3')
+    # The record format is in pipe_keys.h (shared with the Metal back end); the code that fills and hashes records
+    # stays in vk_pipeline.c's "pipeline keys" section
+    start = source.index('// ---- pipeline keys')
     end = source.index('// Appends the pending records', start)
-    keys_block = source[start:end]
+    keys_block = '#include "pipe_keys.h"' + chr(10) + source[start:end]
     prewarm_fn = extract_function(source, 'static const GfxShader *prewarm_stage(')
 
     prelude = r'''#include <stddef.h>

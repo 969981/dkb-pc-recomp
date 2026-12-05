@@ -1,0 +1,14 @@
+# #411: crash entering an Emerald Rush challenge level (3.2.0 with the DLC). The reporter's save stands at the entrance;
+# the challenge level is on the left. Private save in build/saves/i411/.
+description = "#411 Emerald Rush challenge entrance, reporter's save (3.2.0 + DLC)"
+save = "i411"
+input = "tools/input/dkb-title-to-save.txt"
+seconds = 60
+[checks]
+min_fps = 20
+hitch_ms = 500
+skip_world = 5
+perf = "SLOW"
+max_black = 0.95
+hud_band = 0.15
+min_hud_bright = 0.0

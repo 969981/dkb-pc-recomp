@@ -588,7 +588,7 @@ def load_suite(name):
     for e in entries:
         if 'scenario' not in e:
             raise SystemExit(f'scenario: an entry of {path.name} lacks "scenario"')
-        unknown = set(e) - {'scenario', 'seconds', 'env', 'sweep', 'repeat'}
+        unknown = set(e) - {'scenario', 'seconds', 'env', 'sweep', 'repeat', 'build'}
         if unknown:
             raise SystemExit(f'scenario: {path.name}: unknown entry keys {sorted(unknown)}')
     return entries
@@ -694,7 +694,9 @@ def run_suite(a, argv_tail):
     for i, e in enumerate(entries, 1):
         print(f'== suite {a.suite}, entry {i} of {len(entries)}: {e["scenario"]}', flush=True)
         LAST.clear()
-        code = main(entry_argv(e) + argv_tail)
+        # An entry's build (a game version the scenario needs, such as build/dkb458752 for a 3.2.0 save) comes after
+        # the suite's --build, so it wins: argparse keeps the last value.
+        code = main(entry_argv(e) + argv_tail + (['--build', str(ROOT / e['build'])] if 'build' in e else []))
         codes.append(code)
         if code in (SKIP, 2) or 'base' not in LAST:
             rows.append(dict(scenario=str(e['scenario']), stage=None, outcome='skipped' if code == SKIP else 'error', ok=False,
