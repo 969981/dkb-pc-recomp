@@ -8,7 +8,8 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
-from dkb_wide_layout import BACKGROUNDS, CAPTURES, HUD_ANCHORS, TITLE_EFFECT_PATHS, members, patch_archive, patch_title_effect, zstd
+from dkb_wide_layout import (BACKGROUNDS, BACKGROUNDS_458752, CAPTURES, HUD_ANCHORS, TITLE_EFFECT_PATHS, members,
+                            patch_archive, patch_title_effect, zstd)
 
 
 def archive(entries):
@@ -85,6 +86,20 @@ class LayoutTests(unittest.TestCase):
         missing = archive([('blyt/DialogConfirm.bflyt', layout_header(b'FLYT', []))])
         with self.assertRaisesRegex(ValueError, 'missing panes'):
             patch_archive(missing, 'DialogConfirm', 3440 / 2560, version='dkb458752')
+
+    def test_one_point_oh_is_not_asked_for_the_320_only_entries(self):
+        # A 1.0.0 install has neither these layouts nor MapStage's window captures. Reading its RomFS must not ask for
+        # them, or setup builds no ultrawide overlay at all for that game version.
+        only_320 = set(BACKGROUNDS_458752) - set(BACKGROUNDS)
+        self.assertEqual({'EventDialog', 'EventResult', 'Reward', 'RewardDialog', 'TalkVoid'}, only_320)
+        for name in sorted(only_320):
+            path = f'Layout/{name}.Nin_Ounce_NVN2.blarc.zs'
+            self.assertNotIn(path, resource_files('dkb100'))
+            self.assertIn(path, resource_files('dkb458752'))
+        raw = resource_files('dkb100')['Layout/MapStage.Nin_Ounce_NVN2.blarc.zs']
+        self.assertNotEqual(unpack(raw), unpack(patch_archive(raw, 'MapStage', 3440 / 2560)))
+        with self.assertRaisesRegex(ValueError, 'missing panes'):
+            patch_archive(raw, 'MapStage', 3440 / 2560, version='dkb458752')
 
     def test_tall_extends_flat_panes_down_and_art_in_both_axes(self):
         def bg(layout, name):
@@ -212,15 +227,20 @@ class TitleEffectTests(unittest.TestCase):
 
 
 def resource_files(version='dkb100'):
-    """Complete synthetic RomFS inputs for the installer/generator integration test."""
+    """Complete synthetic RomFS inputs for the installer/generator integration test, shaped like the version asked for:
+    1.0.0 does not ship the 3.2.0-only layouts, so it gets no such files."""
+    backgrounds = {name: dict(panes) for name, panes in BACKGROUNDS.items()}
+    if version == 'dkb458752':
+        for name, panes in BACKGROUNDS_458752.items():
+            backgrounds.setdefault(name, {}).update(panes)
     files = {}
-    for name in dict.fromkeys((*BACKGROUNDS, *CAPTURES, *HUD_ANCHORS)):
+    for name in dict.fromkeys((*backgrounds, *CAPTURES, *HUD_ANCHORS)):
         panes = []
-        for key in dict.fromkeys((*BACKGROUNDS.get(name, {}), *CAPTURES.get(name, {}), *HUD_ANCHORS.get(name, {}))):
+        for key in dict.fromkeys((*backgrounds.get(name, {}), *CAPTURES.get(name, {}), *HUD_ANCHORS.get(name, {}))):
             if version == 'dkb458752' and name == 'DialogConfirm' and key == 'P_LightBgColor_01':
                 continue
             p = pane(key, HUD_ANCHORS.get(name, {}).get(key, (0, 0))[0])
-            if key in BACKGROUNDS.get(name, {}):
+            if key in backgrounds.get(name, {}):
                 struct.pack_into('<2f', p, 44, 0, 0)
                 struct.pack_into('<2f', p, 76, 1920, 1080)
             if key in CAPTURES.get(name, {}):

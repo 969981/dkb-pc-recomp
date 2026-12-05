@@ -366,6 +366,7 @@ void rt_frame_presented(const tex_t *t, uint64_t n) {
     fs_save_flush();
     gfx_backend()->save();   // the pipeline cache and keys; nothing on a back end without a device
     input_script_report();
+    fnprof_write();
     prof_write();
     fflush(stderr);
     gfx_exit_release();

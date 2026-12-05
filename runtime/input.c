@@ -94,7 +94,8 @@ static const SDL_GamepadButton pad_sdl[PAD_COUNT] = {
 // applied once. In a script with timed lines (a recording) the untimed ones belong before the world clock: they stop
 // when it starts, as the load ends at another tick in each run. A line "[<time>] wait world|file <name> [timeout_ms]"
 // holds the lines after it until the condition holds (or the timeout runs out), then shifts their clocks so they read
-// <time> there. Parser and scheduler: input_script.c.
+// <time> there. A line "<time> MARK <label>" only logs "input: mark <label> at frame N" and starts a DKB_FNPROF
+// window. Parser and scheduler: input_script.c.
 static ScriptEv *script_ev;
 static int script_n, script_state;   // 0 not loaded, 1 loaded
 static int script_mixed;             // the script has timed lines: its untimed ones end where the world clock starts
@@ -220,7 +221,9 @@ static void script_apply(uint64_t *b, int32_t sl[2], int32_t sr[2]) {
         else if (due == 2)
             rt_log("input: script frame %llu tick %llu (asked %llu): %s", (unsigned long long)fr, (unsigned long long)t,
                    (unsigned long long)e->at, e->text);
-        if (e->stick) { int32_t *s = e->stick == 1 ? sl : sr; s[0] = e->x; s[1] = e->y; }
+        if (e->mark) {
+            if (due == 2) { rt_log("input: mark %s at frame %llu", e->text, (unsigned long long)fr); fnprof_mark(e->text); }
+        } else if (e->stick) { int32_t *s = e->stick == 1 ? sl : sr; s[0] = e->x; s[1] = e->y; }
         else *b |= 1ull << e->bit;
     }
     if (script_done) return;

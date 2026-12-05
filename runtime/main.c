@@ -36,6 +36,7 @@
 #include "platform/platform.h"
 #include "sha256.h"
 #include "splash.h"
+#include "sysinfo.h"
 #include "vk_driver_env.h"
 
 #define MAX_MODULES 16
@@ -179,8 +180,81 @@ static RtConfig cfg;
 const RtConfig *rt_config(void) { return &cfg; }
 
 // ---- runtime services the generated code calls (cpu.h)
+// DKB_FNPROF=1: counts how often each lifted function is entered (FN_ENTER in cpu.h), for finding the functions that run
+// only in one game state (tools/fnprof_diff.py, docs/dkb-testing.md). One open-addressing table of address -> count,
+// shared by every guest thread: an empty slot has key 0 (no function sits at 0), a slot is claimed by CAS on the key and
+// counted with relaxed atomic adds. A probe that finds no slot in FNPROF_PROBE steps adds to a dropped total instead of
+// failing, so a full table loses counts but never stalls or crashes the game.
+#define FNPROF_SLOTS (1u << 18)
+#define FNPROF_PROBE 32
+typedef struct { uint64_t key, n; } FnSlot;
 volatile int g_fnprof = 0;
-void fnprof_hit(uint64_t addr, uint64_t lr, uint64_t x0) { (void)addr, (void)lr, (void)x0; }
+static FnSlot *fn_tab;
+static uint64_t fn_dropped;
+static FILE *fn_out;
+static const char *fn_label = "start";
+
+static void fnprof_start(void) {
+    fn_tab = calloc(FNPROF_SLOTS, sizeof *fn_tab);
+    if (fn_tab) g_fnprof = 1;
+    else rt_log("fnprof: cannot allocate the table");
+}
+
+void fnprof_hit(uint64_t addr, uint64_t lr, uint64_t x0) {
+    (void)lr, (void)x0;
+    uint32_t i = (uint32_t)((addr * 0x9E3779B97F4A7C15ull) >> 46);   // top 18 bits
+    for (int p = 0; p < FNPROF_PROBE; p++, i = (i + 1) & (FNPROF_SLOTS - 1)) {
+        uint64_t k = __atomic_load_n(&fn_tab[i].key, __ATOMIC_RELAXED);
+        if (!k && __atomic_compare_exchange_n(&fn_tab[i].key, &k, addr, 0, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) k = addr;
+        if (k == addr) { __atomic_fetch_add(&fn_tab[i].n, 1, __ATOMIC_RELAXED); return; }
+    }
+    __atomic_fetch_add(&fn_dropped, 1, __ATOMIC_RELAXED);
+}
+
+// Appends the current cumulative counts under the label of the window that just ended; fnprof_diff.py subtracts
+// consecutive dumps. Counting goes on meanwhile, so a dump is a few hits ahead of its mark on the busiest functions.
+// ponytail: not locked, a MARK (input thread) and the exit dump racing would interleave lines; marks are seconds apart.
+static void fnprof_dump(const char *label) {
+    if (!g_fnprof) return;
+    if (!fn_out) {
+        const char *p = cfg_get("DKB_FNPROF_OUT");
+        char def[600];
+        if (!p || !*p) {
+            char dir[500];
+            if (!sysinfo_log_folder(dir, sizeof dir)) snprintf(dir, sizeof dir, ".");
+            snprintf(def, sizeof def, "%s/fnprof.tsv", dir);
+            p = def;
+        }
+        fn_out = fopen(p, "w");
+        if (!fn_out) { rt_log("fnprof: cannot write %s", p); g_fnprof = 0; return; }
+        rt_log("fnprof: writing %s", p);
+    }
+    char d[160];
+    for (uint32_t i = 0; i < FNPROF_SLOTS; i++) {
+        uint64_t k = __atomic_load_n(&fn_tab[i].key, __ATOMIC_RELAXED);
+        if (!k) continue;
+        ldr_describe(k, d, sizeof d);
+        char *sp = strchr(d, ' ');   // "main+0x1234 (symbol+0x10)" -> "main+0x1234"
+        if (sp) *sp = 0;
+        fprintf(fn_out, "%s\t%s\t%llu\n", label, d, (unsigned long long)__atomic_load_n(&fn_tab[i].n, __ATOMIC_RELAXED));
+    }
+    fprintf(fn_out, "%s\t#dropped\t%llu\n", label, (unsigned long long)__atomic_load_n(&fn_dropped, __ATOMIC_RELAXED));
+    fflush(fn_out);
+}
+
+// A MARK line of the input script (input.c): the window named fn_label ends here, the one named label starts.
+void fnprof_mark(const char *label) {
+    if (!g_fnprof) return;
+    fnprof_dump(fn_label);
+    fn_label = strdup(label);
+}
+
+// Exit (boot.c): dumps the last window under its own label (there is no separate "exit" window) and stops counting.
+void fnprof_write(void) {
+    fnprof_dump(fn_label);
+    if (fn_out) { fclose(fn_out); fn_out = NULL; }
+    g_fnprof = 0;
+}
 
 void rt_brk(Cpu *c, uint32_t imm, uint64_t pc) {
     char at[128], lr[128];
@@ -727,6 +801,8 @@ int main(int argc, char **argv) {
     if (cfg.shot && !cfg.seconds) return usage(argv[0]);
     if (cfg.seconds && mode) return usage(argv[0]);
     log_open(!mode);
+    const char *fp = cfg_get("DKB_FNPROF");
+    if (fp && !strcmp(fp, "1")) fnprof_start();   // after log_open: it logs, and the dump goes next to the log
     // Outside log_open, so the line also reaches a frontend that captures stderr into its own file (log_open then keeps
     // no logs/dkb.log).
     const char *stale = rt_stale_tools();

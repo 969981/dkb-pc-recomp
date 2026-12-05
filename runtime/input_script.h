@@ -16,7 +16,7 @@ enum { SCRIPT_WAIT_NONE, SCRIPT_WAIT_WORLD, SCRIPT_WAIT_FILE };
 // seg: the index of the wait line that governs this line (the last one before it), -1 for none (script_link).
 typedef struct {
     uint64_t at, hold, landed;
-    int bit, stick, timed;
+    int bit, stick, timed, mark;   // mark: a MARK line, its label in text (no button, no stick)
     int32_t x, y;
     int logged;
     int wait, seg;

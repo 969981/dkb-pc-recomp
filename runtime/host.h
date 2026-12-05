@@ -30,6 +30,9 @@ extern unsigned rt_trace;                       // from DKB_TRACE=svc,host,ipc,f
 // PERF_TEX: texture uploads on the render thread (deswizzle, decode, staging), PERF_ASTC included
 enum { PERF_PACE, PERF_FENCE, PERF_DRAIN, PERF_PIPE, PERF_XLATE, PERF_TEX, PERF_ASTC, PERF_N };
 void prof_start(void);
+// DKB_FNPROF function-entry counts (main.c): a window ends and one named label starts; the last dump at exit.
+void fnprof_mark(const char *label);
+void fnprof_write(void);
 void prof_write(void);                          // idempotent; boot.c calls it before _exit
 uint64_t perf_begin(void);                      // start time of a wait; pair with perf_end
 void perf_end(int kind, uint64_t t0);           // counts render-thread time only

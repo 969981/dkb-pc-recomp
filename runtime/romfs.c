@@ -295,6 +295,9 @@ static const char *mods_dir(void) {
         int len = plat_exe_path(def, PLAT_PATH_MAX);
         if (len <= 0 || len >= PLAT_PATH_MAX || !(cut = plat_last_sep(def))) return NULL;
         strcpy((char *)cut, "/mods");
+        // Created when missing (a failure is harmless: no mods), so the folder RecompLauncher's Open Mods Folder
+        // button opens (tools/release/recomplauncher.json folders.mods) exists after the first start.
+        plat_fs_mkdir(def);
         dir = def;
     }
     return strcmp(dir, "0") ? dir : NULL;

@@ -235,7 +235,7 @@ class PcacheGateTest(unittest.TestCase):
         fn = extract_function(self.vk_pipeline, 'autosave_once')
         self.assertIn('pipeline_save(1)', fn)
         # last_n / last_ms must only be updated after pipeline_save(1) succeeds
-        self.assertLess(fn.index('pipeline_save(1)'), fn.index('last_n = s.graphics + s.compute'))
+        self.assertLess(fn.index('pipeline_save(1)'), fn.index('last_n = n'))
 
     def test_vk_pipeline_compute_releases_lock_during_build(self):
         fn = extract_function(self.vk_pipeline, 'vk_pipeline_compute')

@@ -7,7 +7,8 @@
     {
       "id": "game",
       "label": "Your Donkey Kong Bananza .nup (base 1.0.0, with or without the 3.2.0 update and DLC in it), or a folder containing its exefs and romfs",
-      "formats": [{ "type": "file", "extensions": ["nup"] }, { "type": "folder" }]
+      "formats": [{ "type": "file", "extensions": ["nup"] }, { "type": "folder" }],
+      "check": { "ids": ["040074A01BF12000", "040074A01BF12800"] }
     },
     {
       "id": "update",
@@ -37,12 +38,69 @@
   "saves": ["{install}/game/profile"],
   "folders": {
     "game": [{ "path": "{install}/game" }],
-    "logs": [{ "path": "{install}/game/logs" }]
+    "logs": [{ "path": "{install}/game/logs" }],
+    "mods": [{ "path": "{install}/game/mods" }]
   },
+  "actions": [
+    { "id": "mods", "label": "Open Mods Folder", "open": "mods" }
+  ],
   "config": [
     { "id": "main", "format": "ini", "file": [{ "path": "{install}/game/dkb.ini" }] }
   ],
+  "system": {
+    "windows": { "version": "10", "graphics": { "vulkan": "1.3" } },
+    "linux": { "graphics": { "vulkan": "1.3" } },
+    "macos": { "version": "14.4" }
+  },
   "settings": [
+    {
+      "id": "window_mode",
+      "label": "Window mode",
+      "choices": [
+        { "label": "Windowed", "set": { "window_mode": "windowed" } },
+        { "label": "Borderless", "set": { "window_mode": "borderless" } },
+        { "label": "Fullscreen", "set": { "window_mode": "fullscreen" } }
+      ],
+      "defaults": { "window_mode": "windowed" }
+    },
+    {
+      "id": "fps_limit",
+      "label": "Frame rate limit",
+      "help": "60 is the console's rate. 30 or 40 for handhelds and slower PCs. Above 60 needs Allow higher frame rates.",
+      "choices": [
+        { "label": "30", "set": { "fps_limit": "30" } },
+        { "label": "40", "set": { "fps_limit": "40" } },
+        { "label": "60", "set": { "fps_limit": "60" } },
+        { "label": "120", "set": { "fps_limit": "120" } },
+        { "label": "Monitor refresh", "set": { "fps_limit": "display" } }
+      ],
+      "defaults": { "fps_limit": "60" }
+    },
+    {
+      "id": "realtime",
+      "label": "Allow higher frame rates",
+      "help": "Experimental. Game time follows the clock, so the frame rate limit can go above 60 (held to 120 at most). Turn it off if a scene misbehaves. Takes effect at the next start.",
+      "choices": [
+        { "label": "Off", "set": { "realtime": "0" } },
+        { "label": "On", "set": { "realtime": "1" } }
+      ],
+      "defaults": { "realtime": "0" }
+    },
+    {
+      "id": "preset",
+      "label": "Performance preset",
+      "help": "Recommended picks a level from your video memory, RAM and processor at start. Options you set yourself win. Takes effect at the next start.",
+      "choices": [
+        { "label": "Custom", "set": { "preset": "custom" } },
+        { "label": "Recommended", "set": { "preset": "recommended" } },
+        { "label": "Minimum", "set": { "preset": "1" } },
+        { "label": "Low", "set": { "preset": "2" } },
+        { "label": "Medium", "set": { "preset": "3" } },
+        { "label": "High", "set": { "preset": "4" } },
+        { "label": "Ultra", "set": { "preset": "5" } }
+      ],
+      "defaults": { "preset": "custom" }
+    },
     {
       "id": "perf_overlay",
       "label": "Performance overlay",

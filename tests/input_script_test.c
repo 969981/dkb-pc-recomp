@@ -27,6 +27,8 @@ int main(void) {
     assert(parse("-5 A\n", &e) == 0);
     assert(parse("10 Q\n", &e) == -1);
     assert(parse("10 LSTICK 5\n", &e) == -1);
+    assert(parse("10 MARK\n", &e) == -1);
+    assert(parse("120 MARK map_open # note\n", &e) == 1 && e.mark && e.bit < 0 && !strcmp(e.text, "map_open") && e.at == 120);
 
     // Untimed button with the default hold, as in tools/input/load_save.txt.
     assert(parse("300 A 4\n", &e) == 1);

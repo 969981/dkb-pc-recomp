@@ -51,6 +51,11 @@ int script_parse_line(char *line, ScriptEv *e, char *err, size_t err_n) {
     if (!strcmp(name, "wait")) return parse_wait(line + off, e, err, err_n);
     long a, b;
     double c;
+    if (!strcmp(name, "MARK")) {   // "<time> MARK <label>": applies once, input.c logs it and tells the profiler
+        if (sscanf(line + off, " %47s", e->text) < 1) { snprintf(err, err_n, "MARK needs a label"); return -1; }
+        e->mark = 1;
+        return 1;
+    }
     if (!strcmp(name, "LSTICK") || !strcmp(name, "RSTICK")) {
         int n = sscanf(line + off, "%ld %ld %lf", &a, &b, &c);
         if (n < 2) { snprintf(err, err_n, "%s needs x y [hold]", name); return -1; }

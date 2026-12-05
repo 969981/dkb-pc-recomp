@@ -9,6 +9,13 @@ area = "tools"
 cmd = ["{python}", "tests/check_content_test.py"]
 
 [[test]]
+name = "fnprof-diff"
+tier = 0
+area = "tools"
+cmd = ["{python}", "tests/fnprof_diff_test.py"]
+paths = ["tools/fnprof_diff.py", "tests/fnprof_diff_test.py"]
+
+[[test]]
 name = "dkb-ps-prompts"
 tier = 0
 area = "tools"
@@ -1225,6 +1232,14 @@ name = "pcache-gate"
 tier = 1
 area = "gfx"
 cmd = ["{python}", "tests/pcache_gate_test.py", "--cc", "{cc}", "--out", "{out}"]
+needs = ["cc"]
+paths = ["runtime/vk_pipeline.c"]
+
+[[test]]
+name = "pcache-autosave"
+tier = 1
+area = "gfx"
+cmd = ["{python}", "tests/pcache_autosave_test.py", "--cc", "{cc}", "--out", "{out}"]
 needs = ["cc"]
 paths = ["runtime/vk_pipeline.c"]
 

@@ -24,6 +24,24 @@ from ultrawide_layout import anim_keys
 # frame with a uniform enlargement, preserving its proportions and cropping y.
 BACKGROUNDS = {
     'Boot': {'P_Bs_00': 'wide'},
+    # The skill point heading (every fifth banana): a cracked plate with the captured characters composited over it.
+    # The plate is textured art, so it covers; P_3d_00/01/02 and P_3dSdw_00 are 1920x1080 pic1 panes with
+    # DynamicCaptureOn, i.e. a live 3D pass whose aspect is the display's, so they go wide like the Capture* panes and
+    # the 2.4:1 pass lands one to one instead of being squashed by 1/1.35 onto a 16:9 quad.
+    'HeadingPwUp': {'P_Crack_00': 'cover',
+                    'P_3d_00': 'wide', 'P_3d_01': 'wide', 'P_3d_02': 'wide', 'P_3dSdw_00': 'wide'},
+    # The Bananza style heading ("Ostrich Bananza!" and the other four forms), same structure as HeadingPwUp: the live
+    # capture goes wide, the magenta plate it is composited over covers. The per-form crack art, the two side
+    # radiation strips and the two 480-wide blur bands are authored pieces at their own offsets, not full-frame plates.
+    'HeadingGetStyle': {'P_Bg_00': 'cover',
+                        'P_3d_00': 'wide', 'P_3d_01': 'wide', 'P_3d_02': 'wide', 'P_3dSdw_00': 'wide'},
+    # The boss intro name card (every boss shares this layout). The backdrop plates are authored 2880x1620 = 16:9 art,
+    # so cover; the boss silhouette and its shadow are the same kind of live 3D capture as HeadingPwUp's, so wide. The
+    # Eft plates and the crack in/out art are left alone.
+    'DemoEnemyName': {'P_Bg_00': 'cover', 'P_BgGorongo_00': 'cover', 'P_BgKingKRool_00': 'cover',
+                      'P_Enemy_00': 'wide', 'P_Enemy_01': 'wide', 'P_Enemy_02': 'wide',
+                      'P_CaptureSdw_00': 'wide', 'P_CaptureEnemy_00': 'wide',
+                      'P_CaptureGorongoSdw_00': 'wide', 'P_CaptureGorongo_00': 'wide'},
     'MenuContinue': {'P_BlackBg_00': 'wide', 'P_Bg_00': 'cover'},
     'MenuMain': {'P_CaptureBg_00': 'wide', 'P_PauseBgCrack_00': 'cover'},
     'MenuModeSelectFirst': {'P_BlackBg_00': 'wide'},
@@ -39,6 +57,16 @@ BACKGROUNDS = {
                     'P_SkyBg_00': 'cover', 'P_SkyBg_01': 'cover', 'P_Wipe_00': 'cover'},
     'Shop': {'P_Blur_00': 'wide', 'P_Blur_01': 'wide', 'P_Bg_00': 'cover'},
     'Wardrobe': {'P_BlackBlur_00': 'wide', 'P_GoldBlur_00': 'wide'},
+    # Full-frame plates that no entry reached, so they kept their 1920x1080 quad and were squashed by hud_x on a wider
+    # display. Only layouts whose every full-frame plate is one of the two kinds already handled above are listed: a
+    # flat fill (*BgColor*, Gradation, Fade) has nothing to distort, and the blurred or real-time frame of the scene
+    # (BgCapture, Capture, WindowCapture, BlackBlur) is already the display's aspect, so wide reaches the edges
+    # undistorted for both. A layout that mixes one of these with textured art (P_Bg_00, P_Bg_01, P_Img_*,
+    # P_CircleBg_00, P_VoidBg_00) is deliberately absent: that art needs cover, which crops 140 px off the top and
+    # bottom on 2.4:1, and those plates have not been looked at yet.
+    'CollectionList': {'P_BgCapture_00': 'wide'},
+    'SculptureMouse': {'P_LightBgColor_00': 'wide'},
+    'DemoTowerInsert': {'P_Gradation_00': 'wide', 'P_BlackBlur_00': 'wide'},
     'Snapshot': {'P_CrackCapture_00': 'wide', 'P_Crack_00': 'cover',
                  'P_CaptureBlur_00': 'wide', 'P_BlackBlur_00': 'wide', 'P_BlackBlur_01': 'wide'},
     'DialogConfirm': {'P_Bg_00': 'cover', 'P_DarkBgColor_00': 'wide',
@@ -52,6 +80,20 @@ BACKGROUNDS = {
     'TransitionMiss': {'P_Bg_00': 'cover'},
     'TransitionTimeUp': {'P_Bg_00': 'cover'},
     'TransitionSkip': {'P_CrackIn_00': 'cover', 'P_CrackOut_00': 'cover'},
+}
+
+# Entries that only 3.2.0 has: merged over BACKGROUNDS when the RomFS being read is 3.2.0, so a 1.0.0 install neither
+# reads a layout it does not ship nor looks for a pane that is not in the one it does. The criterion for each mode is
+# the one above.
+BACKGROUNDS_458752 = {
+    # These five are 3.2.0 layouts; 1.0.0 has no such files.
+    'EventDialog': {'P_BgCapture_00': 'wide', 'P_DarkBgColor_00': 'wide'},
+    'EventResult': {'P_BgCapture_00': 'wide'},
+    'Reward': {'P_BgCapture_00': 'wide'},
+    'RewardDialog': {'P_BgCapture_00': 'wide', 'P_DarkBgColor_00': 'wide'},
+    'TalkVoid': {'P_Capture_00': 'wide', 'P_BgColor_00': 'wide'},
+    # 1.0.0's MapStage has neither window capture; they came with 3.2.0's map.
+    'MapStage': {'P_WindowCapture_00': 'wide', 'P_WindowCaptureOut_00': 'wide'},
 }
 
 # Live 3D captures in a pane smaller than the frame, with their authored size. The capture pass is drawn through the
@@ -176,6 +218,9 @@ def patch_archive(raw, layout, factor, hud_edges=False, version='dkb100', tall=F
     data = bytearray(zstd.decompress(raw))
     entries = list(members(data))
     backgrounds = BACKGROUNDS.get(layout, {})
+    # Merge in the layouts and panes only 3.2.0 has, before the expected set is built from it.
+    if version == 'dkb458752':
+        backgrounds = {**backgrounds, **BACKGROUNDS_458752.get(layout, {})}
     # 3.2.0's DialogConfirm removed this duplicate light background. Keep the other panes and their geometry
     # mandatory; accepting a missing pane globally would hide an unsupported 1.0.0 resource revision.
     if version == 'dkb458752' and layout == 'DialogConfirm':
@@ -213,7 +258,10 @@ def patch_archive(raw, layout, factor, hud_edges=False, version='dkb100', tall=F
                 if pane in backgrounds:
                     x, y = struct.unpack_from('<2f', data, pos + 44)
                     w, h = struct.unpack_from('<2f', data, pos + 76)
-                    if (x, y, w, h) != (0, 0, 1920, 1080) or pane in found:
+                    # The full frame size is what matters; small authored offsets are normal (a shadow capture sits
+                    # at 24, -52), so the origin is bounded rather than pinned. This still catches a layout revision
+                    # that reshapes or rescales the pane.
+                    if (w, h) != (1920, 1080) or not (-200 <= x <= 200 and -200 <= y <= 200) or pane in found:
                         raise ValueError(f'{layout}/{pane}: unexpected baseline geometry')
                     found.add(pane)
                     if backgrounds[pane] == 'cover' or not tall:
@@ -267,7 +315,9 @@ def generate(romfs, out, w, h, hud, version='dkb100'):
 
         tall = w * 9 < h * 16
         factor = (16 / 9) / (w / h) if tall else (w / h) / (16 / 9)
-        layouts = dict.fromkeys((*BACKGROUNDS, *CAPTURES, *(HUD_ANCHORS if hud == 'edges' else ())))
+        # 1.0.0 does not ship the 3.2.0-only layouts, so it is not asked to read them.
+        extra = BACKGROUNDS_458752 if version == 'dkb458752' else {}
+        layouts = dict.fromkeys((*BACKGROUNDS, *extra, *CAPTURES, *(HUD_ANCHORS if hud == 'edges' else ())))
         for layout in layouts:
             path = f'Layout/{layout}.Nin_Ounce_NVN2.blarc.zs'
             raw = read(path)
