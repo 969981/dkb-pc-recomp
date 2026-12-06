@@ -14,6 +14,7 @@
 #include "input_map.h"
 #include "input_wsys.h"
 #include "nvn_api.h"
+#include "platform/platform.h"
 #include "ui/menu.h"
 #include "vk.h"
 
@@ -85,6 +86,9 @@ uint32_t input_key_char(int key) {
 static volatile LONG mouse_dx, mouse_dy;   // raw counts since the last frame sample
 static volatile LONG cur_captured;         // cursor hidden and confined to the client area
 static volatile LONG cur_active;           // WM_ACTIVATEAPP: the window's application is active
+// Wheel notches (WM_MOUSEWHEEL, window thread): plat_now_ns() until which KEY_WHEEL_UP / KEY_WHEEL_DOWN read as held.
+// Written by the window thread, read by the input poll; aligned 64-bit accesses through __atomic.
+static uint64_t wheel_until[2];
 // Bits: CUR_REL, Esc or activation by a click on the title bar or border: until a client click; CUR_ESC, set with CUR_REL
 // by Esc (not when it was already set): closing the menu gives the capture back. One word, changed by one CAS.
 enum { CUR_REL = 1, CUR_ESC = 2 };
@@ -144,6 +148,13 @@ int input_window_msg(HWND h, UINT m, WPARAM w, LPARAM l, LRESULT *res) {
         }
         break;   // DefWindowProc must see WM_INPUT for cleanup
     }
+    case WM_MOUSEWHEEL: {   // not the raw input above, so a notch counts once; smooth wheels send fractions of WHEEL_DELTA
+        static int acc;     // window thread only
+        acc += GET_WHEEL_DELTA_WPARAM(w);
+        for (; acc >= WHEEL_DELTA || acc <= -WHEEL_DELTA; acc += acc > 0 ? -WHEEL_DELTA : WHEEL_DELTA)
+            __atomic_store_n(&wheel_until[acc < 0], plat_now_ns() + INPUT_WHEEL_PULSE_NS, __ATOMIC_RELAXED);
+        break;
+    }
     case WM_SETCURSOR:
         if (cur_captured && LOWORD(l) == HTCLIENT) { SetCursor(NULL); *res = TRUE; return 1; }
         break;
@@ -195,6 +206,8 @@ int ikb_foreground(void) {
 }
 
 int ikb_down(int key) {
+    if (key == KEY_WHEEL_UP || key == KEY_WHEEL_DOWN)
+        return plat_now_ns() < __atomic_load_n(&wheel_until[key == KEY_WHEEL_DOWN], __ATOMIC_RELAXED);
     int vk = key_vk(key);
     return vk && key_down(vk);
 }

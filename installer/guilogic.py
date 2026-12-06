@@ -137,6 +137,7 @@ class Form:
     nup: str = ''
     romfs_in_place: bool = False   # Bananza: --romfs-in-place, the game reads the RomFS folder where it is
     dlss: str = ''   # Bananza: the same for NVIDIA DLSS
+    renhdrum: str = ''   # Bananza: 'off' when the RenHDrum box is cleared, '' otherwise (on is the default)
     fsr4: str = ''   # Bananza: 'accept' (the user accepted AMD's license in the window), 'off', or '' to keep the record
 
     def installed_state(self):
@@ -217,6 +218,8 @@ class Form:
             cmd += ['--fsr4', self.fsr4]
         if self.game == 'bananza' and self.dlss:
             cmd += ['--dlss', self.dlss]
+        if self.game == 'bananza' and self.renhdrum:
+            cmd += ['--renhdrum', self.renhdrum]
         if self.game == 'bananza':
             for flag, value in (tools or {}).items():
                 if value is not None:

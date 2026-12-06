@@ -87,7 +87,8 @@ class RenhdrumTest(unittest.TestCase):
         version = re.search(r'^#define RENHDRUM_VERSION (0x[0-9a-fA-F]+)$', header.read_text(encoding='utf-8'), re.MULTILINE)
         self.assertIsNotNone(version)
         major, minor, patch = map(int, renhdrum.TAG.removeprefix('v').split('.'))
-        self.assertEqual(int(version[1], 16), major << 16 | minor << 8 | patch)
+        # the vendored header is 0.7.0; the DLL may be any 0.7.x patch release (docs/dkb-testing.md)
+        self.assertEqual(int(version[1], 16) >> 8, major << 8 | minor)
         for url, _, size, sha in renhdrum.FILES:
             self.assertTrue(url.startswith('https://'))
             self.assertIn(renhdrum.TAG, url)

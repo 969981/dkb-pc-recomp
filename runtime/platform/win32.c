@@ -718,14 +718,14 @@ int plat_mem_access_hook(int (*fn)(uint64_t addr)) { (void)fn; return 0; }
 
 // Adapted from LAS Recomp runtime/platform/windows.c:40-63 @ da35b83 (MIT, Copyright (c) 2026 Peiikai): GetWriteWatch
 // with the reset flag.
-uint64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t max, int reset) {
+uint64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t max, int how) {
     if (!max || !n) return 0;
     ULONG_PTR got = (ULONG_PTR)max;
     DWORD gran;
     _Static_assert(sizeof(PVOID) == sizeof(uint64_t), "page addresses are written straight into a uint64_t array");
     int op = plat_op_begin(PLAT_OP_WRITE_WATCH, addr, n);
-    UINT r = GetWriteWatch(reset ? WRITE_WATCH_FLAG_RESET : 0, (void *)(uintptr_t)addr, (SIZE_T)n, (PVOID *)pages, &got,
-                           &gran);
+    UINT r = GetWriteWatch((how & PLAT_WW_RESET) ? WRITE_WATCH_FLAG_RESET : 0, (void *)(uintptr_t)addr, (SIZE_T)n,
+                           (PVOID *)pages, &got, &gran);
     plat_op_end(op, 0);
     return r ? UINT64_MAX : got;
 }

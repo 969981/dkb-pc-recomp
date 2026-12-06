@@ -40,6 +40,15 @@ _Static_assert(offsetof(cmd_t, inline_cur) == 0x20 && offsetof(cmd_t, inline_end
 _Static_assert(RT_GPU_VA_BASE >= RT_ADDRESS_LIMIT, "GPU address window overlaps the guest address space");
 
 // Write watch: a committed heap page and an alias page, written once, are reported once.
+// Reports and resets every page of [addr, addr+n) written so far, however many there are. With DKB_WW_FAST on Linux
+// 6.10 or later (platform/linux.c plat_mem_written) a query also reports, once, each page that was never populated or
+// was zapped since its last protection: after mem_touch the 2 MiB heap below has hundreds of those, more than one small
+// query takes, and the checks after it count single pages.
+static void ww_drain(uint64_t addr, uint64_t n) {
+    uint64_t pages[64];
+    while (mem_written_pages(addr, n, pages, 64) == 64) {}
+}
+
 static void check_write_watch(void) {
     const RtGuestLayout *g = mem_layout();
     uint64_t heap = 0, pages[8], n;
@@ -48,7 +57,7 @@ static void check_write_watch(void) {
     // a heap region with reserved pages. Commit it the way vk_memory.c does before the driver imports guest memory, so
     // the region below is the kind that gets frozen: committed and idle.
     mem_touch(heap, 0x200000);
-    mem_written_pages(heap, 0x200000, pages, 8);   // drop whatever the commit itself marked
+    ww_drain(heap, 0x200000);   // drop whatever the commit itself marked
     volatile uint8_t *p = (volatile uint8_t *)(uintptr_t)heap;
     p[0x5000] = 1;
     n = mem_written_pages(heap, 0x200000, pages, 8);
@@ -73,7 +82,7 @@ static void check_write_watch(void) {
 
     // Frozen region: read-only until the first write thaws it (the write lands and is reported); mem_thaw (a file
     // read) thaws it and holds it thawed; SetHeapSize below decommits it.
-    mem_written_pages(heap, 0x200000, pages, 8);
+    ww_drain(heap, 0x200000);
     CHECK(mem_freeze(heap) == 1 && mem_frozen(heap), "freeze of an idle committed 2 MiB region");
     uint64_t end;
     CHECK(plat_mem_state(heap, heap + 1, &end) == PLAT_PROT_READ, "frozen region is not read-only");
@@ -110,7 +119,7 @@ static void check_write_watch(void) {
 
     uint64_t a = g->alias.base + 0x10000;
     CHECK(mem_map_physical(a, 0x4000) == 0, "MapPhysicalMemory");
-    mem_written_pages(a, 0x4000, pages, 8);
+    ww_drain(a, 0x4000);
     *(volatile uint8_t *)(uintptr_t)(a + 0x1000) = 1;
     n = mem_written_pages(a, 0x4000, pages, 8);
     CHECK(n == 1 && pages[0] == a + 0x1000, "alias write: %llu pages reported (want 1)", (unsigned long long)n);

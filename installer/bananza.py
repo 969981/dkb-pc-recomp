@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import signal
+import stat
 import subprocess
 import tempfile
 import time
@@ -111,7 +112,7 @@ def plain_tree(root):
 
 def plain_destination(dest, dlls=()):
     # profile/ and caches belong to the player and are never traversed or written by setup.
-    files = (STATE, STATE + '.tmp', DEST_OWNER, DEST_OWNER + '.tmp', SAVES_OWNER, '.dkb-setup.lock', PREPARE_DONE,
+    files = (STATE, STATE + '.tmp', DEST_OWNER, DEST_OWNER + '.tmp', SAVES_OWNER, '.dkb-setup.lock', PREPARE_DONE, PREPARE_DONE + '.tmp',
              'dkb.ini', 'dkb.ini.tmp', 'totk.ini',
              'totk.ini.tmp', 'romfs-index.bin', 'seed-nvn2.bin', 'dkb' + EXE, 'dkb_xlate' + EXE, 'dkb_xlate.id', *(p.name for p in dlls))
     for name in ('exefs', 'romfs', *WIDE_FOLDERS, *PROMPT_ARGS, *XBOX_PROMPT_ARGS, KEYBOARD_FOLDER,
@@ -156,6 +157,23 @@ def inventory(root, reporter):
 
 
 ROMFS_SHORT_OK = 0.01   # check_romfs_count: the share of a version's RomFS files a dump may lack and still install
+ROMFS_INDEX_SCHEMA = 1  # bump when pack_manifest/load_loose_manifest's accepted index format or rules change
+# This fingerprint describes Data's persisted output, not the installer implementation: ordinary releases can
+# change installer files without changing the saved RomFS output. Bump the version manually whenever Data's
+# output/checkpoint format or its interpretation changes.
+ROMFS_DATA_FORMAT_VERSION = 1
+
+
+def romfs_count_limits(layout, game):
+    data = json.loads((layout.tools / 'data' / f'expected-{game}.json').read_text(encoding='utf-8'))
+    most = data.get('romfs_file_count')
+    least = data.get('romfs_file_count_update_only', most)
+    return data, most, least
+
+
+def romfs_count_too_short(count, least):
+    """The single hard-incomplete threshold shared by fresh and cached RomFS checks."""
+    return least is not None and count < least * (1 - ROMFS_SHORT_OK)
 
 
 def check_romfs_count(layout, game, count, path, reporter):
@@ -166,19 +184,28 @@ def check_romfs_count(layout, game, count, path, reporter):
     loads, and the update laid over a base keeps them (#634: 41 of them on 3.2.0). Dumps that played fine still come a
     little short (one 3.2.0 .nup with 132 files fewer than the update alone), so up to ROMFS_SHORT_OK of the files
     missing only warns; #632's extraction lacked a quarter of them. A version file without the count skips the check."""
-    data = json.loads((layout.tools / 'data' / f'expected-{game}.json').read_text(encoding='utf-8'))
-    most = data.get('romfs_file_count')
-    least = data.get('romfs_file_count_update_only', most)
-    if most is None or least <= count <= most:
+    data, most, least = romfs_count_limits(layout, game)
+    if most is None or least is None or least <= count <= most:
         return
     params = dict(path=str(path), count=count, expected=least if count < least else most,
                   version=data.get('display_version', game))
-    if count < least * (1 - ROMFS_SHORT_OK):
+    if romfs_count_too_short(count, least):
         raise InstallError('dkb.romfs_incomplete', **params)
     reporter.warning('warn.dkb_romfs_short' if count < least else 'warn.dkb_romfs_extra', **params)
 
 
-def pack_manifest(folder):
+def romfs_count_incomplete(layout, game, count):
+    """Whether a cached count would fail the version's hard incomplete-extraction threshold."""
+    _, most, least = romfs_count_limits(layout, game)
+    return most is not None and romfs_count_too_short(count, least)
+
+
+def pack_manifest(folder, verify_image=True):
+    """Validate the packed index; optionally hash the whole image.
+
+    Skipping the image hash is safe only after the caller matched the recorded image size/mtime and index SHA-256.
+    Bump ROMFS_INDEX_SCHEMA when the accepted index format or its validation rules change.
+    """
     try:
         m = json.loads((folder / 'index.json').read_text(encoding='utf-8'))
         if m.get('status') != 'pass' or not isinstance(m['files'], list) or not m['files']:
@@ -194,11 +221,103 @@ def pack_manifest(folder):
             paths.add(e['path'])
             previous = e['offset'] + e['size']
         image = folder / 'romfs.bin'
-        if image.stat().st_size != size or sha256(image) != m['romfs_sha256']:
+        if image.stat().st_size != size or (verify_image and sha256(image) != m['romfs_sha256']):
             raise ValueError('packed image checksum mismatch')
         return m
     except (OSError, KeyError, TypeError, ValueError) as e:
         raise InstallError('dkb.pack_invalid', path=str(folder), detail=str(e)) from None
+
+
+def packed_checkpoint_current(folder, record):
+    """Cheaply check the installed packed RomFS against its checkpoint without reading the image contents."""
+    try:
+        image = folder / 'romfs.bin'
+        return (image.stat().st_size == record['size'] and image.stat().st_mtime_ns == record['mtime_ns'] and
+                sha256(folder / 'index.json') == record['index_sha256'])
+    except (OSError, KeyError, TypeError):
+        return False
+
+
+def load_loose_manifest(index, source):
+    """Read and validate the saved index for an in-place RomFS; no source files are opened."""
+    manifest = json.loads(index.read_text(encoding='utf-8'))
+    files = manifest.get('files')
+    size = manifest.get('romfs_size')
+    source_hash = manifest.get('romfs_sha256')
+    if (manifest.get('status') != 'pass' or
+            manifest.get('source') != 'loose RomFS folder read in place; each file hashed by the setup' or
+            manifest.get('loose') != str(source) or
+            not isinstance(files, list) or not files or
+            not isinstance(size, int) or isinstance(size, bool) or size < 0 or
+            not isinstance(source_hash, str) or len(source_hash) != 64 or
+            any(ch not in '0123456789abcdef' for ch in source_hash)):
+        raise ValueError('missing or invalid loose RomFS index')
+    previous, paths = -1, set()
+    for entry in files:
+        if not isinstance(entry, dict):
+            raise ValueError('invalid loose RomFS entry')
+        name, offset, length, file_hash = (entry.get('path'), entry.get('offset'),
+                                            entry.get('size'), entry.get('sha256'))
+        path = Path(name) if isinstance(name, str) else Path()
+        if (not isinstance(name, str) or not name or path.is_absolute() or path.drive or '..' in path.parts or
+                chr(92) in name or chr(0) in name or name in paths or
+                not isinstance(offset, int) or isinstance(offset, bool) or offset < 0 or offset < previous or
+                not isinstance(length, int) or isinstance(length, bool) or length < 0 or offset + length > size or
+                not isinstance(file_hash, str) or len(file_hash) != 64 or
+                any(ch not in '0123456789abcdef' for ch in file_hash)):
+            raise ValueError('invalid loose RomFS file range or path')
+        paths.add(name)
+        previous = offset + length
+    return manifest
+
+
+def loose_checkpoint_current(folder, source, record):
+    """Validate the saved loose index and stat each indexed file without opening or hashing file contents."""
+    try:
+        source = Path(source)
+        ensure_plain(source)
+        source = source.resolve()
+        loose = Path(record['loose'])
+        ensure_plain(loose)
+        loose = loose.resolve()
+        if loose != source or not loose.is_dir():
+            return None
+        index = folder / 'index.json'
+        ensure_plain(index)
+        if not index.is_file() or sha256(index) != record['index_sha256']:
+            return None
+
+        # The runtime uses the saved index to open loose files. Check every indexed path exactly as it will be
+        # consumed: it must still be a regular file of the recorded size. Do not hash the file contents here.
+        # ensure_plain(source) already checked the source root and its ancestors. Check each nested directory once,
+        # then each file itself; ensure_plain(path) for every file would repeatedly walk the same parent directories.
+        manifest = load_loose_manifest(index, source)
+        checked_dirs = set()
+        for entry in manifest['files']:
+            relative = Path(entry['path'])
+            parent_parts = relative.parts[:-1]
+            for depth in range(1, len(parent_parts) + 1):
+                key = parent_parts[:depth]
+                if key not in checked_dirs:
+                    directory = source.joinpath(*key)
+                    if linked(directory):
+                        raise InstallError('dkb.path_link', path=str(directory))
+                    checked_dirs.add(key)
+
+            path = source / relative
+            if linked(path):
+                raise InstallError('dkb.path_link', path=str(path))
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size != entry['size']:
+                return None
+
+        count, source_hash = len(manifest['files']), manifest['romfs_sha256']
+        if (record.get('romfs_index_schema') != ROMFS_INDEX_SCHEMA or
+                record.get('romfs_file_count') != count or record.get('sha256') != source_hash):
+            record.update(sha256=source_hash, romfs_file_count=count, romfs_index_schema=ROMFS_INDEX_SCHEMA)
+        return count, source_hash
+    except (InstallError, OSError, KeyError, TypeError, ValueError):
+        return None
 
 
 def expected_exefs(layout, exefs, game=GAME):
@@ -414,6 +533,13 @@ def preflight(layout, options, dest, temp, rep):
         # Every file is there: with the copy they go with it; without it, none is new and the kept build has them all
         if addons and has_base:
             nup_arg = [base, *addons]
+    data_record = old.get('steps', {}).get('dkb_data', {}) if old else {}
+    pipeline = digest(*(sha256(Path(__file__).with_name(n)) for n in ('bananza.py', 'runner.py', 'state.py')))
+    packer = layout.tools / 'dkb_pack_romfs.py'
+    romfs_data_format = (digest(ROMFS_DATA_FORMAT_VERSION, ROMFS_INDEX_SCHEMA, sha256(packer))
+                         if packer.is_file() else None)
+    data_format_current = (romfs_data_format is not None and
+                           data_record.get('romfs_data_format') == romfs_data_format)
     use_recorded_source = not (nup_arg or options.exefs or options.romfs)
     if use_recorded_source and recorded.get('nup'):
         nup_arg = [Path(recorded['nup']), *map(Path, recorded.get('nup_extra', ()))]
@@ -430,13 +556,73 @@ def preflight(layout, options, dest, temp, rep):
         romfs_arg = options.romfs or (Path(recorded['romfs']) if recorded.get('romfs') else None)
         source_missing = use_recorded_source and not (
             exefs_arg and romfs_arg and exefs_arg.is_dir() and romfs_arg.is_dir())
-    # An update without explicit sources can use the installed ExeFS and packed RomFS if the recorded dump is gone.
-    # The Data checkpoint identifies the verified copy. A loose in-place RomFS still needs its original folder.
+    # Reuse the installed packed snapshot on ordinary updates, even while the original dump is still present.
+    # Loose in-place RomFS has its own checkpoint below because the game reads that source folder directly.
     dest_source = bool(
-        old and use_recorded_source and not nup_package and source_missing and not recorded.get('romfs_in_place') and
-        'sha256' in old.get('steps', {}).get('dkb_data', {}) and
+        old and use_recorded_source and not nup_package and (not nup_arg or source_missing) and
+        (data_format_current or source_missing) and
+        (not getattr(options, 'verify', False) or source_missing) and
+        not getattr(options, 'romfs_in_place', False) and not recorded.get('romfs_in_place') and
+        {'key', 'sha256'} <= data_record.keys() and
         (dest / 'exefs').is_dir() and (dest / 'romfs' / 'romfs.bin').is_file() and
         (dest / 'romfs' / 'index.json').is_file())
+    dest_source_cached = False
+    if dest_source:
+        ensure_plain(dest / 'romfs' / 'romfs.bin')
+        ensure_plain(dest / 'romfs' / 'index.json')
+        dest_source_cached = data_format_current and packed_checkpoint_current(dest / 'romfs', data_record)
+        if not dest_source_cached and not source_missing:
+            dest_source = False
+        if dest_source_cached:
+            try:
+                expected_exefs(layout, dest / 'exefs', old['game'])
+            except InstallError as error:
+                if error.id != 'dkb.exefs_invalid':
+                    raise
+                if source_missing:
+                    raise
+                dest_source = dest_source_cached = False
+        if dest_source_cached:
+            cached_count = data_record.get('romfs_file_count')
+            needs_index_check = data_record.get('romfs_index_schema') != ROMFS_INDEX_SCHEMA
+            needs_index_check = (needs_index_check or not isinstance(cached_count, int) or
+                                 isinstance(cached_count, bool) or cached_count < 1)
+            if needs_index_check:
+                try:
+                    manifest = pack_manifest(dest / 'romfs', verify_image=False)
+                except InstallError:
+                    if source_missing:
+                        raise
+                    dest_source = dest_source_cached = False
+                else:
+                    cached_count = len(manifest['files'])
+                    data_record['romfs_file_count'] = cached_count
+                    data_record['romfs_index_schema'] = ROMFS_INDEX_SCHEMA
+            if dest_source_cached and not source_missing and romfs_count_incomplete(layout, old['game'], cached_count):
+                dest_source = dest_source_cached = False
+
+    # In-place RomFS has no packed image to checkpoint. Its saved index already records every path, size and hash;
+    # compare that small checkpoint and the recorded source path instead of inventorying the 70k loose files again.
+    # Explicitly reselecting either source or --verify opts back into a full source inventory.
+    dest_in_place_cached = False
+    if (old and use_recorded_source and not nup_arg and not nup_package and not source_missing and
+            data_format_current and not getattr(options, 'verify', False) and recorded.get('romfs_in_place') and
+            exefs_arg and romfs_arg):
+        ensure_plain((dest / 'romfs').absolute())
+        try:
+            expected_exefs(layout, dest / 'exefs', old['game'])
+        except InstallError as error:
+            if error.id != 'dkb.exefs_invalid':
+                raise
+        else:
+            checkpoint = loose_checkpoint_current(dest / 'romfs', romfs_arg, data_record)
+            if checkpoint:
+                cached_count, cached_hash = checkpoint
+                if not romfs_count_incomplete(layout, old['game'], cached_count):
+                    data_record.update(sha256=cached_hash, romfs_file_count=cached_count,
+                                       romfs_index_schema=ROMFS_INDEX_SCHEMA)
+                    dest_in_place_cached = True
+
     if dest_source:
         nup_arg = None
         exefs_arg, romfs_arg = dest / 'exefs', dest / 'romfs'
@@ -517,16 +703,30 @@ def preflight(layout, options, dest, temp, rep):
     if packed:
         ensure_plain(romfs / 'index.json')
         ensure_plain(romfs / 'romfs.bin')
-        manifest = pack_manifest(romfs)
-        check_romfs_count(layout, game, len(manifest['files']), romfs, rep)
+        if dest_source_cached:
+            count = data_record['romfs_file_count']
+            manifest = None
+            romfs_id = None
+            romfs_size = 0
+        else:
+            manifest = pack_manifest(romfs)
+            count = len(manifest['files'])
+            romfs_id = digest(manifest)
+            romfs_size = 0 if dest_source else manifest['romfs_size']   # verified where it is: nothing is copied
+        check_romfs_count(layout, game, count, romfs, rep)
         files = None
-        romfs_id = digest(manifest)
-        romfs_size = 0 if dest_source else manifest['romfs_size']   # verified where it is: nothing is copied
     else:
-        files = files if nup_arg else inventory(romfs, rep)
-        check_romfs_count(layout, game, len(files), ', '.join(map(str, nup_arg)) if nup_arg else romfs, rep)
-        romfs_id = digest(files)
-        romfs_size = 0 if in_place else sum(e['size'] + 15 for e in files)   # in place: nothing copied or packed
+        if dest_in_place_cached:
+            files = None
+            count = data_record['romfs_file_count']
+            check_romfs_count(layout, game, count, romfs, rep)
+            romfs_id = data_record['sha256']
+            romfs_size = 0
+        else:
+            files = files if nup_arg else inventory(romfs, rep)
+            check_romfs_count(layout, game, len(files), ', '.join(map(str, nup_arg)) if nup_arg else romfs, rep)
+            romfs_id = digest(files)
+            romfs_size = 0 if in_place else sum(e['size'] + 15 for e in files)   # in place: nothing copied or packed
     missing = [p for p in (layout.clang, layout.ninja, layout.recomp / 'gen.py',
                            layout.recomp / f'patches-{game}.txt', layout.tools / 'dkb_pack_romfs.py',
                            *([layout.tools / 'extract_nup.py'] if nup_arg else []),
@@ -575,7 +775,8 @@ def preflight(layout, options, dest, temp, rep):
                 romfs_id=romfs_id, romfs_size=romfs_size, aoc_source_sha256=aoc_source_sha256,
                 owner=owner, translator=translator, identity=identity,
                 dotnet=dotnet, packed=packed, in_place=in_place, dest_source=dest_source,
-                pipeline=digest(*(sha256(Path(__file__).with_name(n)) for n in ('bananza.py', 'runner.py', 'state.py'))))
+                dest_source_cached=dest_source_cached, dest_in_place_cached=dest_in_place_cached,
+                pipeline=pipeline, romfs_data_format=romfs_data_format)
 
 
 class BananzaContext(Context):
@@ -741,9 +942,11 @@ class Data(Step):
     id = 'dkb_data'
 
     def key(self, ctx):
-        if ctx.info['dest_source']:
-            # Keep the checkpoint for data already in the install folder, so moving the source does not rebuild it.
-            return ctx.state['steps']['dkb_data']['key']
+        if ctx.info['dest_source'] or ctx.info['dest_in_place_cached']:
+            # Reuse the saved key only while the Data output format and all data-producing code are unchanged.
+            record = ctx.state['steps'].get('dkb_data', {})
+            if record.get('romfs_data_format') == ctx.info['romfs_data_format']:
+                return record['key']
         parts = [ctx.info['hashes'], ctx.info['romfs_id'], ctx.info['pipeline'],
                  sha256(ctx.layout.tools / 'dkb_pack_romfs.py')]
         if ctx.info['in_place']:
@@ -759,23 +962,43 @@ class Data(Step):
         return digest(*parts)
 
     def current(self, ctx, record):
+        if record.get('romfs_data_format') != ctx.info['romfs_data_format']:
+            return False
         try:
             expected_exefs(ctx.layout, ctx.dest / 'exefs', ctx.info['game'])
             if 'loose' in record:
-                return (Path(record['loose']).is_dir() and
+                if ctx.info.get('dest_in_place_cached'):
+                    # preflight already checked the index fingerprint and every indexed file's existence and size
+                    return True
+                loose = Path(record['loose'])
+                source = Path(ctx.info['sources']['romfs'])
+                return (loose.resolve() == source.resolve() and loose.is_dir() and
                         sha256(ctx.dest / 'romfs' / 'index.json') == record['index_sha256'])
-            image = ctx.dest / 'romfs' / 'romfs.bin'
-            return (image.stat().st_size == record['size'] and image.stat().st_mtime_ns == record['mtime_ns'] and
-                    sha256(ctx.dest / 'romfs' / 'index.json') == record['index_sha256'])
+            return packed_checkpoint_current(ctx.dest / 'romfs', record)
         except (OSError, InstallError, KeyError):
             return False
 
     def verify(self, ctx, record):
-        if 'loose' in record:
+        if not ctx.verify and (ctx.info.get('dest_source_cached') or ctx.info.get('dest_in_place_cached')):
+            # A release update may keep a current checkpoint; --verify deliberately bypasses this fast path.
             return self.current(ctx, record)
+        if 'loose' in record:
+            try:
+                files = ctx.info['files']
+                if files is None:
+                    files = inventory(Path(record['loose']), ctx.reporter)
+                return (self.current(ctx, record) and digest(files) == record.get('sha256') and
+                        len(files) == record.get('romfs_file_count'))
+            except (InstallError, OSError, TypeError):
+                return False
         try:
-            return pack_manifest(ctx.dest / 'romfs')['romfs_sha256'] == record['sha256']
-        except InstallError:
+            manifest = pack_manifest(ctx.dest / 'romfs')
+            return (manifest['romfs_sha256'] == record['sha256'] and
+                    (record.get('romfs_file_count') is None or
+                     len(manifest['files']) == record['romfs_file_count']) and
+                    record.get('romfs_index_schema') == ROMFS_INDEX_SCHEMA and
+                    sha256(ctx.dest / 'romfs' / 'index.json') == record['index_sha256'])
+        except (InstallError, KeyError, OSError):
             return False
 
     def run(self, ctx):
@@ -795,6 +1018,13 @@ class Data(Step):
             for name in ctx.info['hashes']:
                 copy_file(exefs / name, stage / 'exefs' / name)
             romfs = Path(sources['romfs'])
+        if ctx.info['in_place'] and ctx.info['files'] is None:
+            # The loose checkpoint changed after preflight; revalidate before publishing a replacement index.
+            ctx.info['files'] = inventory(romfs, ctx.reporter)
+            check_romfs_count(ctx.layout, ctx.info['game'], len(ctx.info['files']), romfs, ctx.reporter)
+            ctx.info['romfs_id'] = digest(ctx.info['files'])
+            ctx.info['dest_in_place_cached'] = False
+            ctx.keys[self.id] = self.key(ctx)
         expected_exefs(ctx.layout, stage / 'exefs', ctx.info['game'])
         if ctx.info['in_place']:
             return self.in_place(ctx, stage, romfs)
@@ -839,7 +1069,9 @@ class Data(Step):
                 ctx.reporter.log(f'{self.id}: add-on content {folder.name} not installed: {e}')
         image = ctx.dest / 'romfs' / 'romfs.bin'
         return {'sha256': manifest['romfs_sha256'], 'size': image.stat().st_size, 'mtime_ns': image.stat().st_mtime_ns,
-                'index_sha256': sha256(ctx.dest / 'romfs' / 'index.json')}
+                'index_sha256': sha256(ctx.dest / 'romfs' / 'index.json'),
+                'romfs_file_count': len(manifest['files']), 'romfs_index_schema': ROMFS_INDEX_SCHEMA,
+                'romfs_data_format': ctx.info['romfs_data_format']}
 
 
     def verify_in_place(self, ctx):
@@ -847,7 +1079,8 @@ class Data(Step):
         expected_exefs(ctx.layout, ctx.dest / 'exefs', ctx.info['game'])
         romfs = ctx.dest / 'romfs'
         recorded = ctx.state['steps']['dkb_data']
-        if pack_manifest(romfs)['romfs_sha256'] != recorded['sha256']:
+        manifest = pack_manifest(romfs)
+        if manifest['romfs_sha256'] != recorded['sha256']:
             raise InstallError('dkb.input_changed', path=str(romfs))
         index = romfs / 'index.json'
         index_sha256 = sha256(index)
@@ -855,7 +1088,9 @@ class Data(Step):
             raise InstallError('dkb.input_changed', path=str(index))
         image = romfs / 'romfs.bin'
         return {'sha256': recorded['sha256'], 'size': image.stat().st_size, 'mtime_ns': image.stat().st_mtime_ns,
-                'index_sha256': index_sha256}
+                'index_sha256': index_sha256, 'romfs_file_count': len(manifest['files']),
+                'romfs_index_schema': ROMFS_INDEX_SCHEMA,
+                'romfs_data_format': ctx.info['romfs_data_format']}
 
     def in_place(self, ctx, stage, romfs):
         """index.json of the folder as dkb_pack_romfs.py would pack it (the offsets only size the index), with each
@@ -875,9 +1110,10 @@ class Data(Step):
         ensure_plain(ctx.dest / 'romfs' / 'romfs.bin')
         (ctx.dest / 'romfs' / 'romfs.bin').unlink(missing_ok=True)
         set_romfs_dir(ctx, str(romfs))
-        return {'loose': str(romfs), 'index_sha256': sha256(ctx.dest / 'romfs' / 'index.json')}
-
-
+        return {'loose': str(romfs), 'sha256': ctx.info['romfs_id'],
+                'romfs_file_count': len(ctx.info['files']), 'romfs_index_schema': ROMFS_INDEX_SCHEMA,
+                'romfs_data_format': ctx.info['romfs_data_format'],
+                'index_sha256': sha256(ctx.dest / 'romfs' / 'index.json')}
 def set_romfs_dir(ctx, folder):
     """romfs_dir in dkb.ini: the folder the game reads in place, or None to remove the key (the packed image)."""
     for name in ('dkb.ini', 'dkb.ini.tmp', 'totk.ini'):
@@ -1271,14 +1507,15 @@ class Dlss(Step):
 class Renhdrum(Step):
     """RenHDrum's renhdrum.dll and its license files next to dkb.exe (installer/renhdrum.py), on Windows. The library
     is MIT OR Apache-2.0, so nothing is asked; the game loads it only while renhdrum = auto (F1 > Controls). A failed
-    download warns and setup goes on without it; the next setup tries again."""
+    download warns and setup goes on without it; the next setup tries again. --renhdrum off, recorded as
+    state['renhdrum'] = 'off' so a later setup keeps it, fetches nothing and leaves files already there untouched."""
     id = 'dkb_renhdrum'
 
     def key(self, ctx):
-        return digest('renhdrum', renhdrum.TAG)
+        return digest('renhdrum', renhdrum.TAG, ctx.state.get('renhdrum') or 'on')
 
     def current(self, ctx, record):
-        if not fsr4_platform():
+        if not fsr4_platform() or ctx.state.get('renhdrum') == 'off':
             return True
         try:   # sizes only here; verify hashes them
             return record.get('files') is True and all(
@@ -1287,11 +1524,14 @@ class Renhdrum(Step):
             return False
 
     def verify(self, ctx, record):
-        return not fsr4_platform() or renhdrum.installed(ctx.dest)
+        return not fsr4_platform() or ctx.state.get('renhdrum') == 'off' or renhdrum.installed(ctx.dest)
 
     def run(self, ctx):
         if not fsr4_platform():
             ctx.reporter.log('renhdrum: renhdrum.dll is for Windows only; nothing fetched')
+            return {'files': False}
+        if ctx.state.get('renhdrum') == 'off':
+            ctx.reporter.log('renhdrum: turned off; nothing fetched, files already there stay')
             return {'files': False}
         for _, name, _, _ in renhdrum.FILES:
             ensure_plain(ctx.dest / name)
@@ -1618,8 +1858,11 @@ def main(options):
             # layout, the state file) must not leave the marker of an older build, or RecompLauncher counts the game
             # as set up and Play starts that build. cli.main removes it too, for a command line it refuses.
             done = dest / PREPARE_DONE
+            done_tmp = done.with_name(done.name + '.tmp')
             ensure_plain(done)
+            ensure_plain(done_tmp)
             done.unlink(missing_ok=True)
+            done_tmp.unlink(missing_ok=True)
         previous = statefile.load(dest, STATE)
         options = copy.copy(options)
         found = layouts.find(options.root)
@@ -1676,6 +1919,11 @@ def main(options):
         elif ctx.state.get('dlss') not in (None, dlss.TAG):
             ctx.state.pop('dlss', None)   # accepted for another release: its license is to be accepted again
             rep.warning('warn.dkb_dlss_new_release', release=dlss.TAG)
+        choice = getattr(options, 'renhdrum', None)   # on (the default) or off: recorded, so a later setup keeps it
+        if choice == 'off':
+            ctx.state['renhdrum'] = 'off'
+        elif choice == 'on':
+            ctx.state.pop('renhdrum', None)
         unpack_mod_zips(dest, rep)   # before the steps: a zip's code patches count in this run
         steps = all_steps()
         rep.emit('start', release=layout.release, mode=ctx.mode, dev=layout.dev, dest=str(dest), log=str(log),
@@ -1695,10 +1943,19 @@ def main(options):
     if result == 'ok':
         unpack_mod_zips(dest, rep)
         if done is not None:
+            marker_tmp = done.with_name(done.name + '.tmp')
             try:
-                done.write_text(layout.release + '\n', encoding='utf-8')
+                # Publish atomically so RecompLauncher never sees a partially written completion marker.
+                marker_tmp.write_text(layout.release + '\n', encoding='utf-8')
+                os.replace(marker_tmp, done)
             except OSError as e:
-                rep.error('internal', {'exception': type(e).__name__, 'detail': str(e)})
+                try:
+                    marker_tmp.unlink(missing_ok=True)
+                except OSError as cleanup:
+                    detail = f'{e}; could not remove temporary completion marker: {cleanup}'
+                else:
+                    detail = str(e)
+                rep.error('internal', {'exception': type(e).__name__, 'detail': detail})
                 result = 'failed'
     rep.emit('end', result=result, seconds=round(time.monotonic() - started, 1))
     rep.close()

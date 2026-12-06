@@ -8,8 +8,12 @@ when the next step runs. `always` steps (check, cleanup) run every time.
 
 Update mode is the same rule with a newer release: the extraction's key depends only on the expected hashes, so a
 release that changes the lifter or the runtime keeps romfs/ and exefs/ and rebuilds from lift on. Before keeping the
-output of a step recorded by another release (or with --verify), the check step calls Step.verify (expensive: the full
-RomFS hash); a mismatch makes the step run again.
+output of a step recorded by another release (or with --verify), the check step calls Step.verify. For Bananza's Data
+step, an ordinary update can reuse a current installed RomFS checkpoint: packed mode checks the installed image's size
+and mtime, the index SHA-256, and the format/count metadata; in-place mode checks the saved index and the type and size
+of each indexed source file. This deliberately does not re-read the original packed dump at its recorded path (even
+when a 1.0.0 dump has been replaced there by 3.2.0), or detect same-size edits to in-place source files. `--verify`
+hashes the kept output; selecting the source folders again forces a full source inventory and content hash.
 
 A failed or cancelled run leaves the finished steps recorded; the next run starts at the first step that is not.
 """

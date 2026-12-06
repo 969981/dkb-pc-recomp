@@ -395,6 +395,47 @@ int probe_cfg(void) {
               input_map_pad_buttons((uint8_t[PAD_COUNT]){[PAD_EAST] = 1}, PAD_LAYOUT_XBOX) == 1ull << B_B &&
               input_map_pad_buttons((uint8_t[PAD_COUNT]){[PAD_SOUTH] = 1}, PAD_LAYOUT_NINTENDO) == 1ull << B_B,
           "bind: pad:default keeps each layout's own button");
+    // The mouse wheel is a pair of keys (a notch reads as held for a short pulse in the back ends)
+    CHECK(input_key_name(KEY_WHEEL_UP) && !strcmp(input_key_name(KEY_WHEEL_DOWN), "wheel_down"), "wheel: key names");
+    CHECK(input_map_bind("ZR", "key:wheel_up, pad:default") == 1 && input_map_bind("ZL", "key:wheel_down") == 1,
+          "wheel: bind lines parse");
+    memset(dn, 0, sizeof dn);
+    dn[KEY_WHEEL_UP] = 1;
+    CHECK(input_map_buttons(dn) == 1ull << B_ZR, "wheel: wheel_up is ZR");
+    dn[KEY_WHEEL_UP] = 0, dn[KEY_WHEEL_DOWN] = 1;
+    CHECK(input_map_buttons(dn) == 1ull << B_ZL, "wheel: wheel_down is ZL");
+    input_map_reset();
+    // The 3D map screen's tables (input_map_configure, DKB_BIND_MAP_*; the flag is set by runtime/dkb_map.c)
+    plat_setenv("DKB_BIND_MAP_A", "key:mouse_l");
+    plat_setenv("DKB_BIND_MAP_ZL", "key:mouse_m");
+    input_map_configure();
+    memset(dn, 0, sizeof dn);
+    dn[KEY_MOUSE_L] = 1;
+    CHECK(input_map_buttons(dn) == 1ull << B_Y, "map bind: closed, left mouse is still Y");
+    input_map_screen_set(1);
+    CHECK(input_map_buttons(dn) == 1ull << B_A, "map bind: open, left mouse is A only (Y gave the key up)");
+    memset(dn, 0, sizeof dn);
+    dn[KEY_E] = 1;
+    CHECK(input_map_buttons(dn) == 0, "map bind: open, a map line replaces the normal keys of its action (E no longer A)");
+    memset(dn, 0, sizeof dn);
+    dn[KEY_SPACE] = 1;
+    CHECK(input_map_buttons(dn) == 1ull << B_X, "map bind: open, an action with no map line keeps its normal key");
+    memset(dn, 0, sizeof dn);
+    dn[KEY_MOUSE_R] = 1;
+    CHECK(input_map_buttons(dn) == 0, "map bind: open, ZL moved off the right mouse button and Z");
+    dn[KEY_MOUSE_R] = 0, dn[KEY_MOUSE_M] = 1;
+    CHECK(input_map_buttons(dn) == 1ull << B_ZL, "map bind: open, ZL is the middle mouse button");
+    CHECK(input_map_screen_set(0) == 1, "map bind: closing returns the old state");
+    dn[KEY_MOUSE_M] = 0, dn[KEY_MOUSE_R] = 1;
+    CHECK(input_map_buttons(dn) == 1ull << B_ZL, "map bind: closed, the right mouse button is ZL again");
+    plat_setenv("DKB_BIND_MAP_A", NULL);
+    plat_setenv("DKB_BIND_MAP_ZL", NULL);
+    input_map_configure();
+    input_map_screen_set(1);
+    memset(dn, 0, sizeof dn);
+    dn[KEY_MOUSE_L] = 1;
+    CHECK(input_map_buttons(dn) == 1ull << B_Y, "map bind: no map lines, the map uses the normal table");
+    input_map_screen_set(0);
     input_map_reset();
     InputMap mp = input_map;
     char line[256];

@@ -297,7 +297,7 @@ KEY_LABELS = {'space': 'SP', 'tab': 'TB', 'lshift': '\u21e7', 'rshift': '\u21e7'
               'lalt': 'AL', 'enter': 'EN', 'backspace': 'BS', 'capslock': 'CL', 'insert': 'IN', 'delete': 'DL',
               'home': 'HM', 'end': 'ED', 'pageup': 'PU', 'pagedown': 'PD', 'up': '\u2191', 'down': '\u2193',
               'left': '\u2190', 'right': '\u2192', 'mouse_l': 'M1', 'mouse_r': 'M2', 'mouse_m': 'M3', 'mouse_x1': 'M4',
-              'mouse_x2': 'M5', 'num_add': 'N+', 'num_sub': 'N-', 'num_mul': 'N*', 'num_div': 'N/', 'num_decimal': 'N.',
+              'mouse_x2': 'M5', 'wheel_up': 'WU', 'wheel_down': 'WD', 'num_add': 'N+', 'num_sub': 'N-', 'num_mul': 'N*', 'num_div': 'N/', 'num_decimal': 'N.',
               'minus': '-', 'equals': '=', 'lbracket': '[', 'rbracket': ']', 'semicolon': ';', 'apostrophe': "'",
               'comma': ',', 'period': '.', 'slash': '/', 'backslash': '\\', 'grave': '`'}
 KEY_LABELS.update({f'f{n}': f'F{n}' for n in (2, 3, 4, 5, 6, 7, 9, 12)})

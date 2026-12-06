@@ -30,6 +30,9 @@ enum {
     // the punctuation keys of a US keyboard, by position; the character on the key follows the keyboard layout
     KEY_MINUS, KEY_EQUALS, KEY_LBRACKET, KEY_RBRACKET, KEY_SEMICOLON, KEY_APOSTROPHE, KEY_COMMA, KEY_PERIOD, KEY_SLASH,
     KEY_BACKSLASH, KEY_GRAVE,
+    // The mouse wheel: a notch reads as the key held for INPUT_WHEEL_PULSE_NS (the back ends), like a button press.
+    // After the punctuation keys so the ids the menu's text table follows (UI_KEY_*) stay where they are.
+    KEY_WHEEL_UP, KEY_WHEEL_DOWN,
     KEY_COUNT
 };
 
@@ -48,6 +51,10 @@ enum {
 // Gamepad layouts (DKB_PAD_LAYOUT): which face button is Switch A. Nintendo: by position, east A, south B, west Y,
 // north X. Xbox: south A, east B, west X, north Y, as an Xbox pad labels them (cross A, circle B on a PlayStation pad).
 enum { PAD_LAYOUT_NINTENDO, PAD_LAYOUT_XBOX, PAD_LAYOUT_COUNT };
+
+// How long a wheel notch holds KEY_WHEEL_UP or KEY_WHEEL_DOWN, counted from the last notch. The game polls its pad at 60 Hz
+// (16.7 ms), so the pulse spans several polls and none is missed; notches in quick succession keep it held.
+#define INPUT_WHEEL_PULSE_NS 80000000ull
 
 enum { INPUT_BINDING_MAX = 96, INPUT_PAD_BINDING_MAX = 48 };
 
@@ -77,8 +84,15 @@ const char *input_pad_name(int pad);
 // layout; pad:default keeps each layout's own button. Stick directions take keys only. Invalid entries are logged and
 // skipped; when none is valid the action keeps its bindings. 1 when applied.
 int input_map_bind(const char *button, const char *list);
-// Applies the DKB_BIND_<action> settings (cfg_get) over the defaults: at start, and again when one of them changes.
+// Applies the DKB_BIND_<action> settings (cfg_get) over the defaults: at start, and again when one of them changes. It also
+// builds the tables for the 3D map screen: the same, with each DKB_BIND_MAP_<action> line rebound (same syntax). An action
+// without one keeps its normal binding there, except for a key or pad a map line gave to another action.
 void input_map_configure(void);
+// Marks the 3D map screen open (nonzero) or closed (0): the three mapping functions below then read the map tables (runtime/
+// dkb_map.c). Any thread. Returns the previous state.
+int input_map_screen_set(int open);
+// *m = the tables the map screen reads (the normal ones when no map line is set). The menu's map rows (ui/binds_page.cpp).
+void input_map_copy_map(InputMap *m);
 
 // For Switch A, B, X and Y in that order, the face button of its first gamepad binding in layout: s(outh), e(ast),
 // w(est) or n(orth), '?' for none. "sewn" for the Xbox table, "esnw" for the Nintendo one; bind_ lines that move the face

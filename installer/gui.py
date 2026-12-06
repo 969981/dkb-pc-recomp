@@ -196,6 +196,8 @@ class App:
         self.fsr4_var = tk.BooleanVar(value=False)   # Bananza: AMD FSR 4 wanted
         self.fsr4_accepted = False                   # the license of fsr4.TAG was accepted in this window
         self.dlss_var = tk.BooleanVar(value=False)   # Bananza: NVIDIA DLSS wanted
+        self.renhdrum_var = tk.BooleanVar(value=True)   # Bananza: RenHDrum wanted (the default)
+        self.renhdrum_touched = False                # ticked or cleared here: the install's record no longer sets it
         self.dlss_accepted = False                   # the license of dlss.TAG was accepted in this window
         self.in_place_var = tk.BooleanVar(value=False)   # Bananza: read the RomFS folder in place, no packed copy
         self.in_place_touched = False                    # ticked or cleared here: the install's record no longer sets it
@@ -421,6 +423,10 @@ class App:
             self.dlss_box = ttk.Checkbutton(f, variable=self.dlss_var, command=self.toggle_dlss)
             self.bind_text(self.dlss_box, 'text', 'dkb.ui.dlss')
             self.dlss_box.pack(anchor='w', pady=(8, 0))
+            self.renhdrum_box = ttk.Checkbutton(f, variable=self.renhdrum_var,
+                                                command=lambda: setattr(self, 'renhdrum_touched', True))
+            self.bind_text(self.renhdrum_box, 'text', 'dkb.ui.renhdrum')
+            self.renhdrum_box.pack(anchor='w', pady=(8, 0))
         self.update_hint = ttk.Label(f, wraplength=620, justify='left')
         self.update_hint.pack(anchor='w', pady=(8, 0))
         # Shown once the install folder holds an installation (refresh_form): the setup window opened by the Linux
@@ -984,7 +990,7 @@ class App:
         return Form(base=self.vars['base'].get(), update=self.vars['update'].get(), keys=self.vars['keys'].get(),
                     lang=self.selected_lang(), dest=self.vars['dest'].get(), game=self.game,
                     exefs=self.vars['exefs'].get(), romfs=self.vars['romfs'].get(), package=self.vars['package'].get(),
-                    nup=self.vars['nup'].get(), fsr4=self.fsr4_choice(), dlss=self.dlss_choice(), romfs_in_place=self.in_place_var.get())
+                    nup=self.vars['nup'].get(), fsr4=self.fsr4_choice(), dlss=self.dlss_choice(), renhdrum=self.renhdrum_choice(), romfs_in_place=self.in_place_var.get())
 
     # AMD FSR 4 (installer/fsr4.py). Ticking the box shows AMD's license of the pinned release, fetched from AMD's
     # repository; only "I accept" leaves it ticked. A folder whose setup recorded that release starts ticked.
@@ -1009,6 +1015,11 @@ class App:
         if self.dlss_var.get():
             return 'accept' if self.dlss_accepted else ''
         return 'off' if self.dlss_recorded() else ''
+
+    def renhdrum_choice(self):
+        if self.game != 'bananza' or os.name != 'nt':
+            return ''
+        return 'on' if self.renhdrum_var.get() else 'off'
 
     def toggle_fsr4(self):
         if not self.fsr4_var.get() or self.fsr4_accepted or self.fsr4_recorded():
@@ -1087,6 +1098,8 @@ class App:
             self.fsr4_var.set(bool(state) and state.get('fsr4') == fsr4.TAG)
         if self.game == 'bananza' and not self.dlss_accepted:
             self.dlss_var.set(bool(state) and state.get('dlss') == dlss.TAG)
+        if self.game == 'bananza' and not self.renhdrum_touched:
+            self.renhdrum_var.set(not (state and state.get('renhdrum') == 'off'))
         if self.game == 'bananza' and not self.in_place_touched:
             self.in_place_var.set(bool(state) and bool(state.get('sources', {}).get('romfs_in_place')))
         if state is not None:

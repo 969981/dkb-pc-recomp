@@ -995,8 +995,8 @@ int plat_mem_access_hook(int (*fn)(uint64_t addr)) { (void)fn; return 0; }
 
 // No userfaultfd, no PAGEMAP_SCAN: the pages the CPU wrote since the last reset cannot be read back. The caller
 // (vk_memory.c) uploads the whole range again when it sees this.
-uint64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t max, int reset) {
-    (void)addr, (void)n, (void)pages, (void)max, (void)reset;
+uint64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t max, int how) {
+    (void)addr, (void)n, (void)pages, (void)max, (void)how;
     return UINT64_MAX;
 }
 

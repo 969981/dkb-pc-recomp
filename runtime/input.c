@@ -111,6 +111,7 @@ static void rec_note_open(const char *path);
 
 void input_file_opened(const char *path) {
     rec_note_open(path);
+    dkb_map_file_opened(path);
     const char *want = __atomic_load_n(&wait_file, __ATOMIC_ACQUIRE);
     if (want && path && strstr(path, want)) plat_xchg32(&wait_file_hit, 1);
 }
@@ -837,7 +838,7 @@ static int pad_layout_get(void) {
 // The DKB_BIND_* values last applied, one per line; the tables are built again when one changes (the menu's remapping rows write
 // them while the game runs). Under lock.
 static unsigned binds_seen = ~0u;
-static char binds_applied[4096];
+static char binds_applied[2 * ACTION_COUNT * 260];
 
 static void binds_refresh(void) {
     unsigned v = cfg_version();
@@ -845,9 +846,9 @@ static void binds_refresh(void) {
     binds_seen = v;
     char now[sizeof binds_applied];
     size_t len = 0;
-    for (int a = 0; a < ACTION_COUNT; a++) {
-        char var[32];
-        snprintf(var, sizeof var, "DKB_BIND_%s", input_action_name(a));
+    for (int a = 0; a < 2 * ACTION_COUNT; a++) {   // the normal lines, then the map screen's
+        char var[40];
+        snprintf(var, sizeof var, a < ACTION_COUNT ? "DKB_BIND_%s" : "DKB_BIND_MAP_%s", input_action_name(a % ACTION_COUNT));
         const char *s = cfg_get(var);
         len += (size_t)snprintf(now + len, len < sizeof now ? sizeof now - len : 0, "%s\n", s ? s : "");
     }
@@ -1097,12 +1098,16 @@ static void poll_merged(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx
         if (ikb_foreground()) {
             uint8_t down[KEY_COUNT] = {0};
             // Mouse buttons count only while the cursor is captured, and a button already held when the capture began
-            // (the click that refocused the window) is ignored until it is released.
+            // (the click that refocused the window) is ignored until it is released. The wheel counts only while captured.
             static int was_captured;
             static uint8_t mouse_ignore[KEY_COUNT];
             int cap = ikb_captured();
             for (int k = 1; k < KEY_COUNT; k++) {
                 down[k] = ikb_down(k);
+                if (k == KEY_WHEEL_UP || k == KEY_WHEEL_DOWN) {
+                    if (!cap) down[k] = 0;
+                    continue;
+                }
                 if (k < KEY_MOUSE_L || k > KEY_MOUSE_X2) continue;
                 if (cap && !was_captured) mouse_ignore[k] = down[k];
                 if (!down[k]) mouse_ignore[k] = 0;
@@ -1373,11 +1378,12 @@ int input_pad_label(int pad_id) {
     return (int)plat_cas32(&pad_labels[pad_id - PAD_SOUTH], 0, 0);
 }
 
-void input_map_snapshot(InputMap *m) {
+void input_map_snapshot(InputMap *m, int map) {
     plat_mutex_lock(&lock);
     if (!state) start();
     if (state > 0) binds_refresh();
-    *m = input_map;
+    if (map) input_map_copy_map(m);
+    else *m = input_map;
     plat_mutex_unlock(&lock);
 }
 

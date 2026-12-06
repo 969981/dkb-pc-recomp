@@ -157,6 +157,9 @@ def main(argv=None):
     ap.add_argument('--dlss', choices=('accept', 'off'),
                     help='Bananza: accept: fetch NVIDIA DLSS (nvngx_dlss.dll and nvngx_dlssg.dll, installer/dlss.py) next to dkb.exe, having '
                          f'read and accepted NVIDIA\'s license of that release, {dlss.PAGE}; off: stop fetching it')
+    ap.add_argument('--renhdrum', choices=('on', 'off'),
+                    help='Bananza: off: do not fetch RenHDrum (renhdrum.dll, installer/renhdrum.py) and leave files already next to '
+                         'dkb.exe alone; on (the default): fetch it. A later setup keeps the choice')
     ap.add_argument('--add-mod', type=Path, action='append',
                     help='copy a mod .zip into <dest>/mods/ and unpack it (repeatable); nothing is rebuilt')
     ap.add_argument('--jobs', type=int, default=6, help='Bananza worker limit (default 6)')

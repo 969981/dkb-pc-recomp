@@ -1,5 +1,5 @@
 // The remapping rows of the Controls tab (binds_page.h): edits a copy of the input tables (input_map.h), writes the DKB_BIND_* lines that
-// give the copy, and input_win.c applies them at its next poll; dkb.ini follows a moment later (opt_save_soon). The
+// give the copy (DKB_BIND_MAP_* lines on the Map set, which the 3D map screen reads), and input_win.c applies them at its next poll; dkb.ini follows a moment later (opt_save_soon). The
 // gamepad cells show and change the table of the button layout in use (DKB_PAD_LAYOUT).
 #include <stdio.h>
 #include <string.h>
@@ -43,6 +43,7 @@ static struct {
     bool reset;              // the next capture poll takes what is held as the start
     uint64_t start, done;    // plat_now_ns of the start and of the press, timeout or Esc (0 still waiting)
 } g_cap;
+static bool g_map;         // the page edits the map screen's bindings (DKB_BIND_MAP_*) instead of the normal ones
 static char g_note[160];     // what the last change took or swapped, after its row's description
 static int g_note_action = -1;
 static uint64_t g_note_until;
@@ -73,6 +74,7 @@ static void utf8(uint32_t c, char *out, size_t n) {
 // layout in use, else its dkb.ini name in capitals (letters, digits, F keys).
 static const char *key_label(int k, char *buf, size_t n) {
     if (k == KEY_NONE) return "";
+    if (k == KEY_WHEEL_UP || k == KEY_WHEEL_DOWN) return menu_text(k == KEY_WHEEL_UP ? UI_KEY_WHEEL_UP : UI_KEY_WHEEL_DOWN);
     if (k >= KEY_SPACE && k <= KEY_PAGEDOWN) return menu_text((UiTextId)(UI_KEY_SPACE + (k - KEY_SPACE)));
     if (k >= KEY_NUM0 && k <= KEY_NUM_DECIMAL) {
         static const char *const ops[] = {"+", "-", "*", "/", "."};
@@ -174,6 +176,30 @@ static int shown_layout(void) {
     return l >= 0 ? l : input_pad_layout_pick(cfg_value("DKB_PAD_LAYOUT"), 0);
 }
 
+// The page's row key of an action (no DKB_ prefix): BIND_<action>, or BIND_MAP_<action> for the map screen's set.
+static void bind_key(int a, char *out, size_t n) { snprintf(out, n, "BIND_%s%s", g_map ? "MAP_" : "", input_action_name(a)); }
+
+// The action has a DKB_BIND_MAP_ line (a map row without one follows the normal binding).
+static bool map_has_line(int a) {
+    char var[48];
+    snprintf(var, sizeof var, "DKB_BIND_MAP_%s", input_action_name(a));
+    const char *v = cfg_get(var);
+    return v && *v;
+}
+
+// Writes the DKB_BIND_MAP_ line that gives the action its bindings of m. input_map_line leaves a line out at the defaults,
+// but a map line must exist to override the normal binding, so the defaults are written out.
+static void write_map_line(const InputMap *m, int a) {
+    char var[48], line[256];
+    snprintf(var, sizeof var, "DKB_BIND_MAP_%s", input_action_name(a));
+    input_map_line(m, a, line, sizeof line);
+    if (!line[0]) snprintf(line, sizeof line, a < B_SL_LEFT ? "key:default, pad:default" : "key:default");
+    const char *now = cfg_get(var);
+    if (now && !strcmp(line, now)) return;
+    cfg_set(var, line);
+    rt_log("menu: bind_map_%s = %s", input_action_name(a), line);
+}
+
 // Writes the bind_ line of every action whose line for m differs from the one set; a line at the defaults goes away.
 static void write_lines(const InputMap *m) {
     for (int a = 0; a < ACTION_COUNT; a++) {
@@ -200,28 +226,54 @@ static void set_note(int action, UiTextId fmt, const char *a, const char *b) {
 }
 
 // cell 0, 1: a key (KEY_NONE clears it); 2: a gamepad button (PAD_NONE clears it).
+// On the map set the page edits the tables the map screen reads, and writes a line only for the action it changed and the
+// one a pad swap gave its button to: a key the action took from another one needs no line there, as the map tables drop
+// a key given to a map line from the actions without one (input_map_configure), and one that has a line gets it rewritten.
 static void change(int action, int cell, int id) {
     InputMap m;
-    input_map_snapshot(&m);
+    input_map_snapshot(&m, g_map);
     char buf[48];
+    int touched = -1;
+    bool force = false;
     if (cell < 2) {
         int lost = input_map_set_key(&m, action, cell, id);
         if (lost >= 0) set_note(action, UI_BINDS_TAKEN, key_label(id, buf, sizeof buf), action_label(lost));
+        touched = lost;
     } else {
         int other = input_map_set_pad(&m, action, shown_layout(), id);
         if (other >= 0) set_note(action, UI_BINDS_SWAPPED, action_label(action), action_label(other));
+        touched = other;
+        force = true;
     }
-    write_lines(&m);
+    if (!g_map) {
+        write_lines(&m);
+        return;
+    }
+    write_map_line(&m, action);
+    if (touched >= 0 && (force || map_has_line(touched))) write_map_line(&m, touched);
+    opt_save_soon();
 }
 
+// A map row goes back to the normal binding: its line is removed.
+static void clear_map_row(int action) {
+    char var[48];
+    snprintf(var, sizeof var, "DKB_BIND_MAP_%s", input_action_name(action));
+    const char *k = var;
+    if (cfg_reset(&k, 1)) rt_log("menu: bind_map_%s = (same as play)", input_action_name(action));
+    opt_save_soon();
+}
+
+// Both sets: the normal lines and the map lines.
 static void reset_binds(void) {
-    char names[ACTION_COUNT][32];
-    const char *keys[ACTION_COUNT];
+    char names[2 * ACTION_COUNT][32];
+    const char *keys[2 * ACTION_COUNT];
     for (int a = 0; a < ACTION_COUNT; a++) {
         snprintf(names[a], sizeof names[a], "BIND_%s", input_action_name(a));
+        snprintf(names[ACTION_COUNT + a], sizeof names[a], "BIND_MAP_%s", input_action_name(a));
         keys[a] = names[a];
+        keys[ACTION_COUNT + a] = names[ACTION_COUNT + a];
     }
-    int n = cfg_reset(keys, ACTION_COUNT);
+    int n = cfg_reset(keys, 2 * ACTION_COUNT);
     opt_save_soon();
     g_note_action = -1;
     rt_log("menu: reset %d button bindings", n);
@@ -239,9 +291,10 @@ static void row_action(int a, const InputMap &m, int layout, bool controller) {
         if (count > 0) cells[0] = key_label(keys[0], b0, sizeof b0);
         if (count > 1) cells[1] = key_label(keys[1], b1, sizeof b1);
     }
-    char key[32];
-    snprintf(key, sizeof key, "BIND_%s", input_action_name(a));
+    char key[40];
+    bind_key(a, key, sizeof key);
     const char *note = g_note_action == a && plat_now_ns() < g_note_until ? g_note : nullptr;
+    if (!note && g_map && !map_has_line(a)) note = menu_text(UI_BINDS_SAME);
     const bool enabled[3] = {true, true, a < B_SL_LEFT};   // the sticks stay sticks
     int r = opt_bind_row(key, action_label(a), action_desc(a), cells, enabled, controller, note);
     if (g_cap.action >= 0 || r < 0) return;
@@ -251,6 +304,8 @@ static void row_action(int a, const InputMap &m, int layout, bool controller) {
         g_cap.reset = true;
         g_cap.start = plat_now_ns();
         g_cap.done = 0;
+    } else if (g_map) {
+        clear_map_row(a);
     } else {
         change(a, r - 10, 0);   // KEY_NONE / PAD_NONE
     }
@@ -282,8 +337,9 @@ static void capture_window(void) {
         ImGui::TextDisabled("%s", t);
         if (g_cap.done && now - g_cap.done > kDoneNs) {
             ImGui::CloseCurrentPopup();
-            char id[48];
-            snprintf(id, sizeof id, "BIND_%s#%d", input_action_name(g_cap.action), g_cap.cell);
+            char id[64], key[40];
+            bind_key(g_cap.action, key, sizeof key);
+            snprintf(id, sizeof id, "%s#%d", key, g_cap.cell);
             opt_focus_key(id);   // back on the cell it came from
             g_cap.action = -1;
         }
@@ -297,11 +353,17 @@ static bool g_reset_asked;   // the reset row was chosen this frame (acted on af
 
 void binds_rows(float scale, bool controller) {
     InputMap m;
-    input_map_snapshot(&m);
     int layout = controller ? shown_layout() : 0;
-    if (controller) shortcut_rows(m,layout);
+    if (controller) {
+        input_map_snapshot(&m, 0);   // the shortcuts follow the normal bindings
+        shortcut_rows(m, layout);
+    }
     opt_group(UI_BINDS_GROUP_BUTTONS);
+    if (opt_button("##binds_set", UI_BINDS_SET, UI_BINDS_SET_DESC, menu_text(g_map ? UI_BINDS_SET_MAP : UI_BINDS_SET_PLAY)))
+        g_map = !g_map;
+    input_map_snapshot(&m, g_map);
     opt_text(controller ? UI_BINDS_HELP_PAD : UI_BINDS_HELP_KEYS);
+    if (g_map) opt_text(UI_BINDS_HELP_MAP);
     if (!controller) opt_bind_key_header();
     for (int a : kButtons) row_action(a, m, layout, controller);
     if (!controller) {

@@ -2,6 +2,7 @@
 // tab's edits (input_map.h). No Win32 or SDL here.
 #include <ctype.h>
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,13 +60,25 @@ static const char *const key_names[KEY_COUNT] = {   // each group starts at its 
     [KEY_NUM0] = "num0", "num1", "num2", "num3", "num4", "num5", "num6", "num7", "num8", "num9",
     [KEY_NUM_ADD] = "num_add", "num_sub", "num_mul", "num_div", "num_decimal",
     [KEY_MINUS] = "minus", "equals", "lbracket", "rbracket", "semicolon", "apostrophe", "comma", "period", "slash",
-    "backslash", "grave"};
+    "backslash", "grave", "wheel_up", "wheel_down"};
+
+// The tables while the 3D map screen is open (runtime/dkb_map.c): the normal ones with each action that has a
+// DKB_BIND_MAP_<action> line rebound. map_any is 0 without such a line, then the normal tables serve the map too.
+static InputMap map_map;
+static int map_any;
+static atomic_int map_open;
+
+int input_map_screen_set(int open) { return atomic_exchange(&map_open, open != 0); }
+
+void input_map_copy_map(InputMap *m) { *m = map_any ? map_map : input_map; }
+
+static const InputMap *active(void) { return map_any && atomic_load_explicit(&map_open, memory_order_relaxed) ? &map_map : &input_map; }
 
 const char *input_action_name(int action) { return action >= 0 && action < ACTION_COUNT ? action_names[action] : NULL; }
 const char *input_key_name(int key) { return key > KEY_NONE && key < KEY_COUNT ? key_names[key] : NULL; }
 const char *input_pad_name(int pad) { return pad > PAD_NONE && pad < PAD_COUNT ? pad_names[pad] : NULL; }
 
-void input_map_reset(void) { input_map = defaults; }
+void input_map_reset(void) { input_map = defaults; map_any = 0; }
 
 static int key_id(const char *name) {
     for (int k = KEY_A; k < KEY_COUNT; k++)
@@ -179,7 +192,46 @@ static void build_from_cfg(InputMap *m, int log) {
     }
 }
 
-void input_map_configure(void) { build_from_cfg(&input_map, 1); }
+// Drops from m every key and pad that an overridden action (over[action]) holds from the actions that were not overridden,
+// so a key given to a map action does not also press the action it has outside the map.
+static void steal_from_others(InputMap *m, const uint8_t over[ACTION_COUNT]) {
+    int w = 0;
+    for (int i = 0; i < m->nkeys; i++) {
+        int taken = 0;
+        if (!over[m->keys[i].action])
+            for (int j = 0; j < m->nkeys; j++) taken |= over[m->keys[j].action] && m->keys[j].key == m->keys[i].key;
+        if (!taken) m->keys[w++] = m->keys[i];
+    }
+    m->nkeys = w;
+    for (int l = 0; l < PAD_LAYOUT_COUNT; l++) {
+        PadBinding *t = m->pads[l];
+        w = 0;
+        for (int i = 0; i < m->npads[l]; i++) {
+            int taken = 0;
+            if (!over[t[i].action])
+                for (int j = 0; j < m->npads[l]; j++) taken |= over[t[j].action] && t[j].pad == t[i].pad;
+            if (!taken) t[w++] = t[i];
+        }
+        m->npads[l] = w;
+    }
+}
+
+void input_map_configure(void) {
+    build_from_cfg(&input_map, 1);
+    map_map = input_map;
+    uint8_t over[ACTION_COUNT] = {0};
+    map_any = 0;
+    for (int a = 0; a < ACTION_COUNT; a++) {
+        char var[40];
+        snprintf(var, sizeof var, "DKB_BIND_MAP_%s", action_names[a]);
+        const char *v = cfg_get(var);
+        if (v && *v && bind_into(&map_map, action_names[a], v)) {
+            over[a] = map_any = 1;
+            rt_log("input: %s = %s", var + 4, v);
+        }
+    }
+    if (map_any) steal_from_others(&map_map, over);
+}
 
 static int line_cmp(const void *a, const void *b) { return strcmp(*(const char *const *)a, *(const char *const *)b); }
 
@@ -355,25 +407,28 @@ int input_pad_layout_pick(const char *setting, int east_labelled_a) {
 }
 
 uint64_t input_map_pad_buttons(const uint8_t down[PAD_COUNT], int layout) {
-    const PadBinding *t = input_map.pads[layout];
+    const InputMap *m = active();
+    const PadBinding *t = m->pads[layout];
     uint64_t b = 0;
-    for (int i = 0; i < input_map.npads[layout]; i++)
+    for (int i = 0; i < m->npads[layout]; i++)
         if (down[t[i].pad]) b |= 1ull << t[i].action;
     return b;
 }
 
 uint64_t input_map_buttons(const uint8_t down[KEY_COUNT]) {
+    const InputMap *m = active();
     uint64_t b = 0;
-    for (int i = 0; i < input_map.nkeys; i++)
-        if (input_map.keys[i].action < B_SL_LEFT && down[input_map.keys[i].key]) b |= 1ull << input_map.keys[i].action;
+    for (int i = 0; i < m->nkeys; i++)
+        if (m->keys[i].action < B_SL_LEFT && down[m->keys[i].key]) b |= 1ull << m->keys[i].action;
     return b;
 }
 
 void input_map_stick(const uint8_t down[KEY_COUNT], int stick, int32_t out[2]) {
+    const InputMap *t = active();
     int first = stick ? B_SR_LEFT : B_SL_LEFT, dir[4] = {0, 0, 0, 0};   // left, up, right, down
-    for (int i = 0; i < input_map.nkeys; i++) {
-        int a = input_map.keys[i].action - first;
-        if (a >= 0 && a < 4 && down[input_map.keys[i].key]) dir[a] = 1;
+    for (int i = 0; i < t->nkeys; i++) {
+        int a = t->keys[i].action - first;
+        if (a >= 0 && a < 4 && down[t->keys[i].key]) dir[a] = 1;
     }
     int dx = dir[2] - dir[0], dy = dir[1] - dir[3];
     int32_t m = dx && dy ? DIAGONAL : STICK_MAX;

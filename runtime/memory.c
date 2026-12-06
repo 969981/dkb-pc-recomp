@@ -965,12 +965,20 @@ void mem_commit_report(const char *when) {
            resident / M, gpu);
 }
 
+// DKB_WW_FAST (on by default; 0 off, ab alternates with the A/B blocks of DKB_AB): the write-watch queries take the
+// kernel's fast path (platform/linux.c plat_mem_written, PLAT_WW_FAST; Linux 6.10 or later, ignored elsewhere): a
+// fraction of the cost per scanned MiB, and pages never written since they were populated or zapped are reported once
+// (extra copies, never a missed write).
+static int ww_fast = -1;
+
 // A range inside one watched reservation (stack and heap block, or alias region) only.
 static uint64_t written_pages(uint64_t addr, uint64_t size, uint64_t *pages, uint64_t max, int reset) {
     if (!max || !size) return 0;
     if (!watched(addr, size)) return UINT64_MAX;
+    if (ww_fast < 0) ww_fast = rt_knob("WW_FAST", "1");
+    int how = (reset ? PLAT_WW_RESET : 0) | (RT_KNOB_ON(ww_fast) ? PLAT_WW_FAST : 0);
     uint64_t ph = perf_ph_begin();   // DKB_TRACE=perf: a part of the replay (perf.c ph_frame)
-    uint64_t n = plat_mem_written(addr, size, pages, max, reset);
+    uint64_t n = plat_mem_written(addr, size, pages, max, how);
     perf_ph_end(PERF_PH_WW, ph);
     return n;
 }

@@ -248,6 +248,12 @@ class FormTest(unittest.TestCase):
             self.assertIn(flag, cmd)
         self.assertEqual(cmd[cmd.index('--lang') + 1], 'en-US')
 
+    def test_command_renhdrum_off(self):
+        form = Form(dest=str(self.dir / 'out'), game='bananza', renhdrum='off')
+        cmd = form.command('py.exe')
+        self.assertEqual(cmd[cmd.index('--renhdrum') + 1], 'off')
+        self.assertNotIn('--renhdrum', Form(dest=str(self.dir / 'out'), game='bananza').command('py.exe'))
+
     def test_installed_folder_needs_only_itself(self):
         out = self.dir / 'out'
         statefile.save(self._mkdir(out), statefile.empty('r0') | {'lang': 'ru'})

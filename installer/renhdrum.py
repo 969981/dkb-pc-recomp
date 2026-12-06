@@ -5,19 +5,20 @@ GitHub release on Windows: runtime/input.c loads it from the folder of dkb.exe w
 RenHDrum is MIT OR Apache-2.0, so unlike installer/fsr4.py and installer/dlss.py there is no license to accept: the
 release is pinned (TAG) and so is each file's size and SHA-256, and the two license texts and the NOTICE of that tag go
 next to the DLL, as the licenses ask of copies. The download and hash check are installer/fsr4.py's; a failure is a
-warning and setup goes on without the DLL.
+warning and setup goes on without the DLL. A newer release is taken by bumping TAG and the hashes: the pin is what
+lets setup check each file. --renhdrum off (the window's checkbox) fetches nothing and leaves files already there alone.
 """
 from pathlib import Path
 
 from .fsr4 import FetchError, _get, _sha256
 
-TAG = 'v0.7.0'
+TAG = 'v0.7.2'
 RELEASE = 'https://github.com/trzz1214/RenHDrum/releases/download/' + TAG + '/'
 RAW = 'https://raw.githubusercontent.com/trzz1214/RenHDrum/' + TAG + '/'
 # (url, name in the install folder, size, SHA-256)
 FILES = (
-    (RELEASE + 'renhdrum.dll', 'renhdrum.dll', 992256,
-     '22c2adb5139f398fb14a3ea194a813a288ee49f0fdde98a08e1deec79487ad59'),
+    (RELEASE + 'renhdrum.dll', 'renhdrum.dll', 994304,
+     '07fc2ca91172016d467016a556bd40fe50c6a884dd3ac03801180534a037c63d'),
     (RAW + 'LICENSE-MIT', 'RenHDrum-LICENSE-MIT', 1067,
      'c5da914f2cab69c1719b4729f9a8af6db1dda3a721589846d3f06ec0703e9baf'),
     (RAW + 'LICENSE-APACHE', 'RenHDrum-LICENSE-APACHE', 11340,

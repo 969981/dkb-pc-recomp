@@ -125,6 +125,13 @@ site mousecamera main 17357c0 bd407260 bd407260 94346aa0   # SnapEnd manual inpu
 site mousecamera main 173587c aa0003f3 aa0003f3 94346a71   # AcceptRequest manual input check
 
 
+# The 3D map screen's state, as in patches-dkb458752.txt (3.2.0 f7e3a0 and f7e400): the enter handler (main+e47b70) and the
+# exit handler (main+e47bd0), BL to patch page +0x290 / +0x2a0 after the kept str x19. The BL assumes the patch page is at
+# main+0x2450000 (recomp/layout.py).
+set mapstate DKB_MAP_STATE 1
+site mapstate main e47b78 f9000bf3 f9000bf3 945821c6  # str x19, [sp, #0x10] in the map enter handler
+site mapstate main e47bd8 f9000bf3 f9000bf3 945821b2  # str x19, [sp, #0x10] in the map exit handler
+
 # Layer changes (#126). The parallel loop main+0x410680 walks a list of entries, each naming a cell of a 3D grid (a
 # 0x4f58-byte object whose address comes from the entry's id through the owner's layer table, owner+0x488), and makes a
 # devirtualised call on the cell. While a layer hands over to the next one (Lagoon to Hilltop, Hilltop to Canyon,

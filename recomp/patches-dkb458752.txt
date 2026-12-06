@@ -130,6 +130,15 @@ site mousecamera main 192b690 bd407260 bd407260 943b92ec  # SnapEnd manual input
 # vertical mouse activity, taking the native activity branch at 173589c to 17358c8.
 site mousecamera main 192b74c aa0003f3 aa0003f3 943b92bd  # AcceptRequest manual input check  [1.0.0 173587c]
 
+# The 3D map screen's state: its enter handler (main+f7e3a0) and exit handler (main+f7e400) each run once per map open and
+# close and at no other time (the pause menu does not run them; found with DKB_FNPROF, tools/fnprof_diff.py). Both open with
+# `hint; stp x29, x30, [sp, #-32]!; str x19, [sp, #0x10]`, so LR is already saved by the stp. After the kept str, a BL to patch page +0x290
+# (enter) or +0x2a0 (exit) runs runtime/dkb_map.c, which sets and clears the flag that picks the bind_map_ bindings
+# (docs/controls.md). The BL assumes the patch page is at main+0x2810000 (recomp/layout.py).
+set mapstate DKB_MAP_STATE 1
+site mapstate main f7e3a8 f9000bf3 f9000bf3 946247ba  # str x19, [sp, #0x10] in the map enter handler  [1.0.0 e47b78]
+site mapstate main f7e408 f9000bf3 f9000bf3 946247a6  # str x19, [sp, #0x10] in the map exit handler  [1.0.0 e47bd8]
+
 # Recursive spin locks of main (tools/spin_waits.py): a thread that spins here with every virtual core taken starves the
 # lock owner, which needs a core to release the lock (heap and RomFS stalls, issue 126).
 spin main 160f0 16104   # recursive spin lock

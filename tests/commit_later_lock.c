@@ -33,6 +33,10 @@ void rt_log(const char *fmt, ...) {
     (void)fmt;
 }
 
+// memory.c written_pages reads DKB_WW_FAST through rt_knob; the stubs answer the default (on, never an A/B block).
+int rt_ab(void) { return 0; }
+int rt_knob(const char *name, const char *def) { (void)name; return def && def[0] == '1'; }
+
 void rt_fatal(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -134,8 +138,8 @@ void plat_mem_probe_hooks(int (*f)(uint64_t, int, uint64_t), int (*m)(uint64_t, 
                           void (*r)(uint64_t, uint64_t, uintptr_t)) {
     (void)f; (void)m; (void)r;
 }
-uint64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t max, int reset) {
-    (void)addr; (void)n; (void)pages; (void)max; (void)reset;
+uint64_t plat_mem_written(uint64_t addr, uint64_t n, uint64_t *pages, uint64_t max, int how) {
+    (void)addr; (void)n; (void)pages; (void)max; (void)how;
     return 0;
 }
 void plat_mem_walk(void (*cb)(uint64_t, uint64_t, int, void *), void *arg) { (void)cb; (void)arg; }

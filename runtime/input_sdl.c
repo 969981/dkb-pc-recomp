@@ -19,6 +19,7 @@
 
 static SDL_Window *win;
 static volatile uint8_t key_held[KEY_COUNT];
+static uint64_t wheel_until[2];   // plat_now_ns() until which KEY_WHEEL_UP / KEY_WHEEL_DOWN read as held (event thread writes)
 static volatile int32_t esc_held, f8_held, focused;
 static volatile int32_t mouse_dx, mouse_dy;   // relative motion since the last ikb_mouse_take, whole counts
 static float rem_x, rem_y;                    // window thread: the fractions SDL reported beyond them
@@ -188,6 +189,11 @@ void input_sdl_event(const SDL_Event *e) {
         if (down && (cur_rel & CUR_REL)) plat_xchg32(&cur_rel, 0);   // a click in the window captures again
         break;
     }
+    case SDL_EVENT_MOUSE_WHEEL: {   // y > 0 is away from the user; a flipped wheel (natural scrolling) reports it negated
+        float y = e->wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -e->wheel.y : e->wheel.y;
+        if (y != 0) __atomic_store_n(&wheel_until[y < 0], plat_now_ns() + INPUT_WHEEL_PULSE_NS, __ATOMIC_RELAXED);
+        break;
+    }
     case SDL_EVENT_MOUSE_MOTION:
         if (captured) {
             rem_x += e->motion.xrel;
@@ -214,7 +220,11 @@ void input_sdl_event(const SDL_Event *e) {
 
 // ---- input_wsys.h
 int ikb_foreground(void) { return focused != 0; }
-int ikb_down(int key) { return key > 0 && key < KEY_COUNT && key_held[key]; }
+int ikb_down(int key) {
+    if (key == KEY_WHEEL_UP || key == KEY_WHEEL_DOWN)
+        return plat_now_ns() < __atomic_load_n(&wheel_until[key == KEY_WHEEL_DOWN], __ATOMIC_RELAXED);
+    return key > 0 && key < KEY_COUNT && key_held[key];
+}
 int ikb_escape(void) { return esc_held != 0; }
 int ikb_captured(void) { return captured != 0; }
 
