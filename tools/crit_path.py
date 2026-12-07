@@ -6,7 +6,7 @@ the wake that ended the wait names the waker: the time from that signal to the e
 the walk goes on on the waker at the moment it signalled. A wait no guest thread ended (a timeout, a host signal)
 counts whole. The sums per frame add up to the frame interval.
 
-Usage: crit_path.py <crit.bin> [--top N]
+Usage: crit_path.py <crit.bin> [--top N] [--min-ms M]   (--min-ms: only frames whose interval is at least M ms)
 """
 import argparse
 import bisect
@@ -44,6 +44,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument('crit')
     ap.add_argument('--top', type=int, default=30)
+    ap.add_argument('--min-ms', type=float, default=0, help='only frames whose interval is at least this long')
     a = ap.parse_args()
     threads, ev = load(a.crit)
     seg = defaultdict(lambda: ([], [], []))   # per thread: starts, states, wakers at the start
@@ -64,7 +65,11 @@ def main():
             frames.append((int(e['ts']), int(e['a']), int(e['obj'])))
     tot = Counter()
     lens = []
+    skipped = 0
     for (t0, p0, _), (t1, p1, _) in zip(frames, frames[1:]):
+        if t1 - t0 < a.min_ms * 1e6:
+            skipped += 1
+            continue
         x, t, steps = p1, t1, 0
         acc = Counter()
         while t > t0 and steps < 100000:
@@ -103,7 +108,8 @@ def main():
     if not n:
         raise SystemExit('fewer than two presents recorded')
     frame_ms = sum(lens) / n / 1e6
-    print(f'{n} frames, mean interval {frame_ms:.2f} ms; critical path per frame (ms, share):')
+    print(f'{n} frames{f" of {n + skipped} (at least {a.min_ms:g} ms)" if a.min_ms else ""}, mean interval '
+          f'{frame_ms:.2f} ms; critical path per frame (ms, share):')
     for (h, kind), ns in tot.most_common(a.top):
         print(f'  {ns / n / 1e6:7.3f}  {100 * ns / sum(lens):5.1f}%  {label(h, threads):24} {kind}')
     by_kind = Counter()

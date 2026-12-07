@@ -12,6 +12,8 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_cc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 USE_MAGIC = 0x4d554b54
@@ -63,8 +65,8 @@ class ShaderAsyncDiskTest(unittest.TestCase):
         cls.out = out
         cls.exe = out / ('shader_async_disk.exe' if os.name == 'nt' else 'shader_async_disk')
         runtime = ROOT / 'runtime'
-        platform = 'win32.c' if os.name == 'nt' else 'linux.c'
-        libs = ['-lbcrypt', '-lpdh', '-lpsapi', '-lrstrtmgr', '-lshell32', '-lwinmm'] if os.name == 'nt' else ['-ldl', '-pthread']
+        platform = host_cc.PLATFORM_SOURCE
+        libs = host_cc.PLATFORM_LIBS
         cc = find_cc(args.cc)
         cmd = [
             cc, '-std=gnu11', '-O2', '-ffunction-sections', '-fdata-sections',
@@ -72,10 +74,11 @@ class ShaderAsyncDiskTest(unittest.TestCase):
             str(ROOT / 'tests/shader_async_disk.c'),
             str(runtime / 'sha256.c'),
             str(runtime / 'spirv_instance_c4.c'),
+            str(runtime / 'spirv_gs_fallback.c'),   # gfx_shader.c's geometry fallback copies
             str(runtime / 'boot_progress.c'),
             str(runtime / 'platform' / platform),
             str(runtime / 'platform/common.c'),
-            '-Wl,--gc-sections', *libs, '-o', str(cls.exe),
+            *host_cc.GC_SECTIONS, *libs, '-o', str(cls.exe),
         ]
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=90)
         if res.returncode:

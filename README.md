@@ -28,13 +28,25 @@ As far as we know, no other static recompilation of a Switch 2 game is public.
 ## Status
 
 **Playable on recent NVIDIA cards, well past the first level.** Players report runs through layer -101, sublayer 200,
-the Glacier layer, Snow World (Layer 500), the Resort and the Tempest layer. The current release is 0.5.7
-(3 December), the second fix for 0.5.5's setup: it refused 3.2.0 dumps of the update alone and dumps a few files short,
-and the game window opened behind the console. 0.5.5 brought no frame drops while smashing, USB pads that froze the game work again, a field-of-view setting, less
-ghosting with temporal upscalers (opt-in), faster Linux on AMD and Intel GPUs and less system memory. The [latest release](https://github.com/Lucas-blip-png/dkb-pc-recomp/releases/latest) carries
+the Glacier layer, Snow World (Layer 500), the Resort and the Tempest layer. The current release is 0.6.0
+(7 December): device profiles for Windows handhelds, a mod manager with code patches, one-click bug reports, keyboard
+button prompts and map keys, co-op motion, MoltenVK rendering on macOS, optional DLSS before tonemapping, no map
+stutter and fewer slow frames while breaking terrain. The [latest release](https://github.com/Lucas-blip-png/dkb-pc-recomp/releases/latest) carries
 `DKB-Launcher.exe`, one small Windows file that installs the build tools, builds the game from your own dump (`.nup`,
 `.nx` or folders) and updates in place with one click. It also has the setup zip, a Linux AppImage, and a
 macOS preview: [docs/installer.md](docs/installer.md).
+
+New in 0.6.0:
+- Handhelds: device profiles for the Steam Deck, ROG Ally, Legion Go and MSI Claw families (`device_profile`).
+- Mods: F1 > Mods orders and disables the folders in `mods/`, setup unpacks mod zips and applies IPS and `.pchtxt` code
+  patches.
+- Debugging: F1 > Menu > Save bug report, input recordings that replay as scenarios, and a debug tab.
+- Controls: keyboard button prompts and map-only bindings (#637), a bindable mouse wheel, co-op motion for player 2
+  (#670), and the game's Brazilian Portuguese and Polish (#678, #688).
+- Performance and image: no map stutter (#661), fewer slow frames while breaking terrain (#570), per-object motion
+  vectors on by default (#580), optional DLSS before tonemapping (#647).
+- Setup: faster updates (#646), optional RenHDrum (#675) and wide layouts (#689), no hang when a worker dies (#686).
+- macOS: MoltenVK rendering with the geometry stage emulated (#680, #681).
 
 New in 0.5.7: a dump short of the expected RomFS file count by up to 1 % installs with a warning (#634).
 

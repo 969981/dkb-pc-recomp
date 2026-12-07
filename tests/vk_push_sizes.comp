@@ -1,0 +1,6 @@
+#version 450
+// tests/vk_push_sizes.c: each invocation stores the length() of both storage buffers.
+layout(local_size_x = 1) in;
+layout(std430, set = 0, binding = 0) readonly buffer D { float d[]; };
+layout(std430, set = 0, binding = 1) buffer O { uint o[]; };
+void main() { o[0] = uint(d.length()); o[1] = uint(o.length()); }

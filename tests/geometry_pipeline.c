@@ -371,7 +371,7 @@ int main(int argc,char **argv) {
     const char *mismatch=geometry_validate(&s,&fixture_context.props.limits);
     CHECK(mismatch && strstr(mismatch,"built-in block mismatch"));
     made=destroyed=pipeline_calls=fail_module=0;
-    CHECK(make_module_linked(&live_vs,live_vs.spirv,live_vs.words,1));
+    CHECK(make_module_linked(&live_vs,live_vs.spirv,live_vs.words,1,0));
     CHECK(captured_clip_declarations[1]==1 && captured_cull_declarations[1]==0);
     s.vs=&vs;free(live_vs.spirv);
     GfxShader reordered; load_shader(&reordered,argv[1],"gs_reordered",GFX_STAGE_GS);

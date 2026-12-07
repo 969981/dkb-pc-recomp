@@ -37,6 +37,7 @@ typedef struct {
     uint32_t level, base_layer, layers;  // subresource of the view; of a 3D image: depth planes
     uint8_t is3d;                        // a 3D image (colour only), viewed through 2D views of its slices
     uint8_t blocks;                      // a BC image viewed as one texel per block (VkTexImage.block_views)
+    uint8_t is_sidecar;                  // target image was swapped to an output-resolution sidecar
     uint32_t width, height, samples;     // extent of that level; with blocks, in blocks
     int32_t nvn_format;                  // NVNformat of the view (VkPipeState.color_fmt / depth_fmt)
     const VkTexImage *img;               // the image (fb_usage, fb_learned)
@@ -58,6 +59,7 @@ typedef struct VkExec {
     int rt_resolved;                   // color[] and depth hold this command buffer's images for rt
     VkExecTarget color[8], depth;        // resolved targets
     uint32_t pass_w, pass_h, pass_layers;            // render area and layer count of the open (or next) pass
+    uint32_t pre_guest_w, pre_guest_h;               // unscaled guest pass dimensions prior to sidecar substitution
     int pass_noatt;                                   // the pass has no attachment: its size follows the draws (vk_exec_noatt_dims)
     int skip_shadow;                                  // the pass is left out this frame (DKB_SHADOW_RATE, DKB_CUBEMAP_RATE; resolve_rt)
     VkFormat pass_color[8], pass_depth, pass_stencil; // attachment formats of the pass (VkPipelineRenderingCreateInfo);
@@ -98,6 +100,7 @@ typedef struct VkExec {
     // High-water marks (one past the highest slot bound since state_reset) for graphics stages 0..2, viewports and
     // vertex buffers, so parallel slice snapshots copy only the populated prefix (vk_exec.c par_snap_take).
     uint8_t ubo_hi[3], ssbo_hi[3], tex_hi[3], samp_hi[3], img_hi[3], vp_hi, vbuf_hi;
+    uint8_t upscale_stage;               // VkUpscaleStage: PRE / POST / UI under pre-tonemap upscaling
 
     // ---- internal to vk_exec.c
     void *views;                         // image views created for this command buffer (freed at its fence)
@@ -139,6 +142,27 @@ void vk_exec_pass_begin(VkExec *ex);
 void vk_exec_pass_end(VkExec *ex);
 // Resolves ex->rt to color[] and depth when not yet resolved for the current pass (smaa_bypass_draw reads color[0]).
 void vk_exec_resolve_targets(VkExec *ex);
+
+typedef struct {
+    int active;
+    uint64_t scene_addr;
+    uint64_t post_epoch;
+    VkImage scene_image;
+    VkFormat scene_format;
+    VkImage depth_image;
+    VkFormat depth_format;
+    VkImageAspectFlags depth_aspect;
+    VkImageUsageFlags depth_usage;
+    uint32_t depth_w, depth_h, depth_level, depth_layer;
+    uint32_t in_w, in_h;
+    uint32_t out_w, out_h;
+    VkTexImage hdr_out;
+} VkPreTonemapInfo;
+const VkPreTonemapInfo *vk_exec_pre_tonemap(const VkExec *ex);
+int vk_exec_pre_tonemap_armed(void);
+void vk_exec_draw_reset_dof2(void);
+void vk_exec_draw_replay_dof2(VkExec *ex);
+void vk_exec_draw_fallback_dof2(VkExec *ex);
 // Full memory barrier (all commands, all memory); ends the open pass first. Copies and dispatches order themselves with
 // it. Skipped when nothing was recorded since the last one.
 void vk_exec_barrier(VkExec *ex);
@@ -157,6 +181,13 @@ void vk_exec_draw_new_cb(VkExec *ex);
 // Parallel passes (vk_exec.c par_start): vk_exec_par_hazard, on a thread recording a slice, marks that the slice
 // needed something only the primary may do (the call is then dropped and the pass's targets are not sliced again).
 void vk_exec_par_hazard(void);
+// DKB_PAR_FB (vk_exec.c par_hazards), vk_exec_draw.c feedback_prepare: 1 around a feedback restart, so that a slice's
+// hazards from it alone are told apart from the others.
+void vk_exec_par_fb_site(int on);
+// DKB_PAR_FB (vk_exec.c par_fb_check), replay thread: attachments the next draw's fragment shader samples (0x1ff: not
+// known yet), and a superset of those it writes.
+uint32_t vk_exec_draw_fb_sampled(VkExec *ex);
+uint32_t vk_exec_draw_fb_writes(VkExec *ex, uint32_t need);
 // The barrier before a dispatch, or the game's barrier (OP_BARRIER): when only compute work (dispatches, and the
 // copies their bindings record) was recorded since the last barrier, a compute-to-compute barrier, which needs no
 // flush of the colour and depth caches; else vk_exec_barrier. vk_exec_note_dispatch, right after a dispatch, notes
@@ -286,6 +317,9 @@ void vk_exec_op_xfer(VkExec *ex, uint32_t op, const void *payload);
 // when counting and none is active), and the open pass about to end (ends the active query).
 void vk_exec_oq_draw(VkExec *ex);
 void vk_exec_oq_pass_end(VkExec *ex);
+// vk_exec_draw.c gs_flush: the geometry fallback draws held for one end of the pass (DKB_GS_BATCH), and their end.
+int vk_exec_gs_pending(VkExec *ex);
+void vk_exec_gs_flush(VkExec *ex);
 int vk_exec_oq_idle(void);   // no draw is being counted: a helper part records no query
 
 // ---- the helper threads' draws (vk_spec.h)

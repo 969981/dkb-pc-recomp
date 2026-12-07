@@ -28,6 +28,57 @@ static VKAPI_ATTR VkBool32 VKAPI_CALL debug_cb(VkDebugUtilsMessageSeverityFlagBi
     return VK_FALSE;
 }
 
+#ifdef __APPLE__
+VkQueueFns vk_queue_fns;
+// The loader's dispatch pointer of the device's handles (the device, its queues and command buffers share it), read
+// from the first word of the device handle right after vkCreateDevice (vk.h, VkQueueFns).
+static void *g_dev_dispatch;
+
+// MoltenVK's own reports. With MVK_CONFIG_RESUME_LOST_DEVICE=1 (create_instance) a Metal command buffer that failed,
+// such as one discarded as the innocent victim of another process's GPU hang, leaves the device usable, and MoltenVK
+// reports it as a warning ("Resumed VkDevice after MTLCommandBuffer ... failed"). The Homebrew MoltenVK logs nothing
+// to stderr at its default log level, not even "Lost VkDevice", and at the warning level it prints "Metal does not
+// support disabling primitive restart" for every pipeline (about 1800 lines in the first 40 s), so a messenger takes
+// the reports instead. Each resumed command buffer is logged with a count, because its work, draws
+// and uploads, is lost. Each other distinct message is logged once, up to 64 of them.
+static volatile int32_t g_mvk_resumed;
+static VKAPI_ATTR VkBool32 VKAPI_CALL mvk_report_cb(VkDebugUtilsMessageSeverityFlagBitsEXT sev,
+                                                    VkDebugUtilsMessageTypeFlagsEXT type,
+                                                    const VkDebugUtilsMessengerCallbackDataEXT *d, void *user) {
+    (void)type, (void)user;
+    // MoltenVK wrote its marker into the first word of each object it names here (vk.h, VkQueueFns); the loader's
+    // dispatch pointer goes back, or the next call through the loader on that handle reads the marker as a pointer.
+    for (uint32_t i = 0; d && i < d->objectCount; i++) {
+        const VkDebugUtilsObjectNameInfoEXT *o = &d->pObjects[i];
+        if ((o->objectType == VK_OBJECT_TYPE_DEVICE || o->objectType == VK_OBJECT_TYPE_QUEUE ||
+             o->objectType == VK_OBJECT_TYPE_COMMAND_BUFFER) && o->objectHandle && g_dev_dispatch) {
+            void **w = (void **)(uintptr_t)o->objectHandle;
+            if ((uintptr_t)*w == 0x01CDC0DEu) *w = g_dev_dispatch;   // ICD_LOADER_MAGIC (vk_icd.h)
+        }
+    }
+    const char *m = d && d->pMessage ? d->pMessage : "";
+    int resumed = strstr(m, "Resumed VkDevice") != NULL;
+    static uint64_t seen[64];
+    static int n_seen;
+    static PlatMutex seen_lock = PLAT_MUTEX_INIT;
+    uint64_t h = 1469598103934665603ull;
+    for (const char *c = m; *c; c++) h = (h ^ (uint8_t)*c) * 1099511628211ull;
+    int fresh = 0;
+    plat_mutex_lock(&seen_lock);
+    int k = 0;
+    while (k < n_seen && seen[k] != h) k++;
+    if (k == n_seen && n_seen < 64) seen[n_seen++] = h, fresh = 1;
+    plat_mutex_unlock(&seen_lock);
+    if (resumed) {
+        int32_t n = plat_inc32(&g_mvk_resumed);
+        rt_log("vk: MoltenVK warning: %s", m);
+        rt_log("vk: a failed Metal command buffer was resumed (%d so far); its draws and uploads are lost", (int)n);
+    } else if (fresh)
+        rt_log("vk: MoltenVK %s (logged once): %s", sev & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT ? "error" : "warning", m);
+    return VK_FALSE;
+}
+#endif
+
 static int has_ext(const VkExtensionProperties *e, uint32_t n, const char *name) {
     for (uint32_t i = 0; i < n; i++) if (!strcmp(e[i].extensionName, name)) return 1;
     return 0;
@@ -130,6 +181,30 @@ static int create_instance(void) {
     mesa_cache_beside_exe();
     mesa_anti_lag_layer();
     driver_cache_room();
+#ifdef __APPLE__
+    // Metal builds one process's shaders on 2 compiler tasks by default (MTLDevice maximumConcurrentCompilationTaskCount),
+    // each one shader at a time, and hands the requests to the two in turn: a compute pipeline the replay waits for
+    // then queues behind whatever the boot prebuild and the prewarm asked for first. On a cold shader cache the replay
+    // waited 346 s at frame 888 for compute stage c3479b2b905a610d, which builds in 48 s alone, and 313 s for one that
+    // builds in 0.35 s. shouldMaximizeConcurrentCompilation raises the task count to 12 on an M4 Max (the same boot then
+    // waited 43.6 s), and in a test process the small builds behind two 15 s builds took 0.3 s instead of 16 s. MoltenVK sets it from this variable when it creates the Metal device; a value already in the
+    // environment wins.
+    if (!getenv("MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION"))
+        plat_setenv("MVK_CONFIG_SHOULD_MAXIMIZE_CONCURRENT_COMPILATION", "1");
+    // MoltenVK records Vulkan commands into its own lists and encodes them into a Metal command buffer at vkQueueSubmit.
+    // With synchronous submits (MoltenVK's default) that encoding ran on the submitting thread, the game's render
+    // thread: in the slowest windows of a profiled run (6,000-8,000 draws) vkQueueSubmit was 1,049 of the thread's
+    // 2,932 running samples, about 3.6 ms a frame. Asynchronous submits hand it to the queue's dispatch thread, which
+    // keeps the submission order; the replay went from 9.2 to 6.0 ms a frame at 6,000 draws and from 9.9 to 6.9 at
+    // 7,000, every draw count at 60 FPS. A value already in the environment wins.
+    if (!getenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS")) plat_setenv("MVK_CONFIG_SYNCHRONOUS_QUEUE_SUBMITS", "0");
+    // A Metal command buffer that fails marks the VkDevice lost by MoltenVK's default, and the game then stops at its
+    // next wait. That includes a buffer of ours discarded only because another process hung the GPU: macOS's recovery
+    // discards the work of every process on the GPU then. A test process with a fragment shader that never ends, run
+    // beside the game, stopped it that way; with this set the game played on at 60 FPS through the same hang. MoltenVK still marks the device lost for the errors that take the GPU away
+    // (device removed, access revoked); the others are reported (mvk_report_cb). A value already in the environment wins.
+    if (!getenv("MVK_CONFIG_RESUME_LOST_DEVICE")) plat_setenv("MVK_CONFIG_RESUME_LOST_DEVICE", "1");
+#endif
     const char *ext[28];
     uint32_t n_ext = (uint32_t)gfx_window_vk_extensions(ext, 8);
     const char *layers[] = {"VK_LAYER_KHRONOS_validation"};
@@ -151,7 +226,11 @@ static int create_instance(void) {
             free(ip);
         } else utils = 0;
     }
-    if (utils) ext[n_ext++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
+    int mvk_reports = 0;   // macOS: MoltenVK's reports through a messenger of their own (mvk_report_cb)
+#ifdef __APPLE__
+    mvk_reports = !validate && instance_ext_present(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+#endif
+    if (utils || mvk_reports) ext[n_ext++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME;
     g_vk.debug_utils = utils;
     if (vk_hdr_wanted() && instance_ext_present(VK_EXT_SWAPCHAIN_COLOR_SPACE_EXTENSION_NAME)) {   // HDR10 surface formats
         g_vk.has_swapchain_colorspace = 1;
@@ -195,6 +274,19 @@ static int create_instance(void) {
             .pfnUserCallback = debug_cb};
         if (f) f(g_vk.instance, &mi, NULL, &g_vk.messenger);
     }
+#ifdef __APPLE__
+    if (mvk_reports) {
+        PFN_vkCreateDebugUtilsMessengerEXT f =
+            (PFN_vkCreateDebugUtilsMessengerEXT)vkGetInstanceProcAddr(g_vk.instance, "vkCreateDebugUtilsMessengerEXT");
+        VkDebugUtilsMessengerCreateInfoEXT mi = {
+            .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
+            .messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT,
+            .messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT,
+            .pfnUserCallback = mvk_report_cb};
+        if (!f || f(g_vk.instance, &mi, NULL, &g_vk.messenger) != VK_SUCCESS)
+            rt_log("vk: MoltenVK's reports have no messenger; a resumed command buffer goes unlogged");
+    }
+#endif
     return 1;
 }
 
@@ -543,13 +635,15 @@ static int create_device(void) {
     else if (!h->shaderInt64) miss = "shaderInt64";
     else if (!h->samplerAnisotropy) miss = "samplerAnisotropy";
     else if (!h->independentBlend) miss = "independentBlend";
-    // Metal has no geometry stage, so MoltenVK reports no geometryShader. Only the pipelines that use one are lost
-    // (with a log line when they are created), which is better than refusing every device on a portability driver.
+    // Metal has no geometry stage, so MoltenVK reports no geometryShader. The draws that need one run as a vertex pass
+    // plus a compute pass (vk_exec_draw.c gs_fallback) or, when that cannot take them, are skipped, which is better
+    // than refusing every device on a portability driver.
     else if (!h->geometryShader && !portable) miss = "geometryShader";
     else if (!h->textureCompressionBC) miss = "textureCompressionBC";
     if (miss) { rt_log("vk: required feature missing on %s: %s", g_vk.props.deviceName, miss); free(c); return 0; }
-    if (!h->geometryShader)   // vk_pipeline.c skips the pipelines that need it (P.f_geometry)
-        rt_log("vk: %s has no geometry stage (portability subset): draws that need one are skipped", g_vk.props.deviceName);
+    if (!h->geometryShader)   // vk_exec_draw.c gs_fallback, else vk_pipeline.c skips them (P.f_geometry)
+        rt_log("vk: %s has no geometry stage (portability subset): draws that need one run as a vertex pass and a "
+               "compute pass where they can (DKB_GS_FALLBACK), else are skipped", g_vk.props.deviceName);
     if (!c->fault.deviceFault) g_vk.has_device_fault = 0;   // vkGetDeviceFaultInfoEXT needs the feature, not just the extension
     if (g_vk.has_list_restart && !c->lrs.primitiveTopologyListRestart) g_vk.has_list_restart = 0;
     rt_log("vk: primitive restart on list draws: %s", g_vk.has_list_restart ? "yes (primitiveTopologyListRestart)"
@@ -600,6 +694,14 @@ static int create_device(void) {
 #if defined(__linux__) && defined(VK_KHR_compute_shader_derivatives)
     vk_fsr4_linear_derivatives(enable_linear_derivatives);
 #endif
+#ifdef __APPLE__
+    g_dev_dispatch = *(void *const *)g_vk.device;
+    vk_queue_fns = (VkQueueFns){
+        .submit = (PFN_vkQueueSubmit)vkGetDeviceProcAddr(g_vk.device, "vkQueueSubmit"),
+        .submit2 = (PFN_vkQueueSubmit2)vkGetDeviceProcAddr(g_vk.device, "vkQueueSubmit2"),
+        .wait_idle = (PFN_vkQueueWaitIdle)vkGetDeviceProcAddr(g_vk.device, "vkQueueWaitIdle"),
+        .present = (PFN_vkQueuePresentKHR)vkGetDeviceProcAddr(g_vk.device, "vkQueuePresentKHR")};
+#endif
     vkGetDeviceQueue(g_vk.device, g_vk.gfx_family, 0, &g_vk.gfx_queue);
     if (g_vk.xfer_family != g_vk.gfx_family) vkGetDeviceQueue(g_vk.device, g_vk.xfer_family, 0, &g_vk.xfer_queue);
     else { g_vk.xfer_queue = g_vk.gfx_queue; g_vk.xfer_shared = 1; }
@@ -638,6 +740,7 @@ static void destroy_all(void) {
     if (g_vk.device) vkDeviceWaitIdle(g_vk.device);
     if (g_vk.device) vk_clear_shutdown(g_vk.device);
     if (g_vk.device) vk_dlss_release();
+    if (g_vk.device) vk_sidecar_release();
     if (g_vk.device) vk_fsr_destroy();   // the window scaling's passes, which FSR 3.1's RCAS shares (vk_fsr.c)
     if (g_vk.device) vk_fsr3_release();
     if (g_vk.device) vk_fsr4_release();
@@ -648,6 +751,9 @@ static void destroy_all(void) {
     vk_headroom_stop();
     if (g_vk.vma) vmaDestroyAllocator(g_vk.vma);
     if (g_vk.device) vkDestroyDevice(g_vk.device, NULL);
+#ifdef __APPLE__
+    vk_queue_fns = (VkQueueFns){0}, g_dev_dispatch = NULL;
+#endif
     if (g_vk.messenger) {
         PFN_vkDestroyDebugUtilsMessengerEXT f =
             (PFN_vkDestroyDebugUtilsMessengerEXT)vkGetInstanceProcAddr(g_vk.instance, "vkDestroyDebugUtilsMessengerEXT");

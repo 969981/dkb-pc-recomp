@@ -51,6 +51,7 @@
 #include "nvn_geometry_control.h"
 #include "platform/platform.h"
 #include "spirv_instance_c4.h"
+#include "spirv_gs_fallback.h"
 
 #define CONTROL_SIZE 0x880
 // NVN 2 compute c0: a 16-byte driver head, eight root tables padded separately to 16 bytes (word counts +0xa9..0xb0),
@@ -121,6 +122,18 @@ struct GfxShader {
     struct GfxShader *inst_c4;
     int inst_c4_state;
     const struct GfxShader *variant_of;
+    // gfx_shader_gs_fallback: the vertex-capture copies of a vertex stage or the compute copies of a geometry stage,
+    // one for each set of Locations the draws ask for (gsfb_locs on the copy), chained through gsfb_alt from gsfb and
+    // freed with this shader. A set the rewrite refused is kept as a copy with no spirv. res_stage on a copy:
+    // 1 + the stage whose guest resources its bindings stand for, 0 its own. On the vertex-capture copy, gsfb and
+    // gsfb_state hold the depth pass's vertex stage instead (gfx_shader_gs_fallback_depth), which shares the copy's
+    // resources. gsfb_emits on the compute copy: its emits are stored for the depth pass (spirv_gs_compute *emits).
+    // gsfb_copy: any of these copies.
+    struct GfxShader *gsfb, *gsfb_alt;
+    int gsfb_state;
+    uint32_t gsfb_locs;
+    int res_stage;
+    int gsfb_emits, gsfb_copy;
 };
 
 static PlatMutex cache_lock = PLAT_MUTEX_INIT;                  // memory cache
@@ -560,6 +573,12 @@ static GfxShader *mem_find(const uint8_t key[32]) {
 
 static void shader_free(GfxShader *s) {
     if (s->inst_c4) free(s->inst_c4->spirv), free(s->inst_c4);   // the copy shares the reflection
+    for (GfxShader *c = s->variant_of ? NULL : s->gsfb, *next; c; c = next) {
+        // each copy adds one storage buffer; a capture copy's depth stage shares it
+        next = c->gsfb_alt;
+        if (c->gsfb) free(c->gsfb->spirv), free(c->gsfb);
+        free(c->spirv), free(c->res[GFX_RES_SSBO]), free(c);
+    }
     for (int k = 0; k < GFX_RES_KINDS; k++) free(s->res[k]);
     free(s->spirv), free(s->reflection), free(s);
 }
@@ -2768,6 +2787,124 @@ const GfxShader *gfx_shader_instance_c4(const GfxShader *s) {
 }
 
 int gfx_shader_is_variant(const GfxShader *s) { return s && s->variant_of; }
+int gfx_shader_res_stage(const GfxShader *s) { return s->res_stage ? s->res_stage - 1 : s->stage; }
+
+uint32_t gfx_shader_gs_input_locs(const GfxShader *s) {
+    return s && s->stage == GFX_STAGE_GS ? spirv_gs_input_locs(s->spirv, s->words) : ~0u;
+}
+
+// The copies behind vk_exec_draw.c gs_fallback (spirv_gs_fallback.h): of a vertex stage, the one that also stores its
+// position and the outputs at locs to the host buffer; of a geometry stage, its compute form reading them back. Each
+// declares the host buffer one binding past the stage's own as a storage buffer flagged GFX_RES_SSBO_HOST. The compute
+// copy is a GFX_STAGE_CS shader for its layout whose other bindings still resolve the geometry stage's guest
+// resources (gfx_shader_res_stage). One copy for each locs: a vertex stage that feeds geometry stages reading
+// different Locations needs a capture copy for each, since the record stride and fields follow locs.
+enum { GSFB_COPIES_MAX = 16 };
+static const GfxShader *gsfb_find(const GfxShader *s, uint32_t locs, int *n) {
+    int k = 0;
+    for (const GfxShader *c = __atomic_load_n(&s->gsfb, __ATOMIC_ACQUIRE); c;
+         c = __atomic_load_n(&c->gsfb_alt, __ATOMIC_ACQUIRE), k++)
+        if (c->gsfb_locs == locs) return c;
+    if (n) *n = k;
+    return NULL;
+}
+const GfxShader *gfx_shader_gs_fallback(const GfxShader *s, uint32_t locs) {
+    if (!s || s->variant_of || (s->stage != GFX_STAGE_VS && s->stage != GFX_STAGE_GS)) return NULL;
+    const GfxShader *c = gsfb_find(s, locs, NULL);
+    if (c) return c->spirv ? c : NULL;
+    GfxShader *m = (GfxShader *)s;
+    const char *kind = s->stage == GFX_STAGE_VS ? "vertex" : "geometry";
+    plat_mutex_lock(&variant_lock);
+    int have = 0;
+    c = gsfb_find(s, locs, &have);
+    if (!c && have >= GSFB_COPIES_MAX) {
+        rt_log("gfx_shader: the %s stage %016llx asks for a geometry fallback copy past %d: drawn without it",
+               kind, (unsigned long long)s->origin, GSFB_COPIES_MAX);
+        plat_mutex_unlock(&variant_lock);
+        return NULL;
+    }
+    if (!c) {
+        uint32_t binding = 1;
+        for (int k = 0; k < GFX_RES_KINDS; k++)
+            for (int i = 0; i < s->nres[k]; i++) {
+                const GfxShaderRes *r = &s->res[k][i];
+                uint32_t end = r->binding + (r->count ? r->count : 1u);
+                if (end > binding) binding = end;
+            }
+        uint64_t words = 0;
+        int emits = 0;
+        uint32_t *w = s->stage == GFX_STAGE_VS ? spirv_gs_capture_vs(s->spirv, s->words, binding, locs, &words)
+                                               : spirv_gs_compute(s->spirv, s->words, binding, locs, &words, &emits);
+        GfxShader *v = calloc(1, sizeof *v);
+        GfxShaderRes *res = w && v ? malloc(sizeof *res * (size_t)(s->nres[GFX_RES_SSBO] + 1)) : NULL;
+        if (res) {
+            *v = *s;
+            v->next = NULL, v->spirv = w, v->words = words, v->spirv_fnv = 0;
+            v->inst_c4 = NULL, v->inst_c4_state = 2, v->gsfb = NULL, v->variant_of = s;
+            v->gsfb_state = s->stage == GFX_STAGE_VS ? 0 : 2;   // the capture copy's depth stage: not made yet
+            v->gsfb_emits = emits, v->gsfb_copy = 1;
+            if (s->nres[GFX_RES_SSBO]) memcpy(res, s->res[GFX_RES_SSBO], sizeof *res * (size_t)s->nres[GFX_RES_SSBO]);
+            res[s->nres[GFX_RES_SSBO]] = (GfxShaderRes){.set = 0, .binding = (uint16_t)binding, .slot = -1,
+                                                        .flags = 1 | GFX_RES_SSBO_HOST, .cbuf_slot = -1, .count = 1};
+            v->res[GFX_RES_SSBO] = res, v->nres[GFX_RES_SSBO]++;
+            if (s->stage == GFX_STAGE_GS) {
+                v->stage = GFX_STAGE_CS, v->res_stage = 1 + GFX_STAGE_GS, v->has_c0 = 0;
+                v->in_mask = v->out_mask = 0;
+                v->local[0] = GSFB_LOCAL_SIZE, v->local[1] = v->local[2] = 1;
+            }
+        } else if (v) {
+            free(w);   // a refused set: a copy with no spirv, so the refusal is not retried
+            memset(v, 0, sizeof *v);
+            v->variant_of = s, v->gsfb_copy = 1;
+            rt_log("gfx_shader: the %s stage %016llx cannot be rewritten for the geometry fallback (Locations %08x)",
+                   kind, (unsigned long long)s->origin, locs);
+        }
+        if (v) {
+            v->gsfb_locs = locs, v->gsfb_alt = NULL;
+            if (have && v->spirv)
+                rt_log("gfx_shader: the %s stage %016llx gets geometry fallback copy %d, for Locations %08x",
+                       kind, (unsigned long long)s->origin, have + 1, locs);
+            GfxShader **tail = &m->gsfb;
+            while (*tail) tail = &(*tail)->gsfb_alt;
+            __atomic_store_n(tail, v, __ATOMIC_RELEASE);
+        }
+        c = v;
+    }
+    plat_mutex_unlock(&variant_lock);
+    return c && c->spirv ? c : NULL;
+}
+// The depth pass's vertex stage (spirv_gs_depth_vs) for the vertex-capture copy cap and the compute copy cs, made on
+// first use. A copy of cap that keeps its resource list, so the pass binds what the capture pass binds (the host buffer
+// among them), with no outputs. NULL when cs does not store its emits.
+const GfxShader *gfx_shader_gs_fallback_depth(const GfxShader *cap, const GfxShader *cs) {
+    if (!cap || !cs || !cap->gsfb_copy || cap->stage != GFX_STAGE_VS || !cs->gsfb_emits) return NULL;
+    int st = __atomic_load_n(&cap->gsfb_state, __ATOMIC_ACQUIRE);
+    if (st) return st == 1 ? cap->gsfb : NULL;
+    GfxShader *m = (GfxShader *)cap;
+    plat_mutex_lock(&variant_lock);
+    if (!m->gsfb_state) {
+        int binding = -1;
+        for (int i = 0; i < cap->nres[GFX_RES_SSBO]; i++)
+            if (cap->res[GFX_RES_SSBO][i].flags & GFX_RES_SSBO_HOST) binding = cap->res[GFX_RES_SSBO][i].binding;
+        uint64_t words = 0;
+        uint32_t *w = binding >= 0 ? spirv_gs_depth_vs((uint32_t)binding, &words) : NULL;
+        GfxShader *v = w ? malloc(sizeof *v) : NULL;
+        if (v) {
+            *v = *cap;
+            v->next = NULL, v->spirv = w, v->words = words, v->spirv_fnv = 0;
+            v->gsfb = NULL, v->gsfb_state = 2, v->out_mask = 0;
+            m->gsfb = v;
+        } else {
+            free(w);
+        }
+        __atomic_store_n(&m->gsfb_state, v ? 1 : 2, __ATOMIC_RELEASE);
+        if (!v) rt_log("gfx_shader: the depth pass of the geometry fallback has no vertex stage");
+    }
+    plat_mutex_unlock(&variant_lock);
+    return cap->gsfb_state == 1 ? cap->gsfb : NULL;
+}
+int gfx_shader_is_gs_fallback(const GfxShader *s) { return s && s->gsfb_copy; }
+
 const GfxShaderGeometry *gfx_shader_geometry(const GfxShader *s) { return s->stage == GFX_STAGE_GS ? &s->geometry : NULL; }
 
 int gfx_shader_resources(const GfxShader *s, int kind, const GfxShaderRes **res) {

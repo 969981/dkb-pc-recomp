@@ -5,6 +5,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_cc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,7 +25,7 @@ def main():
         subprocess.run([str(args.cc), '-std=gnu11', opt, '-Wall', '-Wextra', '-Werror', '-fno-strict-aliasing',
                         '-ffunction-sections', '-fdata-sections', '-I', str(ROOT / 'runtime'),
                         str(ROOT / 'tests' / 'cmd_rec_fast.c'), str(ROOT / 'runtime' / 'nvn_api_cmd.c'),
-                        str(ROOT / 'runtime' / 'nvn_api_nvn2.c'), '-Wl,--gc-sections', *extra, '-o', str(exe)],
+                        str(ROOT / 'runtime' / 'nvn_api_nvn2.c'), *host_cc.GC_SECTIONS, *extra, '-o', str(exe)],
                        check=True, timeout=120)
         for mode in ('0', '1'):
             env = dict(os.environ, TEST_CMD_REC_FAST=mode)

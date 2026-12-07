@@ -436,8 +436,11 @@ const char *plat_console_hide(void) { return NULL; }
 
 void plat_sleep_ns(uint64_t ns) {
     uint64_t end = plat_now_ns() + ns;
-    while (plat_now_ns() + PLAT_SPIN_NS < end) {
-        uint64_t left = end - PLAT_SPIN_NS - plat_now_ns();
+    // One clock reading per pass, used both for the test and for the time left. With two readings, a thread
+    // preempted between them past end - PLAT_SPIN_NS computed an unsigned difference that wrapped to about 2^64 ns
+    // and stayed in nanosleep until a signal came: the game froze with no frame (tests/plat_sleep.c).
+    for (uint64_t now; (now = plat_now_ns()) + PLAT_SPIN_NS < end;) {
+        uint64_t left = end - PLAT_SPIN_NS - now;
         struct timespec ts = {(time_t)(left / 1000000000u), (long)(left % 1000000000u)};
         nanosleep(&ts, NULL);
     }
@@ -826,8 +829,8 @@ int plat_mem_reserve(uint64_t addr, uint64_t n, int watch) {
     if (vm_init() && addr + n <= PS_LIMIT) {
         if (watch && !ww_warned) {
             ww_warned = 1;
-            fprintf(stderr, "platform: macOS has no write watch (no userfaultfd): written memory is not tracked, "
-                            "texture uploads run in full\n");
+            fprintf(stderr, "platform: macOS has no write watch (no userfaultfd): written memory is not tracked, so "
+                            "textures are checked by a content hash (vk_texture.c, DKB_TEX_HASH)\n");
         }
         mach_vm_address_t a = addr;
         kern_return_t kr = mach_vm_allocate(mach_task_self(), &a, n, VM_FLAGS_FIXED);

@@ -92,6 +92,8 @@ int rt_knob(const char *name, const char *def) {
     return mock_knob;
 }
 int rt_ab(void) { return mock_ab; }
+int vk_pre_tonemap_active(void) { return 0; }   // pre-tonemap DLSS: the sidecar branches stay out
+uint32_t vk_sidecar_gen(void) { return 0; }
 void rt_fatal(const char *fmt, ...) { (void)fmt; abort(); }
 
 static uint64_t n_tb_not_target, n_tb_desc, n_tb_upload;
@@ -118,13 +120,14 @@ static int alias_has_gpu_content(const Tex *p) { return p->mock_gpu_content; }
 typedef struct VkExec {
     dpool_ref tex_pool;
     int nfbl;
+    uint8_t upscale_stage;
 } VkExec;
 
 typedef struct {
-    uint32_t context, gen, epoch, sgen;
+    uint32_t context, gen, epoch, sgen, sc_gen;
     uint64_t h, tok;
     uint16_t type;
-    uint8_t separate, valid;
+    uint8_t separate, valid, upscale_stage;
     VkImage image;
     VkDescriptorImageInfo out;
 } MockTdEntry;

@@ -19,6 +19,8 @@ import subprocess
 import sys
 import tempfile
 import unittest
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_cc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -216,10 +218,7 @@ class PcacheGateTest(unittest.TestCase):
                 f'-I{ROOT / "runtime" / "platform"}',
                 str(src), str(plat_src), str(plat_common), '-o', str(exe),
             ]
-            if os.name == 'nt':
-                cmd += ['-lwinmm', '-lpsapi', '-lbcrypt']
-            else:
-                cmd += ['-lpthread']
+            cmd += host_cc.PLATFORM_LIBS
             res = subprocess.run(cmd, capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f'compile failed:\n{res.stderr}')
             run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=15)

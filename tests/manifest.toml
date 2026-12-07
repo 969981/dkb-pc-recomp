@@ -53,6 +53,13 @@ area = "cpu"
 cmd = ["{python}", "tests/spin_waits_test.py"]
 
 [[test]]
+name = "gen-worker-death"
+tier = 0
+area = "cpu"
+cmd = ["{python}", "tests/gen_worker_death_test.py"]
+paths = ["recomp/gen.py", "tests/gen_worker_death_test.py"]
+
+[[test]]
 name = "pack-shader-cache"
 tier = 0
 area = "shaders"
@@ -346,6 +353,7 @@ name = "vk-resource-frontier"
 tier = 1
 area = "gfx"
 cmd = ["{python}", "tests/vk_resource_frontier_test.py", "--cc", "{cc}", "--vulkan-include", "{vulkan_include}", "--out", "{out}"]
+platform = "windows"   # the fixture uses Win32 locks and threads
 
 [[test]]
 name = "descriptor-empty-set"
@@ -588,6 +596,14 @@ name = "long-path"
 tier = 1
 area = "os"
 cmd = ["{python}", "tests/long_path_test.py", "--cc", "{cc}", "--out", "{out}"]
+platform = "windows"   # MAX_PATH: the limit win32.c works around (#526)
+
+[[test]]
+name = "plat-sleep"
+tier = 1
+area = "os"
+cmd = ["{python}", "tests/plat_sleep_test.py", "--cc", "{cc}"]
+platform = "darwin"   # darwin.c plat_sleep_ns against a preemption inside its loop
 
 [[test]]
 name = "call-fallthrough"
@@ -1039,6 +1055,13 @@ name = "storage-candidates-gpu"
 tier = 2
 area = "descriptors"
 cmd = ["{python}", "tests/storage_candidates_gpu_test.py", "--translator", "{xlate}", "--spirv-val", "{spirv_val}", "--cc", "{cc}", "--vulkan-include", "{vulkan_include}", "--vulkan-library", "{vulkan_library}", "--device-name", "{gpu_name}", "--out", "{out}", "--run"]
+
+[[test]]
+name = "vk-push-sizes"
+tier = 2
+area = "descriptors"
+cmd = ["{python}", "tests/vk_push_sizes_test.py", "--cc", "{cc}"]
+platform = "darwin"   # MoltenVK's buffer size table for push sets (vk_pipeline.c push_fits)
 
 # ------------------------------------------------------------------ tier 3
 

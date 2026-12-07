@@ -114,6 +114,23 @@ MotionFusion *motion_global(void) {
     return global;
 }
 
+// Player 2 (Pauline in co-op) has her own six-axis sensor: the Switch reports one handle per Npad, and the game reads
+// both while co-op is on. Feeding her samples into the player 1 fusion would make her aim follow DK's controller.
+// A separate instance keeps the angle/direction history and the sample ring per player. It is not persisted: only the
+// open player 1 gamepad's gyro bias is calibrated and stored in dkb.ini (the Controls tab calibrates that one).
+static MotionFusion *global2;
+
+static void global2_init(void *arg) {
+    (void)arg;
+    global2 = motion_new();
+}
+
+MotionFusion *motion_global2(void) {
+    static PlatOnce once = PLAT_ONCE_INIT;
+    plat_once(&once, global2_init, NULL);
+    return global2;
+}
+
 static double norm3(const double v[3]) { return sqrt(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]); }
 static void cross3(const double a[3], const double b[3], double out[3]) {
     out[0] = a[1] * b[2] - a[2] * b[1];

@@ -36,6 +36,8 @@ VkCtx *vk_ctx(void) { return &context; }
 int rt_knob(const char *name,const char *def) { (void)name; (void)def; return 0; } // dynamic uniform buffers off
 VkCaps vk_caps;  // bind_resources reads vk_caps.intel for the DKB_DYN_UBO default
 int rt_ab(void) { return 0; }
+void rt_log(const char *fmt,...) { (void)fmt; }
+void rc_vkCmdPushConstants(VkCommandBuffer cb,VkPipelineLayout layout,VkShaderStageFlags stages,uint32_t offset,uint32_t size,const void *values) { (void)cb; (void)layout; (void)stages; (void)offset; (void)size; (void)values; }
 static void bind_stats(DrawCtx *dc,const VkPipeInfo *info) { (void)dc; (void)info; }
 static int bind_skip_on(DrawCtx *dc) { (void)dc; return 0; } // exercise every descriptor build
 static int push_skip_on(void) { return 0; } // exercise every push

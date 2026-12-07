@@ -20,6 +20,8 @@ import sys
 import unittest
 
 import geometry_shader_fixture as original
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_cc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 NAMES = ('points', 'lines', 'lines_adjacency', 'triangles', 'triangles_adjacency')
@@ -83,12 +85,12 @@ class GeometryCache(unittest.TestCase):
         generated.write_text(source)
         cls.exe = args.out / ('fixture.exe' if os.name == 'nt' else 'fixture')
         runtime = ROOT / 'runtime'
-        platform = 'win32.c' if os.name == 'nt' else 'linux.c'
-        libraries = ['-lbcrypt', '-lpdh', '-lpsapi', '-lrstrtmgr', '-lshell32', '-lwinmm'] if os.name == 'nt' else ['-ldl', '-pthread']
+        platform = host_cc.PLATFORM_SOURCE
+        libraries = host_cc.PLATFORM_LIBS
         command = [args.cc, '-std=gnu11', '-' + args.opt, '-ffunction-sections', '-fdata-sections',
-                   '-I', str(runtime), str(generated), str(runtime / 'sha256.c'), str(runtime / 'spirv_instance_c4.c'), str(runtime / 'boot_progress.c'),
+                   '-I', str(runtime), str(generated), str(runtime / 'sha256.c'), str(runtime / 'spirv_instance_c4.c'), str(runtime / 'spirv_gs_fallback.c'), str(runtime / 'boot_progress.c'),
                    str(runtime / 'platform' / platform), str(runtime / 'platform/common.c'),
-                   '-Wl,--gc-sections', *libraries, '-o', str(cls.exe)]
+                   *host_cc.GC_SECTIONS, *libraries, '-o', str(cls.exe)]
         compiled = subprocess.run(command, capture_output=True, text=True, timeout=90)
         (args.out / 'compile.log').write_text(compiled.stdout + compiled.stderr)
         if compiled.returncode:

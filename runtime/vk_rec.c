@@ -32,7 +32,7 @@ static int rec_live;                   // producer: rec_begin started the record
 static PlatThread *rec_thread;
 
 // Producer statistics, logged by rec_stats_log.
-static struct { uint64_t packets, words, drains, fallbacks, drain_ns, full_waits, parts, parts_on; } RS_;
+static struct { uint64_t packets, words, drains, fallbacks, drain_ns, full_waits, parts, parts_on, wakes; } RS_;
 
 enum {
     R_PAD, R_BeginQuery, R_BeginRendering, R_BindDescriptorSets, R_BindIndexBuffer, R_BindPipeline, R_BindVertexBuffers2,
@@ -65,6 +65,8 @@ static inline void publish_tail(uint64_t t) {
     __atomic_store_n(&tail, t, __ATOMIC_RELEASE);
 }
 
+static uint64_t rec_sleeps;   // recorder: sleeps on wake_ev (read and reset by rec_stats_log)
+
 static void rec_main(void *arg) {
     (void)arg;
     // Above the replaying thread (vk_sync.c submit_record runs the replay at PLAT_PRIO_ABOVE_NORMAL), which spins in
@@ -79,6 +81,7 @@ static void rec_main(void *arg) {
         if (t == h) {
             for (int i = 0; i < 4096 && t == h; i++) plat_pause(), h = __atomic_load_n(&head, __ATOMIC_ACQUIRE);
             if (t == h) {
+                __atomic_add_fetch(&rec_sleeps, 1, __ATOMIC_RELAXED);
                 __atomic_store_n(&sleeping, 1, __ATOMIC_SEQ_CST);
                 h = __atomic_load_n(&head, __ATOMIC_SEQ_CST);
                 if (t == h) plat_event_wait_ns(&wake_ev, 2000000);   // a missed wake costs at most 2 ms
@@ -105,9 +108,18 @@ static void rec_main(void *arg) {
 static int rec_batch;     // read once in rec_begin
 static int unpub;         // producer: packets written since head was last stored
 
+// Sets wake_ev once per sleep: the producer takes sleeping back to 0 itself, so the packets it publishes while the
+// woken recorder is still on its way out of plat_event_wait_ns do not set the event again. Each set is a system call
+// (OSHorizonWakeByAddressAny on macOS). When every packet set it while sleeping was still 1, gameplay at about 6 700
+// draws a frame made 2.2 million sets for 437 000 sleeps over 11.9 million packets; once per sleep, 350 000.
+static inline void wake_once(void) {
+    if (__atomic_load_n(&sleeping, __ATOMIC_RELAXED) && __atomic_exchange_n(&sleeping, 0, __ATOMIC_RELAXED))
+        plat_event_set(&wake_ev), RS_.wakes++;
+}
+
 static void wake(void) {
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    if (__atomic_load_n(&sleeping, __ATOMIC_RELAXED)) plat_event_set(&wake_ev);
+    wake_once();
 }
 
 static void wait_space(uint64_t need) {
@@ -232,7 +244,7 @@ static void pub(void) {
         return;
     }
     __atomic_store_n(&head, put_h, __ATOMIC_RELEASE);
-    if (__atomic_load_n(&sleeping, __ATOMIC_RELAXED)) plat_event_set(&wake_ev);
+    wake_once();
 }
 
 void rec_drain(void) {
@@ -400,10 +412,11 @@ int rec_begin_part(VkCommandBuffer cb, uint64_t fence, int ts_pair, VkQueryPool 
 void rec_stats_log(void) {
     if (!(rt_trace & RT_TRACE_PERF) || !RS_.parts) return;
     rt_log("vk_rec: %llu of %llu parts recorded by the recorder: %llu packets (%.1f MiB), %llu drains (%llu for a call "
-           "without a packet) waited %.2f ms in all, ring full %llu times",
+           "without a packet) waited %.2f ms in all, ring full %llu times; %llu wakes, recorder slept %llu times",
            (unsigned long long)RS_.parts_on, (unsigned long long)RS_.parts, (unsigned long long)RS_.packets,
            RS_.words * 8 / 1048576.0, (unsigned long long)RS_.drains, (unsigned long long)RS_.fallbacks,
-           RS_.drain_ns / 1e6, (unsigned long long)RS_.full_waits);
+           RS_.drain_ns / 1e6, (unsigned long long)RS_.full_waits, (unsigned long long)RS_.wakes,
+           (unsigned long long)__atomic_exchange_n(&rec_sleeps, 0, __ATOMIC_RELAXED));
     memset(&RS_, 0, sizeof RS_);
 }
 

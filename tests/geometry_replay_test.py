@@ -83,7 +83,7 @@ const GfxShader *gfx_shader_await(int stage,const uint8_t *ctl,const uint8_t *co
 
     # Use actual resource-range discovery and pointer resolution, not a stage-specific replacement signature.
     base = base.replace(function(base, 'static uint64_t ubo_ptr('),
-                        function(draw, 'static int upd_read(') + '\n' + function(draw, 'static uint64_t ubo_ptr('))
+                        function(draw, 'static int upd_read(const VkExec *ex, uint64_t a, void *out, size_t n) {') + '\n' + function(draw, 'static uint64_t ubo_ptr('))
     old_list = function(base, 'static const RsList *rs_list(')
     ranges = '\n'.join((
         'static int nvn_stage_of(int);', function(draw, 'static int ssbo_slot('), function(draw, 'static int ubo_ptr_res('),
@@ -130,6 +130,14 @@ void vk_mem_count(int cls,int use,uint64_t bytes) {(void)cls;(void)use;(void)byt
 void vk_mem_bound_note(void *pool) {(void)pool;abort();}
 VkCaps vk_caps;
 int vk_spec_fail(int why) {(void)why;abort();}
+volatile int vk_fe_tail;   // DKB_FENCE_EARLY: no split submission here
+volatile uint32_t vk_fe_gen;
+const char rt_game_target[] = "dkb100";   // not Bananza 3.2.0: the pre-tonemap DLSS branches stay out
+int vk_pre_tonemap_dof_post(void) {return 0;}
+// Pre-tonemap DLSS: the scaled shadow uniform copy is not taken (ubo_info falls through to the guest's buffer).
+static int shadow_ubo_scale_c3(VkExec *ex,const p_bind_buf *b,uint32_t sz,uint32_t off,uint32_t y_stride_words,float sx,float sy,VkDescriptorBufferInfo *out)
+{(void)ex;(void)b;(void)sz;(void)off;(void)y_stride_words;(void)sx;(void)sy;(void)out;return 0;}
+void vk_fe_dirty(int why) {(void)why;abort();}
 static void count_use(DrawCtx *dc,int cls,int use,uint64_t bytes) {(void)dc;(void)cls;CHECK(bytes==expected_count_bytes,"descriptor range retained");counts++;last_use=use;}
 static void *scratch(VkExec *ex,uint64_t n,VkBuffer *b,VkDeviceSize *o) {(void)ex;(void)n;(void)b;(void)o;abort();}
 static void limits_init(void) {abort();}

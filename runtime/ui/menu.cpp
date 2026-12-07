@@ -676,27 +676,32 @@ static void row_gpu(void) {
     opt_choice_list("DKB_GPU_INDEX", UI_MENU_GPU, vals, names, g_gpu_n + 1, UI_MENU_GPU_DESC);
 }
 
-// The game language: one entry per language offered (a Switch code that names it), each under its own name.
+// The game language: one entry per language offered (a Switch code that names it), each under its own name. Polish
+// comes with update 3.2.0 only, so it is listed on that build alone.
 static void row_game_lang(void) {
-    static const struct { const char *code; UiTextId name; } langs[] = {
-        {"en-US", UI_MENU_LANGNAME_EN}, {"ja", UI_MENU_LANGNAME_JA}, {"fr", UI_MENU_LANGNAME_FR},
-        {"de", UI_MENU_LANGNAME_DE}, {"it", UI_MENU_LANGNAME_IT}, {"es", UI_MENU_LANGNAME_ES},
-        {"nl", UI_MENU_LANGNAME_NL}, {"ru", UI_MENU_LANGNAME_RU},
-        {"zh-Hans", UI_MENU_LANGNAME_ZH_HANS}, {"zh-Hant", UI_MENU_LANGNAME_ZH_HANT}, {"ko", UI_MENU_LANGNAME_KO},
-        {"pt-BR", UI_MENU_LANGNAME_PT_BR},
+    static const struct { const char *code; UiTextId name; int update_only; } langs[] = {
+        {"en-US", UI_MENU_LANGNAME_EN, 0}, {"ja", UI_MENU_LANGNAME_JA, 0}, {"fr", UI_MENU_LANGNAME_FR, 0},
+        {"de", UI_MENU_LANGNAME_DE, 0}, {"it", UI_MENU_LANGNAME_IT, 0}, {"es", UI_MENU_LANGNAME_ES, 0},
+        {"nl", UI_MENU_LANGNAME_NL, 0}, {"ru", UI_MENU_LANGNAME_RU, 0},
+        {"zh-Hans", UI_MENU_LANGNAME_ZH_HANS, 0}, {"zh-Hant", UI_MENU_LANGNAME_ZH_HANT, 0},
+        {"ko", UI_MENU_LANGNAME_KO, 0}, {"pt-BR", UI_MENU_LANGNAME_PT_BR, 0}, {"pl", UI_MENU_LANGNAME_PL, 1},
     };
-    enum { N = sizeof langs / sizeof *langs + 1 };
-    const char *vals[N], *names[N];
+    enum { MAXN = sizeof langs / sizeof *langs + 1 };
+    const int has_update = !strcmp(rt_game_target, "dkb458752");
+    const char *vals[MAXN], *names[MAXN];
     vals[0] = "";
     names[0] = menu_text(UI_MENU_GAME_LANG_AUTO);
     const char *now = cfg_value("DKB_LANG");
     int cur = *now ? -1 : 0;
-    for (int i = 1; i < N; i++) {
-        vals[i] = langs[i - 1].code;
-        names[i] = menu_text(langs[i - 1].name);
-        if (*now && !strcmp(ui_text_lang(now), ui_text_lang(vals[i]))) cur = i;   // en-GB is English too
+    int n = 1;
+    for (size_t k = 0; k < sizeof langs / sizeof *langs; k++) {
+        if (langs[k].update_only && !has_update) continue;
+        vals[n] = langs[k].code;
+        names[n] = menu_text(langs[k].name);
+        if (*now && !strcmp(ui_text_lang(now), ui_text_lang(vals[n]))) cur = n;   // en-GB is English too
+        n++;
     }
-    opt_choice_list("DKB_LANG", UI_MENU_GAME_LANG, vals, names, N, UI_MENU_GAME_LANG_DESC, cur);
+    opt_choice_list("DKB_LANG", UI_MENU_GAME_LANG, vals, names, n, UI_MENU_GAME_LANG_DESC, cur);
 }
 
 // The frame limit (frame_rate.c): unset, the older fps60 = 0 still means 30. The monitor choice shows the rate it gives.
@@ -847,6 +852,16 @@ static void rows_render_options(const MenuTarget &target) {
                                          UI_MENU_DLSS_MODE_ULTRA_PERF};
         opt_choice("DKB_DLSS_MODE", UI_MENU_DLSS_MODE, modes, 6, UI_MENU_DLSS_MODE_DESC);
     }
+#if CFG_HAS_DLSS
+    if (!rt_game_version && !strcmp(requested, "dlss")) {
+        opt_toggle("DKB_DLSS_PRE_TONEMAP", UI_MENU_DLSS_PRE_TONEMAP, UI_MENU_DLSS_PRE_TONEMAP_DESC);
+        if (cfg_bool("DKB_DLSS_PRE_TONEMAP")) {
+            static const UiTextId dof[] = {UI_MENU_DLSS_PRE_TONEMAP_DOF_PRE, UI_MENU_DLSS_PRE_TONEMAP_DOF_POST};
+            opt_choice("DKB_DLSS_PRE_TONEMAP_DOF", UI_MENU_DLSS_PRE_TONEMAP_DOF, dof, 2,
+                       UI_MENU_DLSS_PRE_TONEMAP_DOF_DESC);
+        }
+    }
+#endif
     // The Window scaling filter (DKB_WINDOW_FILTER, live): how the finished picture is scaled to the window, with
     // every upscaler. While the window is the picture's size the row stays open with a note that the filter only
     // matters for Sharpness there (window_filter.h wf_plan: Linear, Catmull-Rom and Lanczos sharpen at any size, FSR 1

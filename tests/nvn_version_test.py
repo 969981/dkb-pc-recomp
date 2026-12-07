@@ -1,4 +1,5 @@
 """Native NVN version queries for both supported Bananza targets; no GPU."""
+import os
 import argparse
 import json
 import subprocess
@@ -9,6 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 import build_game  # noqa: E402  # type: ignore
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_cc  # noqa: E402
 
 
 class TargetGlue(unittest.TestCase):
@@ -50,7 +53,7 @@ def main():
         for opt in ('-O0', '-O2'):
             exe = out / f'{target}-{opt[1:]}.exe'
             subprocess.run([args.cc, '-std=gnu11', opt, '-ffunction-sections', '-fdata-sections',
-                            '-Wl,--gc-sections', '-I', str(ROOT / 'runtime'),
+                            *host_cc.GC_SECTIONS, '-I', str(ROOT / 'runtime'),
                             '-I', str(args.deps / 'include'), f'-DTEST_TARGET="{target}"',
                             f'-DTEST_MINOR={minor}', str(ROOT / 'tests/nvn_version.c'),
                             '-o', str(exe)], check=True)

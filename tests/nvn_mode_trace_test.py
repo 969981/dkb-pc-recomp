@@ -3,11 +3,15 @@
 Platform locking/once/thread-ID and cfg/logger are explicit fixture providers.
 Renderer and guest callbacks abort. No modules, driver or Vulkan loader is used.
 """
+import sys
+import os
 import argparse
 import hashlib
 import json
 from pathlib import Path
 import subprocess
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_cc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,7 +42,7 @@ def main():
         command = [args.cc, '-std=gnu11', '-O'+opt, '-Wall', '-Wextra', '-Werror',
                    '-Wno-missing-field-initializers',  # inherited copy_prefix initializer in the linked recorder
                    '-ffunction-sections', '-fdata-sections', '-I', ROOT / 'runtime',
-                   fixture, *[ROOT / name for name in sources[1:]], '-Wl,--gc-sections', '-o', exe]
+                   fixture, *[ROOT / name for name in sources[1:]], *host_cc.GC_SECTIONS, '-o', exe]
         compiled = subprocess.run([str(x) for x in command], capture_output=True, text=True, timeout=60)
         (out / f'compile-o{opt}.log').write_text(compiled.stdout + compiled.stderr)
         if compiled.returncode:

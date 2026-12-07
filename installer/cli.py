@@ -160,6 +160,9 @@ def main(argv=None):
     ap.add_argument('--renhdrum', choices=('on', 'off'),
                     help='Bananza: off: do not fetch RenHDrum (renhdrum.dll, installer/renhdrum.py) and leave files already next to '
                          'dkb.exe alone; on (the default): fetch it. A later setup keeps the choice')
+    ap.add_argument('--wide-layouts', choices=('on', 'off'),
+                    help='Bananza: off: skip generating the UltraWide and 16:10 RomFS layout folders without changing existing ones; '
+                         'on (the default): generate them. A later setup keeps the choice')
     ap.add_argument('--add-mod', type=Path, action='append',
                     help='copy a mod .zip into <dest>/mods/ and unpack it (repeatable); nothing is rebuilt')
     ap.add_argument('--jobs', type=int, default=6, help='Bananza worker limit (default 6)')

@@ -4,6 +4,10 @@
 #include <stdio.h>
 
 #include "cpu.h"
+#if defined(__aarch64__)
+// cpu.h leaves simd.h to the generator on AArch64 (gen.py includes it for --simd=c); the FCMP checks below need it.
+#include "simd.h"
+#endif
 
 static const uint64_t EDGE[] = {0, 1, 2, 0x7f, 0x80, 0xff, 0x7fff, 0x8000, 0xffff, 0x7fffffff, 0x80000000,
                                 0x80000001, 0xfffffffe, 0xffffffff, 0x100000000ull, 0x7fffffffffffffffull,

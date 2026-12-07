@@ -143,6 +143,8 @@ static void own_cut(PoolRec *r, const struct KeptRange *gone, int ngone) { (void
 static void own_merge(PoolRec *r, const StRange *add, int n) { (void)r; (void)add; (void)n; }
 static void st_sort_job(StJob *j);
 static void st_sort_queue(StJob *j) { st_sort_job(j); }
+static int mock_wb_waits;   // wb_jobs_wait: the held parts' write-back jobs all submitted
+static void wb_jobs_wait(void) { mock_wb_waits++; }
 
 /* MEMORY_FUNCTIONS */
 
@@ -162,6 +164,9 @@ static void reset_pre_state(void) {
     for (int i = 0; i < nalloc_pbs; i++) free(alloc_pbs[i].backing);
     nalloc_pbs = 0;
     pre_nwraw = pre_nsraw = 0;
+    nheld_w = 0;
+    held_waits = 0;
+    mock_wb_waits = 0;
 }
 
 // Whether [lo, hi) of r lies in raw-only segments (no snapshot buffer), and none of its bytes in a snapshot segment.
@@ -410,6 +415,68 @@ static void test_pre_map_and_telescoping(void) {
         CHECK(guest_w[0] == V2 && guest_w[1] == U_CPU);
     }
     free(j1_pre.seg);
+
+    // 4a. A held job's range written again by a later part of the same submission (A, then zeros, then A): the part that
+    //     writes it again waits for the write-back jobs before its snapshot, so the held copy is ahead of it in queue
+    //     order, and keeps a differential snapshot. A part writing elsewhere does not wait.
+    reset_pre_state();
+    wb_tag = 0;   // part 0 writes [0x1000, 0x3000) and is held
+    wb_range_add(&wbl, &nwbl, &cwbl, &pool, 0x1000, 0x2000);
+    pre_walk_writes++;
+    pre_prepare_part(0, 21);
+    vk_mem_mirror_part_done(0);
+    npre_pend = 0;
+    // vk_mem_mirror_wb_held for upto 0: the job takes the range with its snapshot and notes it in held_w.
+    MRange held = {&pool, 0x1000, 0x2000, 0};
+    PreMap held_pre = {0};
+    pre_cut_copy(&wpre_map, &held, 1, &held_pre);
+    CHECK(held_pre.n == 1 && wpre_map.n == 0);
+    nwbl = wbl_scan = 0;
+    MRange *hw = calloc(1, sizeof *hw);
+    *hw = held;
+    held_w = hw, nheld_w = 1;
+    // Part 1 writes only the disjoint [0x8000, 0x9000): a snapshot, no wait.
+    wb_tag = 1;
+    wb_range_add(&wbl, &nwbl, &cwbl, &pool, 0x8000, 0x1000);
+    pre_walk_writes++;
+    pre_prepare_part(1, 21);
+    vk_mem_mirror_part_done(1);
+    CHECK(mock_wb_waits == 0 && nheld_w == 1);
+    CHECK(pre_map_covers(&wpre_map, &pool, 0x8000, 0x9000) && !pre_raw_only(&wpre_map, &pool, 0x8000, 0x9000));
+    npre_pend = 0;
+    // Part 2 writes [0x2800, 0x3800), across the end of the held range: one wait, then a differential snapshot.
+    wb_tag = 2;
+    wb_range_add(&wbl, &nwbl, &cwbl, &pool, 0x2800, 0x1000);
+    pre_walk_writes++;
+    pre_prepare_part(2, 21);
+    vk_mem_mirror_part_done(2);
+    CHECK(mock_wb_waits == 1 && nheld_w == 0 && held_waits == 1);
+    CHECK(pre_map_covers(&wpre_map, &pool, 0x2800, 0x3800) && !pre_raw_only(&wpre_map, &pool, 0x2800, 0x3800));
+    npre_pend = 0;
+    // Part 3 rewrites the whole held range: the jobs were waited for, so no second wait, and a snapshot as usual.
+    wb_tag = 3;
+    wb_range_add(&wbl, &nwbl, &cwbl, &pool, 0x1000, 0x2000);
+    pre_walk_writes++;
+    pre_prepare_part(3, 21);
+    vk_mem_mirror_part_done(3);
+    CHECK(mock_wb_waits == 1);
+    CHECK(pre_map_covers(&wpre_map, &pool, 0x1000, 0x3800) && !pre_raw_only(&wpre_map, &pool, 0x1000, 0x3800));
+    // The bytes at 0x2800: part 0 writes A, part 2 zeros, part 3 A again; the end compares with part 2's snapshot.
+    // With the wait the held copy runs before part 2 and guest memory ends with A; a held copy running after part 2
+    // would copy the zeros, which the end then skips (final A == snapshot A).
+    {
+        const uint32_t S0 = 0x33333333u, A = 0x44444444u, Z = 0;
+        for (int late = 0; late <= 1; late++) {
+            uint32_t guest = S0, s0 = S0, snap2 = A, fin = A;
+            uint32_t mbuf_at_held = late ? Z : A;
+            wb_diff_copy((uint8_t *)&guest, (const uint8_t *)&mbuf_at_held, (const uint8_t *)&s0, sizeof guest);
+            wb_diff_copy((uint8_t *)&guest, (const uint8_t *)&fin, (const uint8_t *)&snap2, sizeof guest);
+            CHECK(late ? guest == Z : guest == A);
+        }
+    }
+    free(held_pre.seg);
+    free(held_w);
+    held_w = NULL, nheld_w = 0;
 
     // 5. Explicit held tags + ordinary split between two held parts + unprovable/late tag fallback:
     //    Held part 1 (tag 0) writes [0x1000, 0x2000), walk writes [0x3000, 0x4000) in tag 1 before an ordinary split,

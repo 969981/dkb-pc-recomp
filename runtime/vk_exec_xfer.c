@@ -311,7 +311,8 @@ static void signal_event(VkExec *ex, const p_signal_event *p) {
     EventWrite *e = malloc(sizeof *e);
     if (!e) rt_fatal("vk: out of memory");
     *e = (EventWrite){p->val, p->mode, p->value};
-    vk_completion_add(ex->fence, event_cb, e);
+    if (__builtin_expect(vk_fe_tail, 0) && vk_fe_first) vk_fe_effect(event_cb, e);   // DKB_FENCE_EARLY: at the first half's value
+    else vk_completion_add(ex->fence, event_cb, e);
 }
 
 static void report_counter(VkExec *ex, const p_report_counter *p) {
@@ -329,7 +330,8 @@ static void report_counter(VkExec *ex, const p_report_counter *p) {
         CounterWrite *a = malloc(sizeof *a);
         if (!a) rt_fatal("vk: out of memory");
         *a = (CounterWrite){p->addr, ex->submitted_ticks};
-        vk_completion_add(ex->fence, counter_cb, a);
+        if (__builtin_expect(vk_fe_tail, 0) && vk_fe_first) vk_fe_effect(counter_cb, a);   // DKB_FENCE_EARLY: at the first half's value
+        else vk_completion_add(ex->fence, counter_cb, a);
     }
     pending[pending_head++ % PENDING] = (typeof(pending[0])){p->addr, ex->fence, samples};
 }

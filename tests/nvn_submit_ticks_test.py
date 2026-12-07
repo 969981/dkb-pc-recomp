@@ -66,6 +66,11 @@ def main():
         record = function(execute, 'static void views_to_fence(') + '\n' + record
     if 'static _Thread_local const op_hdr *walk_at;' in execute:   # the lookahead's view of the walk, cleared after it
         record = 'static _Thread_local const op_hdr *walk_at __attribute__((unused));\nstatic const uint64_t *la_handles;\nstatic int la_n, la_i;\n' + record
+    if '} FE;' in execute:   # DKB_FENCE_EARLY: record_impl resumes a split submission from this walk state
+        fe = execute.rindex('static struct {', 0, execute.index('} FE;'))
+        cd = execute.index('#define CALL_DEPTH')
+        record = (execute[cd:execute.index('\n', cd)] + '\nstatic _Thread_local const op_hdr *walk_ret[CALL_DEPTH];\n'
+                  + execute[fe:execute.index('} FE;', fe) + len('} FE;')] + '\n' + record)
     if 'wb_tag_walk = 0;' in record:   # the write-back tag of the walk, reset at each recording
         record = 'static uint32_t wb_tag_walk __attribute__((unused));' + chr(10) + record
     replacements = {'@API@': str(int(api)), '@GLOBALS@': globals_, '@REPLAY_TYPES@': types,

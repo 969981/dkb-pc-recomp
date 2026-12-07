@@ -3,11 +3,14 @@
 Usage: python tests/nvn_wait_sync_test.py --cc /path/to/clang [--source-root BASELINE_CHECKOUT]
 The subprocess timeout detects a deadlocked fixture; assertions use condition handshakes, never elapsed time.
 """
+import sys
 import argparse
 import os
 from pathlib import Path
 import shutil
 import subprocess
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_cc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -35,7 +38,7 @@ def main():
     subprocess.run([args.cc, '-std=gnu11', '-O1', '-Wall', '-Wextra', '-fno-strict-aliasing',
                     '-ffunction-sections', '-fdata-sections', '-I', str(source/'runtime'), str(fixture),
                     str(source/'runtime/nvn_api_cmd.c'), str(source/'runtime/nvn_api_core.c'),
-                    '-Wl,--gc-sections', *([] if os.name == 'nt' else ['-pthread']), '-o', str(exe)], check=True)
+                    *host_cc.GC_SECTIONS, *([] if os.name == 'nt' else ['-pthread']), '-o', str(exe)], check=True)
     return subprocess.run([str(exe)], timeout=20).returncode
 
 

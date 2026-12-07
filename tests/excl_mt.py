@@ -9,12 +9,15 @@ Needs no game files. Usage: excl_mt.py [--runtime DIR] [--threads N] [--iters K]
 import argparse
 import os
 import subprocess
+import platform
 import sys
 import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'diff'))
 from common import MSYS_BIN, ROOT, compiler  # noqa: E402
+# -march as tools/build_game.py sets it on x86-64; AArch64 needs none (vector extensions and fma are baseline).
+X86_MARCH = ['-march=x86-64-v3'] if platform.machine().lower() in ('amd64', 'x86_64') else []
 
 SRC = r'''
 #include <pthread.h>
@@ -139,7 +142,7 @@ def main():
         src = Path(tmp) / 'excl_mt.c'
         exe = Path(tmp) / ('excl_mt.exe' if os.name == 'nt' else 'excl_mt')
         src.write_text(SRC)
-        subprocess.check_call([compiler(), '-O2', '-march=x86-64-v3', '-fno-strict-aliasing', '-I', str(args.runtime),
+        subprocess.check_call([compiler(), '-O2', *X86_MARCH, '-fno-strict-aliasing', '-I', str(args.runtime),
                                str(src), '-o', str(exe), '-lpthread'], env=env)
         return subprocess.run([str(exe), str(args.threads), str(args.iters)], env=env).returncode
 

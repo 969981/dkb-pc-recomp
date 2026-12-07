@@ -138,6 +138,7 @@ class Form:
     romfs_in_place: bool = False   # Bananza: --romfs-in-place, the game reads the RomFS folder where it is
     dlss: str = ''   # Bananza: the same for NVIDIA DLSS
     renhdrum: str = ''   # Bananza: 'off' when the RenHDrum box is cleared, '' otherwise (on is the default)
+    wide_layouts: bool = True   # Bananza: build the optional UltraWide and 16:10 RomFS overlays
     fsr4: str = ''   # Bananza: 'accept' (the user accepted AMD's license in the window), 'off', or '' to keep the record
 
     def installed_state(self):
@@ -220,6 +221,8 @@ class Form:
             cmd += ['--dlss', self.dlss]
         if self.game == 'bananza' and self.renhdrum:
             cmd += ['--renhdrum', self.renhdrum]
+        if self.game == 'bananza':
+            cmd += ['--wide-layouts', 'on' if self.wide_layouts else 'off']
         if self.game == 'bananza':
             for flag, value in (tools or {}).items():
                 if value is not None:
@@ -726,6 +729,8 @@ def describe_event(cat, e):
         elif e.get('reason'):
             text += f' ({e["reason"]})'
         return text
+    if kind == 'info':
+        return cat(e['id'], **(e.get('params') or {}))
     if kind == 'progress':
         text = cat(f'phase.{e["step"]}.{e["phase"]}')
         if e.get('total'):

@@ -83,9 +83,15 @@ void vk_usnap_begin(const uint64_t *handles, int n, uint64_t f) {
 }
 void vk_usnap_end(uint64_t f) { NEED(!x_here && f == X.fence); snapshot_end++; }
 void vk_usnap_cpu_reads(int on) { (void)on; }
+void vk_usnap_refence(uint64_t f) { (void)f; abort(); }   // DKB_FENCE_EARLY: no split submission here
 int vk_exec_draw_merge_on(void) { return 0; }
 void vk_exec_pass_end(VkExec *ex) { NEED(ex == &X); ex->in_pass = 0; }
 static void par_flush(VkExec *ex) { (void)ex; }
+// Pre-tonemap DLSS: never armed here, so record_impl takes the plain walk.
+static struct { int armed; } pre_pt_plan;
+void vk_exec_draw_fallback_dof2(VkExec *ex) { (void)ex; abort(); }
+static void pre_dlss_reset(void) {}
+static void pre_dlss_scan(const VkExec *ex, const uint64_t *handles, int n) { (void)ex; (void)handles; (void)n; }
 // No pass end is held back (DKB_PAR_DEFER off): nothing to settle, and no slice contexts wait for their merge.
 static void par_settle_all(VkExec *ex) { (void)ex; }
 static int par_no_defer __attribute__((unused)), par_unmerged, par_nworkers;
@@ -148,7 +154,10 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(VkDevice d, const VkFenceCreateInfo
     (void)d; NEED(i->sType == VK_STRUCTURE_TYPE_FENCE_CREATE_INFO && !i->flags && !a); *f = H(VkFence, 7); return VK_SUCCESS;
 }
 VKAPI_ATTR VkResult VKAPI_CALL vkEndCommandBuffer(VkCommandBuffer cb) { NEED(cb == slots[cur_slot].cb && end_step); return VK_SUCCESS; }
-VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue q, uint32_t n, const VkSubmitInfo2 *s, VkFence f) {
+#ifdef __APPLE__
+VkQueueFns vk_queue_fns;   // vk.h routes the macOS queue calls through it; zero means the loader entry points
+#endif
+VKAPI_ATTR VkResult VKAPI_CALL (vkQueueSubmit2)(VkQueue q, uint32_t n, const VkSubmitInfo2 *s, VkFence f) {
     (void)q; NEED(queue_held && n == 1 && pro_step > upload_step);
     NEED(!s->waitSemaphoreInfoCount);
     if (s->signalSemaphoreInfoCount) {

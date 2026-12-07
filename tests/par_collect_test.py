@@ -91,7 +91,7 @@ int vk_dlss_wanted(void) { return g_dlss_wanted; }
 static uint64_t frames_now(void) { return 100; }
 const char *cfg_value(const char *k) { (void)k; return "dlss"; }
 void rt_log(const char *fmt, ...) { (void)fmt; }
-const void *vk_usnap_bytes(uint64_t addr, size_t n) {
+const void *vk_usnap_bytes(uint64_t addr, uint64_t n) {
     (void)n;
     g_usnap_calls++;
     return addr == g_usnap_addr ? g_usnap_ptr : NULL;
@@ -143,7 +143,39 @@ static struct {
     int oq;
     VkQueryControlFlags oq_flags;
     uint8_t dlss_done, inline_binds;
+    uint8_t fbchk;
+    uint32_t fbd, fball;
+    uint32_t sfb[PAR_MAX_SLICES];
+    uint8_t schk[PAR_MAX_SLICES];
 } PC;
+
+/* DKB_FENCE_EARLY (vk_exec.c fe_halted): never stopped before the upscaler here */
+static inline int fe_halted(const VkExec *ex) {
+    (void)ex;
+    return 0;
+}
+
+/* DKB_PAR_FB (vk_exec.c par_fb_check): off unless a test sets g_fbchk, so the other tests collect as without it. With
+ * it on, a draw samples an attachment the collection's draws wrote when the program bound for it is g_fb_prog, which
+ * stands in for vk_exec_draw_fb_sampled(ex) & PC.fbd. As in the runtime, the first draw of a collection is never
+ * checked, and a stop sets par_fb_stop so that walk starts the next collection at that draw. */
+static _Thread_local int par_fb_stop;
+static int g_fbchk;
+static const prog_t *g_fb_prog;
+static int g_fb_stops;
+static int par_fb_check(VkExec *ex) {
+    if (!PC.fbchk) return 0;
+    if (PC.draws && g_fb_prog && ex->prog == g_fb_prog) {
+        g_fb_stops++;
+        par_fb_stop = 1;
+        return 1;
+    }
+    return 0;
+}
+uint32_t vk_exec_draw_fb_writes(VkExec *ex, uint32_t need) {
+    (void)ex, (void)need;
+    return 0;
+}
 
 static int g_par_indirect_on = 1;
 static int g_par_slice_size = 2;
@@ -188,6 +220,7 @@ typedef struct {
     const op_hdr *pc_ops[256];
     const op_hdr *final_walk_at;
     int final_walk_depth;
+    int fb_stops;
 } RunTrace;
 
 static RunTrace *g_trace;
@@ -245,6 +278,8 @@ static int par_start(VkExec *ex) {
     PC.oq = 1;
     PC.oq_flags = VK_QUERY_CONTROL_PRECISE_BIT;
     PC.upd = 2;
+    PC.fbchk = (uint8_t)g_fbchk;
+    PC.fbd = PC.fball = 1;   /* nonzero: par_fb_check's answer is g_fb_prog's alone */
     return 1;
 }
 
@@ -302,10 +337,16 @@ static void walk(VkExec *ex, const op_hdr *h, int depth) {
         const void *a = nvn_op_payload(h);
         int skip_par = par_skip_start;
         par_skip_start = 0;
+        /* The par_fb_stop cases follow vk_exec.c walk: the draw a DKB_PAR_FB check stopped at starts the next
+         * collection. */
         if (g_use_fast) {
             if (PC.on && !P.next && h->op != OP_END) {
                 int res = 0;
                 h = par_collect_walk(ex, h, depth, &res);
+                if (par_fb_stop) {
+                    par_fb_stop = 0;
+                    if (!res) continue;
+                }
                 if (res) continue;
                 a = nvn_op_payload(h);
             } else if (h->op != OP_END && h->op != OP_BEGIN && h->op != OP_JUMP && h->op != OP_CALL) {
@@ -317,10 +358,18 @@ static void walk(VkExec *ex, const op_hdr *h, int depth) {
                     }
                     par_end_op[h->op]++;
                     par_flush(ex);
+                    if (par_fb_stop) {
+                        par_fb_stop = 0;
+                        continue;
+                    }
                 } else if (!skip_par && par_run_op(h->op) == 2 && par_start(ex)) {
                     if (!P.next) {
                         int res = 0;
                         h = par_collect_walk(ex, h, depth, &res);
+                        if (par_fb_stop) {
+                            par_fb_stop = 0;
+                            if (!res) continue;
+                        }
                         if (res) continue;
                         a = nvn_op_payload(h);
                     } else if (par_take(ex, h, a)) {
@@ -330,6 +379,10 @@ static void walk(VkExec *ex, const op_hdr *h, int depth) {
                     } else {
                         par_end_op[h->op]++;
                         par_flush(ex);
+                        if (par_fb_stop) {
+                            par_fb_stop = 0;
+                            continue;
+                        }
                     }
                 }
             }
@@ -343,6 +396,10 @@ static void walk(VkExec *ex, const op_hdr *h, int depth) {
                     }
                     par_end_op[h->op]++;
                     par_flush(ex);
+                    if (par_fb_stop) {
+                        par_fb_stop = 0;
+                        continue;
+                    }
                 } else if (par_run_op(h->op) == 2 && par_start(ex)) {
                     if (par_take(ex, h, a)) {
                         draws_total++, pass_draws++;
@@ -351,6 +408,10 @@ static void walk(VkExec *ex, const op_hdr *h, int depth) {
                     }
                     par_end_op[h->op]++;
                     par_flush(ex);
+                    if (par_fb_stop) {
+                        par_fb_stop = 0;
+                        continue;
+                    }
                 }
             }
         }
@@ -756,6 +817,8 @@ static void run_streams(RunTrace *out, const op_hdr *const *streams, int nstream
     wb_tag_walk = 7;
     split_draws = 0;
     par_skip_start = 0;
+    par_fb_stop = 0;
+    g_fb_stops = 0;
     walk_at = NULL;
     walk_depth = 0;
     memset(walk_ret, 0, sizeof walk_ret);
@@ -789,6 +852,8 @@ static void run_streams(RunTrace *out, const op_hdr *const *streams, int nstream
     for (int i = 0; i < PC.nops && i < 256; i++) out->pc_ops[i] = PC.ops[i];
     out->final_walk_at = walk_at;
     out->final_walk_depth = walk_depth;
+    out->fb_stops = g_fb_stops;
+    assert(!par_fb_stop);
 
     g_trace_draw_ops = 0;
     g_trace = NULL;
@@ -814,6 +879,7 @@ static void assert_traces_equal(const RunTrace *ref, const RunTrace *fast) {
     assert(ref->pc_dlss_done == fast->pc_dlss_done);
     assert(ref->final_walk_at == fast->final_walk_at);
     assert(ref->final_walk_depth == fast->final_walk_depth);
+    assert(ref->fb_stops == fast->fb_stops);
     for (int i = 0; i < ref->pc_nops; i++) assert(ref->pc_ops[i] == fast->pc_ops[i]);
 
     for (int f = 0; f < ref->nflush; f++) {
@@ -1194,6 +1260,119 @@ static void test_par_collect_walk_deferred_vstate_and_call_runs(void) {
     assert(fast.nflush == 1 && fast.flushes[0].draws == 8 && fast.flushes[0].nslices == 3);
 }
 
+/* How often op h was recorded: taken into a collection (a flush's ops) or replayed on the walking thread. */
+static int op_count(const RunTrace *t, const op_hdr *h) {
+    int n = 0;
+    for (int f = 0; f < t->nflush; f++)
+        for (int i = 0; i < t->flushes[f].nops; i++) n += t->flushes[f].ops[i] == h;
+    for (int d = 0; d < t->ndirect; d++) n += t->direct[d].payload == nvn_op_payload(h);
+    return n;
+}
+
+static void assert_each_once(const RunTrace *t, const op_hdr *const *ops, int n) {
+    for (int i = 0; i < n; i++) assert(op_count(t, ops[i]) == 1);
+}
+
+/* DKB_PAR_FB: a collection that stops before a draw sampling an attachment its draws wrote (par_fb_check) ends there,
+ * and that draw starts the next collection, at the top level (par_collect_walk returns it at d0 and walk goes on at it)
+ * and inside OP_CALLs (par_collect_walk unwinds through walk with par_skip_start 0). Every op is recorded once. */
+static void test_par_collect_walk_fb_stop(void) {
+    static OpBuf top, c1, c2;
+    p_set_rt rt_a = {.n = 1};
+    rt_a.color[0] = (const tex_t *)(uintptr_t)0x1000;
+    p_bind_program pn = {.prog = (const prog_t *)(uintptr_t)0x1100, .stages = 0x11};
+    p_bind_program pf = {.prog = (const prog_t *)(uintptr_t)0x2200, .stages = 0x11};
+    uint64_t draw_stub[4] = {1, 2, 3, 4};
+    const op_hdr *want[32];
+    int nw;
+    static RunTrace fast;
+
+    g_par_max_ops = 256;
+    g_par_slice_size = 2;
+    g_par_indirect_on = 1;
+    g_par_inline_binds = 1;
+    g_dlss_wanted = 0;
+    vk_dump_armed = 0;
+    pd_n = 0;
+    g_fbchk = 1;
+    g_fb_prog = pf.prog;
+
+    /* Top level: three draws, then the fourth samples what they wrote; two more after it. */
+    memset(&top, 0, sizeof top);
+    nw = 0;
+    emit_op(&top, OP_BEGIN, NULL, 0);
+    emit_op(&top, OP_SET_RT, &rt_a, sizeof rt_a);
+    want[nw++] = emit_op(&top, OP_BIND_PROGRAM, &pn, sizeof pn);
+    for (int i = 0; i < 3; i++) want[nw++] = emit_op(&top, OP_DRAW, draw_stub, sizeof draw_stub);
+    want[nw++] = emit_op(&top, OP_BIND_PROGRAM, &pf, sizeof pf);
+    const op_hdr *stop_a = want[nw++] = emit_op(&top, OP_DRAW_IDX, draw_stub, sizeof draw_stub);
+    want[nw++] = emit_op(&top, OP_BIND_PROGRAM, &pn, sizeof pn);
+    for (int i = 0; i < 2; i++) want[nw++] = emit_op(&top, OP_DRAW, draw_stub, sizeof draw_stub);
+    emit_op(&top, OP_END, NULL, 0);
+
+    const op_hdr *sa[1] = {opbuf_first(&top)};
+    compare_scenario(sa, 1, NULL, 1, 1, &fast);
+    assert(fast.fb_stops == 1);
+    assert(fast.nflush == 2);
+    assert(fast.flushes[0].draws == 3 && fast.flushes[1].draws == 3);
+    assert(fast.flushes[1].ops[0] == stop_a);
+    assert(fast.par_end_op[OP_DRAW_IDX] == 1);
+    assert(fast.ndirect == 2);   /* the first OP_SET_RT and OP_BIND_PROGRAM, before any collection */
+    assert_each_once(&fast, want, nw);
+
+    /* Inside OP_CALLs: top calls c1, which calls c2, whose second draw samples what the draws before it wrote. With
+     * stay set the sampling program stays bound for c2's third draw, so the collection that the second one started
+     * (in the walk par_collect_walk unwinds through, at depth 2) stops again at the third, at its own d0. */
+    for (int stay = 0; stay < 2; stay++) {
+        memset(&top, 0, sizeof top);
+        memset(&c1, 0, sizeof c1);
+        memset(&c2, 0, sizeof c2);
+        nw = 0;
+        emit_op(&c2, OP_BEGIN, NULL, 0);
+        want[nw++] = emit_op(&c2, OP_DRAW, draw_stub, sizeof draw_stub);
+        want[nw++] = emit_op(&c2, OP_BIND_PROGRAM, &pf, sizeof pf);
+        const op_hdr *stop_b = want[nw++] = emit_op(&c2, OP_DRAW_IDX, draw_stub, sizeof draw_stub);
+        if (!stay) want[nw++] = emit_op(&c2, OP_BIND_PROGRAM, &pn, sizeof pn);
+        const op_hdr *stop_c = want[nw++] = emit_op(&c2, OP_DRAW, draw_stub, sizeof draw_stub);
+        if (stay) want[nw++] = emit_op(&c2, OP_BIND_PROGRAM, &pn, sizeof pn);
+        emit_op(&c2, OP_END, NULL, 0);
+
+        emit_op(&c1, OP_BEGIN, NULL, 0);
+        want[nw++] = emit_op(&c1, OP_DRAW, draw_stub, sizeof draw_stub);
+        emit_call(&c1, opbuf_first(&c2));
+        want[nw++] = emit_op(&c1, OP_DRAW, draw_stub, sizeof draw_stub);
+        emit_op(&c1, OP_END, NULL, 0);
+
+        emit_op(&top, OP_BEGIN, NULL, 0);
+        emit_op(&top, OP_SET_RT, &rt_a, sizeof rt_a);
+        want[nw++] = emit_op(&top, OP_BIND_PROGRAM, &pn, sizeof pn);
+        want[nw++] = emit_op(&top, OP_DRAW, draw_stub, sizeof draw_stub);
+        emit_call(&top, opbuf_first(&c1));
+        want[nw++] = emit_op(&top, OP_DRAW, draw_stub, sizeof draw_stub);
+        emit_op(&top, OP_END, NULL, 0);
+
+        const op_hdr *sb[1] = {opbuf_first(&top)};
+        compare_scenario(sb, 1, NULL, 1, 1, &fast);
+        assert(fast.par_end_op[OP_DRAW_IDX] == 1);
+        assert(fast.ndirect == 2);
+        assert(fast.flushes[0].draws == 3);   /* top's first draw, c1's first, c2's first */
+        assert(fast.flushes[1].ops[0] == stop_b);
+        if (!stay) {
+            assert(fast.fb_stops == 1 && fast.nflush == 2);
+            assert(fast.flushes[1].draws == 4);   /* c2's last two, c1's and top's last */
+        } else {
+            assert(fast.fb_stops == 2 && fast.nflush == 3);
+            assert(fast.par_end_op[OP_DRAW] == 1);
+            assert(fast.flushes[1].draws == 1);
+            assert(fast.flushes[2].ops[0] == stop_c && fast.flushes[2].draws == 3);
+        }
+        assert_each_once(&fast, want, nw);
+    }
+
+    g_fbchk = 0;
+    g_fb_prog = NULL;
+}
+
 int main(void) {
     test_pass_snap();
     test_slice_snap_roundtrip_and_shrink();
@@ -1204,6 +1383,7 @@ int main(void) {
     test_par_collect_walk_max_ops_and_indirect_stop();
     test_par_collect_walk_op_end_across_cmdbufs_and_modes();
     test_par_collect_walk_deferred_vstate_and_call_runs();
+    test_par_collect_walk_fb_stop();
     puts("par_collect_test: ok");
     return 0;
 }

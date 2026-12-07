@@ -32,9 +32,12 @@ def source(draw):
                           if line.strip().startswith(('case R_PushTpl:', 'case R_Push:')))
     if len(consumers.splitlines()) != 2:
         raise RuntimeError('the recorder push consumer seam changed')
+    # The geometry fallback's capture (gs_fallback) is cut out with the binder that fills it.
+    gs_cap = ('#include "spirv_ssbo_len.h"\nenum { GS_CAP_DESC = 32 };\n' + function(draw, 'typedef struct GsCap {') + ' GsCap;\n')
     production = '\n'.join(function(draw, prefix) for prefix in (
         'static inline int mem_eq_fast(', 'static inline void mem_cp_fast(', 'static int nvn_stage_of(', 'static void write_set(',
-        'static void bind_resources('))
+        'static void gs_cap_set(', 'static void bind_resources('))
+    production = gs_cap + production
     fixture = (ROOT / 'tests/descriptor_empty_set.c').read_text()
     return fixture.replace('@CONTEXT@', context).replace('@RECORDER@', declarations + '\n' + producers).replace(
         '@CONSUMERS@', consumers).replace('@BINDER@', production)

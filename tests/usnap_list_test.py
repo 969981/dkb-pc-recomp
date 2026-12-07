@@ -13,6 +13,8 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_cc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -66,7 +68,7 @@ def main():
         subprocess.run([str(args.cc), '-std=gnu11', opt, '-Wall', '-Wextra', '-Werror', '-fno-strict-aliasing',
                         '-ffunction-sections', '-fdata-sections', '-I', str(args.out), '-I', str(ROOT / 'runtime'),
                         str(ROOT / 'tests' / 'usnap_list.c'), str(ROOT / 'runtime' / 'nvn_api_cmd.c'),
-                        '-Wl,--gc-sections', '-o', str(exe)], check=True, timeout=120)
+                        *host_cc.GC_SECTIONS, '-o', str(exe)], check=True, timeout=120)
         # DKB_CALL_REF off: callees inlined; on: OP_CALL records compose callee lists. USNAP_LIST_OBJ: DKB_OBJMV's
         # store, whose blocks get RNG_OBJ, through the recorder's tracker (the default), its scan of the records and
         # its slow scan.

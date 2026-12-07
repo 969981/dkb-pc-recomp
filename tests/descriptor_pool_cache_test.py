@@ -65,6 +65,13 @@ uint64_t vk_usnap_gen(void) { return 1; }
 uint32_t vk_texture_slots_gen(void) { return slots_generation; }
 uint32_t vk_texture_epoch(void) { return texture_epoch; }
 uint32_t vk_sampler_gen(void) { return sampler_generation; }
+volatile uint32_t vk_fe_gen;   // DKB_FENCE_EARLY: no split submission here
+// Pre-tonemap DLSS is off: every sidecar branch of the descriptor lookups stays out.
+int vk_pre_tonemap_active(void) { return 0; }
+uint32_t vk_sidecar_gen(void) { return 0; }
+const VkPreTonemapInfo *vk_exec_pre_tonemap(const VkExec *ex) { static const VkPreTonemapInfo none; (void)ex; return &none; }
+int vk_sidecar_find_post(const VkTexImage *g,uint64_t e,uint32_t sw,uint32_t sh,uint32_t ow,uint32_t oh,VkTexImage *o)
+{ (void)g,(void)e,(void)sw,(void)sh,(void)ow,(void)oh,(void)o; return 0; }
 void vk_texture_lock(void) { if (locked++) abort(); }
 void vk_texture_unlock(void) { if (!locked--) abort(); }
 uint64_t vk_texture_slot_token(const dpool_ref *pool,int id) {

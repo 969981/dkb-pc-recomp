@@ -17,7 +17,7 @@ typedef struct { const char *lang; const char *const *text; } Row;
     [UI_MENU_LANGNAME_DE] = "Deutsch", [UI_MENU_LANGNAME_IT] = "Italiano", [UI_MENU_LANGNAME_ES] = "Español", \
     [UI_MENU_LANGNAME_NL] = "Nederlands", [UI_MENU_LANGNAME_RU] = "Русский", \
     [UI_MENU_LANGNAME_ZH_HANS] = "简体中文", [UI_MENU_LANGNAME_ZH_HANT] = "繁體中文", [UI_MENU_LANGNAME_KO] = "한국어", \
-    [UI_MENU_LANGNAME_PT_BR] = "Português (Brasil)"
+    [UI_MENU_LANGNAME_PT_BR] = "Português (Brasil)", [UI_MENU_LANGNAME_PL] = "Polski"
 
 // SWKBD: TITLE, PROMPT, DEFAULT_NAME (at most 9 UTF-16 units, no '@' '%' '\'), OK, CANCEL, PAD_HINT.
 #define SWKBD(title, prompt, name, ok, cancel, hint) \
@@ -192,6 +192,14 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_MODE_DLAA] = "DLAA (native)", [UI_MENU_DLSS_MODE_QUALITY] = "Quality",
     [UI_MENU_DLSS_MODE_BALANCED] = "Balanced", [UI_MENU_DLSS_MODE_PERFORMANCE] = "Performance",
     [UI_MENU_DLSS_MODE_ULTRA_PERF] = "Ultra Performance",
+    [UI_MENU_DLSS_PRE_TONEMAP] = "Pre-tonemap DLSS",
+    [UI_MENU_DLSS_PRE_TONEMAP_DESC] = "Upscales the raw 3D lighting before bloom, glow and color grading, then runs those effects cleanly at full screen resolution. "
+                                      "Cuts down on shimmering highlights, sparkles and dark halos in both SDR and HDR, using slightly more GPU and VRAM.",
+    [UI_MENU_DLSS_PRE_TONEMAP_DOF] = "Background blur (DoF)",
+    [UI_MENU_DLSS_PRE_TONEMAP_DOF_DESC] = "When Pre-tonemap DLSS is on, picks when the game's everyday background blur runs. "
+                                          "Before DLSS keeps the game's order with smoother foreground edges; After DLSS sharpens the 3D world first and blurs the background at full resolution.",
+    [UI_MENU_DLSS_PRE_TONEMAP_DOF_PRE] = "Before DLSS",
+    [UI_MENU_DLSS_PRE_TONEMAP_DOF_POST] = "After DLSS",
     [UI_MENU_FILTER] = "Window scaling filter",
     [UI_MENU_FILTER_DESC] = "How the finished picture is scaled to the window, with any Upscaling method. AMD FSR 1, the default, "
                             "enlarges with AMD's edge-adaptive upscaler where the window is larger than the picture, as before. "
@@ -736,6 +744,14 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_MODE_DLAA] = "DLAA (нативно)", [UI_MENU_DLSS_MODE_QUALITY] = "Качество",
     [UI_MENU_DLSS_MODE_BALANCED] = "Баланс", [UI_MENU_DLSS_MODE_PERFORMANCE] = "Производительность",
     [UI_MENU_DLSS_MODE_ULTRA_PERF] = "Ультра-производительность",
+    [UI_MENU_DLSS_PRE_TONEMAP] = "DLSS до тонемаппинга",
+    [UI_MENU_DLSS_PRE_TONEMAP_DESC] = "Масштабирует чистое 3D-освещение до свечения (bloom) и цветокоррекции, а затем выполняет эти эффекты в полном разрешении вывода. "
+                                      "Уменьшает мерцание бликов и ореолы вокруг контрастных краёв в SDR и HDR ценой небольшой дополнительной нагрузки на GPU и видеопамять.",
+    [UI_MENU_DLSS_PRE_TONEMAP_DOF] = "Размытие фона (DoF)",
+    [UI_MENU_DLSS_PRE_TONEMAP_DOF_DESC] = "При включённом DLSS до тонемаппинга выбирает, когда применяется обычное размытие фона. "
+                                          "«До DLSS» сохраняет порядок игры и мягче отделяет передний план; «После DLSS» сначала делает 3D-сцену чётче, а фон размывает уже в полном разрешении.",
+    [UI_MENU_DLSS_PRE_TONEMAP_DOF_PRE] = "До DLSS",
+    [UI_MENU_DLSS_PRE_TONEMAP_DOF_POST] = "После DLSS",
     [UI_MENU_UPSCALER_GAME] = "Апскейлер игры", [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
     [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3.1", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
     [UI_MENU_FILTER] = "Фильтр масштабирования под окно",
@@ -1313,6 +1329,12 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_MODE_BALANCED] = "均衡",
     [UI_MENU_DLSS_MODE_PERFORMANCE] = "性能",
     [UI_MENU_DLSS_MODE_ULTRA_PERF] = "超高性能",
+    [UI_MENU_DLSS_PRE_TONEMAP] = "色调映射前 DLSS",
+    [UI_MENU_DLSS_PRE_TONEMAP_DESC] = "在泛光与色调映射之前直接超分原始 3D 光照画面，再以完整输出分辨率运行后续特效。可减少 SDR 与 HDR 下的高光闪烁、噪点与暗边拖影，代价是略微增加 GPU 与显存开销。",
+    [UI_MENU_DLSS_PRE_TONEMAP_DOF] = "背景虚化（景深）",
+    [UI_MENU_DLSS_PRE_TONEMAP_DOF_DESC] = "开启色调映射前 DLSS 时，决定日常背景虚化的执行时机。“在 DLSS 之前”保持游戏原有顺序、前景边缘更平滑；“在 DLSS 之后”先超分清晰 3D 画面，再于输出分辨率虚化背景。",
+    [UI_MENU_DLSS_PRE_TONEMAP_DOF_PRE] = "在 DLSS 之前",
+    [UI_MENU_DLSS_PRE_TONEMAP_DOF_POST] = "在 DLSS 之后",
     [UI_MENU_FILTER] = "窗口缩放滤镜",
     [UI_MENU_FILTER_DESC] = "成品画面如何缩放到窗口，与所选超分方式无关。默认的 AMD FSR 1 在窗口大于画面时用 AMD 的边缘自适应放大；线性最朴素也最柔和；Catmull-Rom 和 Lanczos 保留更多边缘，"
         "Lanczos 最强。这三种在任何窗口尺寸下都会按“锐度”锐化，并对游戏自带的 HDR 画面生效。窗口小于画面时，按每个窗口像素覆盖的像素做滤波。",
@@ -1997,6 +2019,15 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_MODE_DLAA] = "DLAA (nativo)", [UI_MENU_DLSS_MODE_QUALITY] = "Qualidade",
     [UI_MENU_DLSS_MODE_BALANCED] = "Equilibrado", [UI_MENU_DLSS_MODE_PERFORMANCE] = "Desempenho",
     [UI_MENU_DLSS_MODE_ULTRA_PERF] = "Ultra Desempenho",
+    [UI_MENU_DLSS_PRE_TONEMAP] = "DLSS antes do mapeamento de tons",
+    [UI_MENU_DLSS_PRE_TONEMAP_DESC] = "Amplia a iluminação 3D bruta antes do bloom, do brilho e da correção de cor, e depois aplica esses efeitos "
+        "na resolução cheia da tela. Reduz o cintilar de reflexos, faíscas e halos escuros em SDR e HDR, com um pouco mais de uso de GPU e VRAM.",
+    [UI_MENU_DLSS_PRE_TONEMAP_DOF] = "Desfoque de fundo (DoF)",
+    [UI_MENU_DLSS_PRE_TONEMAP_DOF_DESC] = "Com o DLSS antes do mapeamento de tons ligado, escolhe quando o desfoque de fundo do jogo é aplicado. "
+        "Antes do DLSS mantém a ordem do jogo, com bordas mais suaves no primeiro plano; Depois do DLSS deixa o mundo 3D mais nítido primeiro "
+        "e desfoca o fundo na resolução cheia.",
+    [UI_MENU_DLSS_PRE_TONEMAP_DOF_PRE] = "Antes do DLSS",
+    [UI_MENU_DLSS_PRE_TONEMAP_DOF_POST] = "Depois do DLSS",
     [UI_MENU_FILTER] = "Filtro de escala da janela",
     [UI_MENU_FILTER_DESC] = "Como a imagem pronta é ajustada à janela, com qualquer Método de upscaling. AMD FSR 1, o padrão, "
                             "amplia com o upscaler adaptativo a bordas da AMD quando a janela é maior que a imagem, como antes. "

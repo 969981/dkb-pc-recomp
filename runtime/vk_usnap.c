@@ -884,6 +884,11 @@ void vk_usnap_begin(const uint64_t *handles, int n, uint64_t fence) {
     perf_ph_end(PERF_PH_USNAP, ph);
 }
 
+// DKB_FENCE_EARLY: the tail of a split submission (vk_exec.c vk_exec_record_resume) binds the snapshot its first half
+// took (the arena lives until the tail's fence, vk_usnap_end), and a GPU write it records drops copies as of its own
+// value: a range it writes is not snapshotted again before that value is done.
+void vk_usnap_refence(uint64_t fence) { U.fence = fence; }
+
 void vk_usnap_end(uint64_t fence) {
     if (U.arena) vk_completion_add(fence, arena_done, U.arena), U.arena = NULL;
     U.on = 0, U.cpu = NULL, gen_bump();

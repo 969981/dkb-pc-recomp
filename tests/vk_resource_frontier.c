@@ -60,6 +60,7 @@ uint64_t kern_now_ns(void) { return 0; }   // vk_sync.c vk_sync_queue_submit tim
 unsigned rt_trace;
 static void wb_async_forget(const void *e) { (void)e; }
 void vk_dlss_image_gone(VkImage image) { (void)image; }
+void vk_sidecar_image_gone(VkImage image) { (void)image; }
 void perf_count(int kind) { (void)kind; }
 uint64_t perf_begin(void) { return 0; }
 void perf_replay(uint64_t start) { (void)start; }

@@ -38,6 +38,7 @@ void wsys_client_size(int *w, int *h) { *w = *h = 16; }
 void vk_antilag_present(uint64_t frame) {
     if (frame) { markers++; marker = frame; }
 }
+void vk_sidecar_invalidate(void) {}   // pre-tonemap DLSS sidecars: none here
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceSurfaceCapabilitiesKHR(VkPhysicalDevice pd, VkSurfaceKHR surface,
                                                                         VkSurfaceCapabilitiesKHR *caps) {
     (void)pd; (void)surface;
@@ -91,7 +92,10 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceFormatProperties(VkPhysicalDevice 
     (void)pd; (void)fmt;
     *p = (VkFormatProperties){.optimalTilingFeatures = VK_FORMAT_FEATURE_BLIT_SRC_BIT};
 }
-VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue q, uint32_t n, const VkSubmitInfo2 *si, VkFence f) {
+#ifdef __APPLE__
+VkQueueFns vk_queue_fns;   // vk.h routes the macOS queue calls through it; zero means the loader entry points
+#endif
+VKAPI_ATTR VkResult VKAPI_CALL (vkQueueSubmit2)(VkQueue q, uint32_t n, const VkSubmitInfo2 *si, VkFence f) {
     (void)q;
     unsigned slot = g_frame % FRAMES;
     assert(n == 1 && f && f == g_fence[slot]);
@@ -100,7 +104,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue q, uint32_t n, const VkSub
     submits++;
     return submit_result;
 }
-VKAPI_ATTR VkResult VKAPI_CALL vkQueuePresentKHR(VkQueue q, const VkPresentInfoKHR *pi) {
+VKAPI_ATTR VkResult VKAPI_CALL (vkQueuePresentKHR)(VkQueue q, const VkPresentInfoKHR *pi) {
     (void)q;
     assert(pi->swapchainCount == 1 && *pi->pSwapchains == g_sc);
     assert(pi->waitSemaphoreCount == 1 && *pi->pWaitSemaphores == g_render_done[*pi->pImageIndices]);

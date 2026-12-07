@@ -492,32 +492,57 @@ static void ov_vib_permit(Cpu *c) {
     ret_x(c, 0);
 }
 
-static volatile int32_t six_running;   // StartSixAxisSensor .. StopSixAxisSensor
+static volatile int32_t six_running;   // player 1: StartSixAxisSensor .. StopSixAxisSensor
+static volatile int32_t six_running2;  // player 2 (Pauline)
 
-static int six_axis_ours(const uint32_t *h, const char *fn) {
+// Which player's fusion a six-axis handle feeds: -1 none, 0 player 1, 1 player 2. The handle packs style in the low
+// byte, npad id in the next and the device index above that (ov_six_axis_handles). Player 2 is npad No.2 with the
+// full-key style, exactly as in vibration_side(); its samples go to motion_global2(), not player 1's fusion.
+//
+// Her handle is routed whether or not she is in the game: a Stop after she disconnects must still clear six_running2,
+// and a Start before the first player2() poll would otherwise be lost. The reads are gated in six_fill instead.
+static int six_axis_player(const uint32_t *h, const char *fn) {
     uint32_t v = *need_handle(h, fn);
-    if ((v & 0xff) == pad_style_index() && (v >> 8 & 0xff) == pad_id() && (v >> 16 & 0xff) == SIX_AXIS_DEVICE) return 1;
+    if ((v >> 16 & 0xff) == SIX_AXIS_DEVICE) {
+        if ((v & 0xff) == pad_style_index() && (v >> 8 & 0xff) == pad_id()) return 0;
+        if ((v & 0xff) == STYLE_INDEX_FULL_KEY && (v >> 8 & 0xff) == 1) {
+            static volatile int32_t logged2;
+            if (!plat_xchg32(&logged2, 1)) rt_log("hid: player 2 six-axis sensor is live");
+            return 1;
+        }
+    }
     static volatile int32_t warned;
-    once(&warned, "hid: six-axis call for handle %#x, not the connected controller's sensor: reads at rest", v);
-    return 0;
+    once(&warned, "hid: six-axis call for handle %#x, not a connected controller's sensor: reads at rest", v);
+    return -1;
 }
 
 // Result detail::StartSixAxisSensor(const SixAxisSensorHandle &): angle and direction start over
 static void ov_six_start(Cpu *c) {
     const uint32_t *h = arg_p(c, 0);
-    if (six_axis_ours(h, "StartSixAxisSensor")) {
-        static volatile int32_t logged;
-        once(&logged, "hid: the game started the six-axis sensor (handle %#x)", *h);
-        motion_restart(motion_global());
+    int player = six_axis_player(h, "StartSixAxisSensor");
+    if (player >= 0) {
+        static volatile int32_t logged, logged2;
+        if (player == 0) {
+            if (!plat_xchg32(&logged, 1))
+                rt_log("hid: the game started the six-axis sensor (handle %#x)", *h);
+            motion_restart(motion_global());
+        } else {
+            if (!plat_xchg32(&logged2, 1))
+                rt_log("hid: the game started player 2's six-axis sensor (handle %#x)", *h);
+            motion_restart(motion_global2());
+        }
         input_motion_start();
-        plat_xchg32(&six_running, 1);
+        if (player == 0) plat_xchg32(&six_running, 1);
+        else plat_xchg32(&six_running2, 1);
     }
     ret_x(c, 0);
 }
 
 // Result detail::StopSixAxisSensor(const SixAxisSensorHandle &)
 static void ov_six_stop(Cpu *c) {
-    if (six_axis_ours(arg_p(c, 0), "StopSixAxisSensor")) plat_xchg32(&six_running, 0);
+    int player = six_axis_player(arg_p(c, 0), "StopSixAxisSensor");
+    if (player == 0) plat_xchg32(&six_running, 0);
+    else if (player == 1) plat_xchg32(&six_running2, 0);
     ret_x(c, 0);
 }
 
@@ -527,15 +552,19 @@ static void ov_six_stop(Cpu *c) {
 static int six_fill(MotionState *s, int max, const uint32_t *h, const char *fn) {
     if (max <= 0) return 0;
     if (!s) rt_fatal("nn::hid::detail::%s: null output", fn);
-    int live = six_axis_ours(h, fn) && six_running && input_motion_enabled();
-    int n = live ? motion_read(motion_global(), s, max, kern_now_ns()) : 0;
+    int player = six_axis_player(h, fn);
+    int running = player == 0 ? six_running : player == 1 ? six_running2 : 0;
+    // Her samples stop when she is not in the game; her Start/Stop are routed regardless (six_axis_player). p2_on alone
+    // is not enough: player2() is what updates it, and that call stops once allowed2 is cleared.
+    int live = player >= 0 && running && input_motion_enabled() && (player == 0 || (allowed2 && p2_on));
+    int n = live ? motion_read(player == 1 ? motion_global2() : motion_global(), s, max, kern_now_ns()) : 0;
     if (!n) {
         static const MotionState rest = {.acc = {0, 0, -1}, .dir = {1, 0, 0, 0, 1, 0, 0, 0, 1}};
         for (int i = 0; i < max; i++) s[i] = rest;
     } else
         for (int i = n; i < max; i++) s[i] = s[n - 1];
     static volatile int32_t first_rest, first_live;
-    if (!n && six_running) once(&first_rest, "hid: six-axis read with no motion samples: at rest (%u states)", (uint32_t)max);
+    if (!n && running) once(&first_rest, "hid: six-axis read with no motion samples: at rest (%u states)", (uint32_t)max);
     if (n) once(&first_live, "hid: first six-axis read with live motion (%u samples)", (uint32_t)n);
     return max;
 }

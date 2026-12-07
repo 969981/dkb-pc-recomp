@@ -63,7 +63,7 @@ class InstallerTest(unittest.TestCase):
         for p in stand_in:
             p.start()
             self.addCleanup(p.stop)
-        base = Path(self.work.name)
+        base = Path(self.work.name).resolve()   # macOS: $TMPDIR is under the /var link, which the installer resolves
         self.root, self.exefs, self.romfs = base / 'source', base / 'dump exefs', base / 'dump romfs'
         self.dest, self.temp = base / 'installed [game]', base / 'temporary'
         self.calls = []
@@ -287,6 +287,21 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         with patch.dict(os.environ, dict.fromkeys(names, str(self.dest.parent))):   # a valid one is kept
             b.fix_temp_env(self.dest / 'other')
             self.assertEqual(os.environ[names[0]], str(self.dest.parent))
+
+    def test_nuget_fallback_skips_folders_with_a_space(self):
+        # RecompLauncher on Linux: the install folder and the system temporary folder both have a space (#690)
+        base = Path(self.work.name)
+        spaced, plain = base / 'Recomp Library', base / 'cache'
+        with patch.dict(os.environ, {'XDG_CACHE_HOME': str(plain)}):
+            with patch.object(tempfile, 'gettempdir', return_value=str(plain / 'sys')):
+                self.assertEqual(b.nuget_fallback_root(posix=True), plain / 'sys')   # no space: the system one wins
+            with patch.object(tempfile, 'gettempdir', return_value=str(spaced)):
+                self.assertEqual(b.nuget_fallback_root(posix=True), plain / 'dkb-recomp-temp')
+                self.assertTrue((plain / 'dkb-recomp-temp').is_dir())
+            with patch.dict(os.environ, {'XDG_CACHE_HOME': str(spaced)}), \
+                    patch.object(tempfile, 'gettempdir', return_value=str(spaced)), \
+                    patch.object(b.tempfile, 'TemporaryFile', side_effect=OSError):
+                self.assertIsNone(b.nuget_fallback_root(posix=True))   # nothing writable: the setup refuses
 
     def test_appimage_work_folder_lives_in_the_install_folder(self):
         with self.appimage_install():
@@ -802,6 +817,50 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
             code, events = self.run_install()
         self.assertEqual(code, 0, events)
         self.assertEqual(self.calls, [])
+
+    def test_wide_layouts_disabled_on_fresh_install_does_not_generate_folders(self):
+        self.options.wide_layouts = 'off'
+        code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        info = next(e for e in events if e.get('type') == 'info')
+        self.assertEqual(info['id'], 'dkb.info.wide_layouts_skipped')
+        self.assertFalse(any(step == 'dkb_wide' for step, _ in self.calls))
+        skipped = next(e for e in events if e.get('type') == 'step' and e.get('step') == 'dkb_wide')
+        self.assertEqual((skipped['state'], skipped['reason']), ('skipped', 'disabled'))
+        self.assertFalse(any((self.dest / name).exists() for name in b.WIDE_FOLDERS))
+        self.assertEqual(b.statefile.load(self.dest, b.STATE)['wide_layouts'], 'off')
+
+    def test_wide_layouts_option_skips_generation_and_preserves_existing_folders(self):
+        self.assertEqual(self.run_install()[0], 0)
+        before = {name: b.tree_key(self.dest / name) for name in b.WIDE_FOLDERS}
+
+        self.options.wide_layouts = 'off'
+        self.calls.clear()
+        code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertFalse(any(step == 'dkb_wide' for step, _ in self.calls))
+        skipped = next(e for e in events if e.get('type') == 'step' and e.get('step') == 'dkb_wide')
+        self.assertEqual((skipped['state'], skipped['reason']), ('skipped', 'disabled'))
+        self.assertEqual({name: b.tree_key(self.dest / name) for name in b.WIDE_FOLDERS}, before)
+        self.assertEqual(b.statefile.load(self.dest, b.STATE)['wide_layouts'], 'off')
+
+        # A later run with no explicit CLI choice retains the saved off setting and still leaves every file alone.
+        self.options.wide_layouts = None
+        self.calls.clear()
+        code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertFalse(any(step == 'dkb_wide' for step, _ in self.calls))
+        skipped = next(e for e in events if e.get('type') == 'step' and e.get('step') == 'dkb_wide')
+        self.assertEqual((skipped['state'], skipped['reason']), ('skipped', 'disabled'))
+        self.assertEqual({name: b.tree_key(self.dest / name) for name in b.WIDE_FOLDERS}, before)
+
+        # Turning it back on reuses the still-valid generated folders rather than rebuilding them.
+        self.options.wide_layouts = 'on'
+        self.calls.clear()
+        code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        self.assertFalse(any(step == 'dkb_wide' for step, _ in self.calls))
+        self.assertNotIn('wide_layouts', b.statefile.load(self.dest, b.STATE))
 
     def test_wide_presets_install_both_variants_and_repair_without_rebuild(self):
         self.assertEqual(self.run_install()[0], 0)

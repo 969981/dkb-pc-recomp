@@ -51,6 +51,12 @@ def fold(*events):
 
 
 class ParseTest(unittest.TestCase):
+    def test_bananza_info_event_appears_in_the_window_log(self):
+        event = {'type': 'info', 'id': 'dkb.info.wide_layouts_skipped', 'params': {}}
+        self.assertEqual(
+            describe_event(Catalog('en', 'bananza'), event),
+            'INFO: UltraWide & 16:10 layout generation skipped by user; existing folders are preserved.')
+
     def test_event_line(self):
         self.assertEqual(parse_line('{"type": "step", "step": "check", "state": "started"}\n')['step'], 'check')
 
@@ -253,6 +259,13 @@ class FormTest(unittest.TestCase):
         cmd = form.command('py.exe')
         self.assertEqual(cmd[cmd.index('--renhdrum') + 1], 'off')
         self.assertNotIn('--renhdrum', Form(dest=str(self.dir / 'out'), game='bananza').command('py.exe'))
+
+    def test_command_wide_layouts_off(self):
+        form = Form(dest=str(self.dir / 'out'), game='bananza', wide_layouts=False)
+        cmd = form.command('py.exe')
+        self.assertEqual(cmd[cmd.index('--wide-layouts') + 1], 'off')
+        default_cmd = Form(dest=str(self.dir / 'out'), game='bananza').command('py.exe')
+        self.assertEqual(default_cmd[default_cmd.index('--wide-layouts') + 1], 'on')
 
     def test_installed_folder_needs_only_itself(self):
         out = self.dir / 'out'

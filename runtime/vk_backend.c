@@ -245,6 +245,9 @@ static uint64_t submit_sync(const uint64_t *handles, int n, uint64_t submitted_t
     vk_present_drain();
     uint64_t f = vk_sync_submit_guest(handles, n, submitted_ticks);
     vk_texture_copy_ahead(f);   // the render targets read back lately that it rendered: their copies right behind it
+    uint64_t fe[2];
+    vk_sync_fe_last(fe);   // DKB_FENCE_EARLY: a split whose guest fence is the tail's rendered in its first half too
+    if (fe[1] && f == fe[1]) vk_texture_copy_ahead(fe[0]);
     nowait_flush();
     return f;
 }

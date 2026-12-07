@@ -7,11 +7,14 @@ timeout catches a wake-up that never comes (a thread left asleep); the fixture's
 over after the waits. The lost-wake-up race the waiter count must not open is a few nanoseconds wide, too narrow for a
 test to hit reliably: the ordering argument in linux.c's comment covers it.
 """
+import sys
 import argparse
 import os
 from pathlib import Path
 import shutil
 import subprocess
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_cc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -28,7 +31,7 @@ def main():
     # Only plat_cond_* and the futex locks are used: the rest of linux.c is dropped at link time.
     subprocess.run([args.cc, '-std=gnu11', '-O2', '-Wall', '-fno-strict-aliasing', '-ffunction-sections',
                     '-fdata-sections', '-I', str(ROOT / 'runtime'), str(ROOT / 'tests' / 'plat_cond.c'),
-                    '-Wl,--gc-sections', '-pthread', '-o', str(exe)], check=True)
+                    *host_cc.GC_SECTIONS, '-pthread', '-o', str(exe)], check=True)
     return subprocess.run([str(exe)], timeout=60).returncode
 
 

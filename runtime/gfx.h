@@ -118,12 +118,21 @@ const uint32_t *gfx_shader_spirv(const GfxShader *s, uint64_t *words);
 #define GFX_INSTANCE_C4_LOC 29
 const GfxShader *gfx_shader_instance_c4(const GfxShader *s);
 int gfx_shader_is_variant(const GfxShader *s);              // s is such a copy
+// Geometry fallback copies (gfx_shader.c gfx_shader_gs_fallback): a vertex stage that stores its outputs at locs, or a
+// geometry stage as compute; NULL when the stage cannot be rewritten.
+const GfxShader *gfx_shader_gs_fallback(const GfxShader *s, uint32_t locs);
+// The depth pass's vertex stage for the capture copy cap and compute copy cs, NULL when cs does not store its emits.
+const GfxShader *gfx_shader_gs_fallback_depth(const GfxShader *cap, const GfxShader *cs);
+int gfx_shader_is_gs_fallback(const GfxShader *s);          // s is one of those copies
+uint32_t gfx_shader_gs_input_locs(const GfxShader *s);       // per-vertex input Locations of a geometry stage, ~0u unknown
+int gfx_shader_res_stage(const GfxShader *s);               // the stage whose guest resources the bindings resolve
 uint64_t gfx_shader_spirv_fnv(const GfxShader *s);          // FNV-1a 64 of the SPIR-V bytes, taken once per shader
 uint64_t gfx_shader_failures(void);                         // failed translations; feeds GfxStats.shader_failures
 // Reflection: parsed once per shader from the translator's .res.json and the SPIR-V before it enters the cache.
 enum { GFX_RES_UBO, GFX_RES_SSBO, GFX_RES_TEX, GFX_RES_IMG, GFX_RES_KINDS };
 // Version 1 requires guarded SSBOs to expose zero array elements when their address cannot be bound.
-enum { GFX_STORAGE_CANDIDATES_VERSION = 1, GFX_RES_SSBO_GUARDED = 0x80 };
+// GFX_RES_SSBO_HOST: the host buffer of the geometry fallback (gfx_shader_gs_fallback), bound by the back end itself.
+enum { GFX_STORAGE_CANDIDATES_VERSION = 1, GFX_RES_SSBO_HOST = 0x40, GFX_RES_SSBO_GUARDED = 0x80 };
 typedef struct {
     uint16_t set, binding;      // as the SPIR-V decorates them: set 0, bindings from 1 per shader (0: support buffer)
     int16_t slot;               // UBO: c[slot]; SSBO: storage buffer index; TEX: c2 combined slot (handle at 0x20 + 8 slot)

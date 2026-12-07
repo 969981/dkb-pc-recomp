@@ -205,6 +205,8 @@ int mem_freeze(uint64_t a);                                // makes the 2 MiB re
                                                            // mem_thaw thaws it; 1 frozen (or already), 0 refused
 int mem_frozen(uint64_t a);                                // the 2 MiB region of a is frozen: no page in it changed
                                                            // since its freeze
+uint32_t mem_thaws(uint64_t a);                            // how many times the 2 MiB region of a was thawed (any
+                                                           // cause): a freeze-pass backoff reads it (vk_memory.c)
 // Thaws the regions over [a, a+n) for good: mem_freeze refuses them.
 void mem_freeze_exclude(uint64_t a, uint64_t n);
 // Called by mem_thaw, before its lock, for a range with such regions.
@@ -441,8 +443,9 @@ typedef struct { const char *exefs, *romfs, *profile; int boot; double seconds; 
                                                            // frames: --frames N (0 = no limit); shot: --shot
                                                            // PATH; gpu: DKB_GPU
 const RtConfig *rt_config(void);
-// 8-bit RGBA PNG with stored deflate blocks (boot.c); stops with rt_fatal when the file cannot be written.
+// 8-bit RGBA PNG with stored deflate blocks (boot.c); logs and skips the picture when the file cannot be written.
 void rt_write_png(const char *path, const uint8_t *rgba, uint32_t w, uint32_t h);
+void rt_shots_drain(void);   // waits (at most 2 s) for the DKB_SHOTS writer threads (boot.c series_shot)
 void rt_boot_event(const char *what, Cpu *c, const char *detail);   // checkpoint log; "nvn" ends --boot
 void rt_boot(void);                                        // boot.c
 // Modes of dkb.exe. main.c has run mem_init and parsed the paths; each mode calls ldr_load itself if it needs the

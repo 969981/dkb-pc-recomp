@@ -56,6 +56,7 @@
 #include "pipe_keys.h"
 #include "platform/platform.h"
 #include "spirv_rewrite.h"
+#include "spirv_ssbo_len.h"
 #include "tex.h"
 
 #define LOG_ONCE(...) do { static volatile int32_t once_; if (!plat_xchg32(&once_, 1)) rt_log(__VA_ARGS__); } while (0)
@@ -73,6 +74,9 @@ static struct {
     VkPipelineCache cache;
     uint32_t max_push;
     uint32_t max_stage_samplers;       // maxPerStageDescriptorSamplers: a push set stays within it (push_fits)
+    int push_ssbo;                     // a push set may hold storage buffers (push_fits; off on MoltenVK)
+    int cs_ssbo_len;                   // without push_ssbo, a compute set may still be pushed with its storage buffer
+                                       // lengths in push constants (spirv_ssbo_len.c; DKB_CS_SSBO_LEN)
     uint32_t dyn_ubo;                  // DKB_DYN_UBO: uniform buffers of an allocated fragment set made dynamic, at most this many
     int indep;                         // stage-independent layouts (vk_caps.gpl): vertex set 0, fragment set 1
     int push_stage;                    // GFX_STAGE_* whose set is pushed with independent layouts
@@ -112,6 +116,9 @@ typedef struct Layout {
     VkDescriptorSetLayout set;
     VkPipelineLayout layout;
     int push;
+    int ssbo_len;                      // compute push set whose stage reads its storage buffer lengths from push
+                                       // constants (spirv_ssbo_len.c): the layout has that range, the module the rewrite
+    int len_asked;                     // layout_make was asked for it (the lookup key with the bindings)
     uint32_t n;
     VkDescriptorSetLayout set1;        // independent layouts: the fragment set (set 1); VK_NULL_HANDLE otherwise
     int push1;                         // set 1 is a push-descriptor set
@@ -295,6 +302,14 @@ static int ensure_init(void) {
     vkGetPhysicalDeviceProperties2(c->phys, &p2);
     P.max_push = pd.maxPushDescriptors;
     P.max_stage_samplers = p2.properties.limits.maxPerStageDescriptorSamplers;
+    P.push_ssbo = rt_knob("PUSH_SSBO", vk_caps.moltenvk ? "0" : "1");
+    if (!P.push_ssbo)
+        rt_log("vk_pipeline: sets holding a storage buffer are ordinary descriptor sets, not push sets (MoltenVK "
+               "leaves their buffer sizes unbound; DKB_PUSH_SSBO=1 pushes them anyway)");
+    P.cs_ssbo_len = !P.push_ssbo && rt_knob("CS_SSBO_LEN", vk_caps.moltenvk ? "1" : "0");
+    if (P.cs_ssbo_len)
+        rt_log("vk_pipeline: compute sets holding storage buffers are push sets, the lengths in push constants "
+               "(spirv_ssbo_len.c; DKB_CS_SSBO_LEN=0 keeps them in ordinary sets)");
     {   // DKB_DYN_UBO (0 off, 1 on, ab as 1 here; bind_resources reads the same knob): see dyn_ubo_convert.
         // On by default except on Intel, where nobody has measured it: the -101 scene ran clean under the validation
         // layer, and players measured gains on NVIDIA and AMD (docs/dkb-testing.md).
@@ -774,10 +789,25 @@ static void pin_subgroup32(VkPipelineShaderStageCreateInfo *st, VkPipelineShader
     st->pNext = rq;
 }
 
-static VkShaderModule make_module_linked(const GfxShader *src, const uint32_t *w, uint64_t words, int geometry_chain) {
+// ssbo_len: the stage reads its storage buffer lengths from push constants (spirv_ssbo_len.c, Layout.ssbo_len); a
+// module the rewrite does not take fails, since in a push set on MoltenVK its lengths would read 0.
+static VkShaderModule make_module_linked(const GfxShader *src, const uint32_t *w, uint64_t words, int geometry_chain,
+                                         int ssbo_len) {
     uint64_t final_n = words;
     uint32_t *final = gfx_spirv_final(src, w, words, geometry_chain, clip_cull_limit(), &final_n);
     if (final) w = final, words = final_n;
+    if (ssbo_len) {
+        uint64_t ln = 0;
+        unsigned nl = 0;
+        uint32_t *c = spirv_ssbo_len(w, words, &ln, &nl);
+        if (!c) {
+            rt_log("vk_pipeline: cs %016llx: spirv_ssbo_len does not take the module; not recompiled",
+                   (unsigned long long)gfx_shader_spirv_fnv(src));
+            free(final);
+            return VK_NULL_HANDLE;
+        }
+        free(final), final = c, w = c, words = ln;
+    }
     VkShaderModuleCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO, .codeSize = (size_t)words * 4, .pCode = w};
     VkShaderModule m = VK_NULL_HANDLE;
     VkResult r = vkCreateShaderModule(P.device, &ci, NULL, &m);
@@ -786,7 +816,7 @@ static VkShaderModule make_module_linked(const GfxShader *src, const uint32_t *w
 }
 
 static VkShaderModule make_module(const GfxShader *src, const uint32_t *w, uint64_t words) {
-    return make_module_linked(src, w, words, 0);
+    return make_module_linked(src, w, words, 0, 0);
 }
 
 // Experimental GS accepts a deliberately bounded interface: unpacked 32-bit
@@ -1289,7 +1319,8 @@ static int add_stage(Bindings *B, const GfxShader *s, uint32_t off) {
             uint32_t binding = r[i].binding + off, count = r[i].count ? r[i].count : 1;
             if (binding > UINT16_MAX) return 0;           // VkPipeBinding must not truncate a stage's binding
             B->b[B->n] = (VkDescriptorSetLayoutBinding){binding, t, count, bit, NULL};
-            B->pb[B->n] = (VkPipeBinding){(uint16_t)binding, (uint8_t)stage, (uint8_t)k, t, (uint16_t)count, bit, &r[i]};
+            B->pb[B->n] = (VkPipeBinding){(uint16_t)binding, (uint8_t)gfx_shader_res_stage(s), (uint8_t)k, t, (uint16_t)count,
+                                          bit, &r[i]};
             B->n++;
         }
     }
@@ -1386,8 +1417,24 @@ static int64_t bindings_sort(Bindings *B, uint64_t *h) {
 // and Metal has 16 sampler slots per stage ([[sampler(0..15)]]): a Bananza G-buffer fragment shader with more failed
 // to compile and its draws were skipped. An ordinary set goes through Metal argument buffers there, which have no such
 // slots. Other drivers report thousands of samplers per stage, so their sets stay as they were.
-static int push_fits(const VkDescriptorSetLayoutBinding *b, uint32_t n, int64_t total) {
+// A set holding a storage buffer is not pushed when !P.push_ssbo (MoltenVK). The lowered shaders guard every storage
+// buffer access with the buffer's length() (OpArrayLength), which MSL reads from the stage's buffer size table
+// (spvBufferSizeConstants). MoltenVK (MVKCommandEncoderState.mm, through 1.4.2 and upstream head) fills that table
+// in bindDescriptorSets from the bound sets, and pushDescriptorSet only writes the push set's CPU copy: a pipeline
+// whose only set is pushed binds an empty table (Metal validation: "missing buffer binding at index 29 for
+// spvBufferSizeConstants[0]"), and length() reads 0 there, or the sizes an earlier ordinary set left behind on the same
+// encoder. A 0 drops every guarded read and write; a stale size larger than the bound range lets the shader write past
+// it. tests/vk_push_sizes.c reproduces the 0.
+// ssbo_len: a compute stage whose lengths come from push constants (compute_layout, spirv_ssbo_len.c), so its storage
+// buffers may be pushed. An ordinary set is a Metal argument buffer on MoltenVK, and in that form Apple's compiler
+// service runs out of memory on the big compute shaders (docs/maxwell.md).
+static int push_fits(const VkDescriptorSetLayoutBinding *b, uint32_t n, int64_t total, int ssbo_len) {
     if (total > (int64_t)P.max_push) return 0;
+    if (!P.push_ssbo && !ssbo_len)
+        for (uint32_t i = 0; i < n; i++)
+            if (b[i].descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER ||
+                b[i].descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER_DYNAMIC)
+                return 0;
     static const VkShaderStageFlags st[] = {VK_SHADER_STAGE_VERTEX_BIT, VK_SHADER_STAGE_GEOMETRY_BIT,
                                             VK_SHADER_STAGE_FRAGMENT_BIT, VK_SHADER_STAGE_COMPUTE_BIT};
     for (unsigned s = 0; s < sizeof st / sizeof *st; s++) {
@@ -1405,18 +1452,23 @@ static int push_fits(const VkDescriptorSetLayoutBinding *b, uint32_t n, int64_t 
     return 1;
 }
 
-static Layout *layout_get(Bindings *B) {
+// ssbo_len: the set's stage can take its storage buffer lengths from push constants (compute_layout).
+static Layout *layout_make(Bindings *B, int ssbo_len) {
     uint64_t h = FNV0;
     int64_t total = bindings_sort(B, &h);
     if (total < 0) return NULL;
+    h ^= (uint64_t)ssbo_len * 0x9e3779b97f4a7c15ull;
     Layout **head = &layouts[h % LAYOUT_BUCKETS];
     for (Layout *l = *head; l; l = l->next)
-        if (l->hash == h && l->n == B->n && !memcmp(l->b, B->b, B->n * sizeof *B->b)) return l;
+        if (l->hash == h && l->n == B->n && l->len_asked == (ssbo_len != 0) && !memcmp(l->b, B->b, B->n * sizeof *B->b))
+            return l;
     Layout *l = calloc(1, sizeof *l + B->n * sizeof *B->b);
     if (!l) return NULL;
-    l->hash = h, l->n = B->n;
+    l->hash = h, l->n = B->n, l->len_asked = ssbo_len != 0;
     memcpy(l->b, B->b, B->n * sizeof *B->b);
-    l->push = push_fits(l->b, l->n, total);
+    l->push = push_fits(l->b, l->n, total, ssbo_len);
+    for (uint32_t i = 0; ssbo_len && l->push && i < l->n; i++)
+        if (l->b[i].descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_BUFFER) l->ssbo_len = 1;
     VkDescriptorSetLayoutCreateInfo si = {.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
                                           .flags = l->push ? VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR : 0,
                                           .bindingCount = l->n, .pBindings = l->b};
@@ -1426,6 +1478,8 @@ static Layout *layout_get(Bindings *B) {
     }
     VkPipelineLayoutCreateInfo pi = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, .setLayoutCount = 1,
                                      .pSetLayouts = &l->set};
+    VkPushConstantRange len_pc = {VK_SHADER_STAGE_COMPUTE_BIT, 0, SPIRV_SSBO_LEN_BYTES};
+    if (l->ssbo_len) pi.pushConstantRangeCount = 1, pi.pPushConstantRanges = &len_pc;   // the bound ranges
     if (vkCreatePipelineLayout(P.device, &pi, NULL, &l->layout) != VK_SUCCESS) {
         vkDestroyDescriptorSetLayout(P.device, l->set, NULL);
         free(l);
@@ -1437,6 +1491,10 @@ static Layout *layout_get(Bindings *B) {
     P.stats.layouts++;
     P.stats.push_layouts += (uint64_t)l->push;
     return l;
+}
+
+static Layout *layout_get(Bindings *B) {
+    return layout_make(B, 0);
 }
 
 // Independent layouts (P.indep): the vertex stage's bindings in set 0, the fragment stage's in set 1 (empty without a
@@ -1474,8 +1532,8 @@ static Layout *layout_pair(Bindings *B, Bindings *F) {
     Layout **head = &layouts[h % LAYOUT_BUCKETS];
     // The push choice depends on each set's own bindings only, and so does the dynamic conversion below: the halves
     // GPL libraries are built with (B or F empty) get set layouts identical to the full pipeline's.
-    int push0 = P.push_stage == GFX_STAGE_VS && push_fits(B->b, n0, tv);
-    int push1 = P.push_stage == GFX_STAGE_FS && F->n && push_fits(B->b + n0, n - n0, tf);
+    int push0 = P.push_stage == GFX_STAGE_VS && push_fits(B->b, n0, tv, 0);
+    int push1 = P.push_stage == GFX_STAGE_FS && F->n && push_fits(B->b + n0, n - n0, tf, 0);
     if (!push1) dyn_ubo_convert(B, n0, n);
     for (Layout *l = *head; l; l = l->next)
         if (l->hash == h && l->set1 && l->n == n && l->n0 == n0 && !memcmp(l->b, B->b, n * sizeof *B->b)) return l;
@@ -1585,6 +1643,7 @@ static Pipe *pipe_add(const void *key, size_t size, uint64_t h, VkPipeline pipel
     p->info.push1 = l ? l->push1 : 0;
     p->info.n_sets = l && l->set1 ? 2 : 1;
     if (l) p->info.tpl[0] = l->tpl[0], p->info.tpl[1] = l->tpl[1];
+    p->info.ssbo_len = l && l->ssbo_len;
     p->lay = l;
     Pipe **head = &pipes[h % PIPE_BUCKETS];
     p->next = *head;
@@ -1801,7 +1860,7 @@ static VkPipeline create_graphics(const VkPipeState *s, const GKey *k, const Lay
     }
     // Only a VS linked to GS uses the GS-chain dead-distance declaration policy.
     // Plain VS/FS modules retain their original fixup path and uploaded bytes.
-    vm = make_module_linked(s->vs, vcode, vw, s->gs != NULL);
+    vm = make_module_linked(s->vs, vcode, vw, s->gs != NULL, 0);
     free(vpatched), free(fpatched);
     VkPipeline pipe = VK_NULL_HANDLE;
     if (!vm || (s->fs && !fm) || (s->gs && !gm)) goto out;
@@ -2380,6 +2439,7 @@ static void rec_fill(KeyRec *r, const VkPipeState *s) {
 // A pipeline was built for a draw: queue its record for the file. Caller holds P.lock.
 static void keys_note(const VkPipeState *s) {
     if (s->gs || !A.on || !K.path[0]) return;             // GS prewarm records need a future explicit format
+    if (gfx_shader_is_gs_fallback(s->vs)) return;         // the record could not name the geometry fallback's copies
     KeyRec r;
     rec_fill(&r, s);
     if (!seen_add(rec_hash(&r))) return;
@@ -3082,7 +3142,7 @@ static void prebuild_start(void) {
 static VkPipeline compute_create_in(const GfxShader *cs, const Layout *l, VkPipelineCache cache) {
     uint64_t words;
     const uint32_t *code = gfx_shader_spirv(cs, &words);
-    VkShaderModule m = make_module(cs, code, words);
+    VkShaderModule m = make_module_linked(cs, code, words, 0, l->ssbo_len);
     if (!m) return VK_NULL_HANDLE;
     VkPipelineShaderStageRequiredSubgroupSizeCreateInfo rqc;
     VkComputePipelineCreateInfo ci = {.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
@@ -3102,12 +3162,24 @@ static VkPipeline compute_create(const GfxShader *cs, const Layout *l) {
     return compute_create_in(cs, l, P.cache);
 }
 
+// Whether cs reads storage buffer lengths and spirv_ssbo_len takes its module, so its storage buffers can be pushed
+// with the lengths in push constants (P.cs_ssbo_len). The rewrite runs on the translated module as a check; the module
+// made later (make_module_linked) is rewritten again after gfx_spirv_final.
+static int cs_lengths_rewritable(const GfxShader *cs) {
+    uint64_t words, ln = 0;
+    unsigned nl = 0;
+    const uint32_t *code = gfx_shader_spirv(cs, &words);
+    uint32_t *c = code ? spirv_ssbo_len(code, words, &ln, &nl) : NULL;
+    free(c);
+    return c != NULL;
+}
+
 // The layout of a compute shader in *B; NULL with *why on failure. Caller holds P.lock.
 static Layout *compute_layout(const GfxShader *cs, Bindings *B, const char **why) {
     Layout *l = NULL;
     if (gfx_shader_stage(cs) != GFX_STAGE_CS) *why = "not a compute shader";
     else if (!add_stage(B, cs, 0)) *why = "too many bindings";
-    else if (!(l = layout_get(B))) *why = "descriptor layout creation failed";
+    else if (!(l = layout_make(B, P.cs_ssbo_len && cs_lengths_rewritable(cs)))) *why = "descriptor layout creation failed";
     return l;
 }
 
@@ -3119,7 +3191,7 @@ static Layout *compute_layout(const GfxShader *cs, Bindings *B, const char **why
 //   stays is the driver's own disk cache: on AMD a library built again in a later process takes 0.1 ms instead of
 //   55 ms (vertex) / 28 ms (fragment). Our pipeline-cache.bin is not written there:
 //   it would grow by about 10 KB per library (~240 MB) and be read into memory at every boot.
-// - boot (lb_worker), after the pipeline-key prewarm, on cpus/4 threads at PLAT_PRIO_IDLE (the short P.lock
+// - boot (lb_worker), after the pipeline-key prewarm, on cpus/4 threads at LB_PRIO (the short P.lock
 //   sections and shader loads at normal priority, so a preempted thread never holds the lock the replay needs):
 //   compute pipelines of every recorded and prepared compute shader, kept (vk_pipeline_compute builds compute
 //   synchronously on the replay thread; 163 prepared), and the libraries of the first DKB_LIB_PREBUILD_KEEP variants
@@ -3132,6 +3204,17 @@ static Layout *compute_layout(const GfxShader *cs, Bindings *B, const char **why
 // fast-links (gpl_link). DKB_LIB_PREBUILD=0 turns the boot part off, =N stops it after N variants;
 // DKB_LIB_PREBUILD_THREADS sets its thread count.
 #define LB_MAX_THREADS 16
+// The priority the boot part recompiles at. On macOS a pipeline recompile is done by Metal's compiler service processes at the
+// QoS of the thread that asked, and background QoS (PLAT_PRIO_IDLE) keeps them throttled: on a cold shader cache the
+// four busy MTLCompilerService processes ran at priority 4 while the replay waited 41 s at frame 887 for a compute
+// pipeline a prebuild thread had asked for too, and another boot waited 225 s for compute stage 1cca8f08c6bc1d19, which
+// recompiles in 24 s in a test process. At utility QoS no frame of a cold boot waited more than 27 ms for a pipeline.
+// Utility QoS (PLAT_PRIO_BELOW_NORMAL) still yields to the game's threads.
+#ifdef __APPLE__
+#define LB_PRIO PLAT_PRIO_BELOW_NORMAL
+#else
+#define LB_PRIO PLAT_PRIO_IDLE
+#endif
 
 static struct {
     GfxWarmEnt *e;
@@ -3148,7 +3231,7 @@ static struct {
     volatile int32_t kept;                                // libraries entered in libs[] so far
     volatile int32_t raised;                              // lb_promote ran: the boot prebuild stays at normal priority
     int32_t keep_n;
-    int idle;                                          // build at PLAT_PRIO_IDLE (boot), normal (preparation)
+    int idle;                                          // build at LB_PRIO (boot), normal (preparation)
     PlatMutex stat;
     // preparation progress: ok[i] set when variant i finished, mark = first unfinished index (saved to prog_path)
     uint8_t *ok;
@@ -3207,7 +3290,8 @@ VkPipeline vk_pipeline_compute(const GfxShader *cs, const VkPipeInfo **info) {
         if (!p) {
             if (why) {
                 P.stats.failures++;
-                rt_log("vk_pipeline: compute pipeline not built: %s", why);
+                rt_log("vk_pipeline: compute pipeline cs %016llx (origin %016llx) not built: %s",
+                       (unsigned long long)gfx_shader_spirv_fnv(cs), (unsigned long long)gfx_shader_origin(cs), why);
             } else {
                 P.stats.compute++;
                 LB.cs_draw++;
@@ -3272,6 +3356,11 @@ static void lb_compute(const GfxShader *cs) {
     double t0 = now_ms();
     VkPipeline pipe = compute_create(cs, l);
     double ms = now_ms() - t0;
+    // With the perf trace every compute pipeline the boot prebuild recompiles is named, so a draw-time recompile ("took ... while the replay
+    // waited") can be told apart as a shader the prebuild did not list or one it had not reached yet.
+    if (rt_trace & RT_TRACE_PERF)
+        rt_log("vk_pipeline: prebuild compute cs %016llx (origin %016llx) %s in %.1f ms", (unsigned long long)gfx_shader_spirv_fnv(cs),
+               (unsigned long long)gfx_shader_origin(cs), pipe ? "recompiled" : "failed", ms);
     lb_lock();
     if (pipe && !pipe_find(&k, sizeof k, h)) {
         pipe_add(&k, sizeof k, h, pipe, l, &B, VK_PIPELINE_BIND_POINT_COMPUTE, 0);
@@ -3451,7 +3540,7 @@ static void lb_start(const uint32_t pr_hist[16], const uint32_t fs_hist[4]) {
     plat_add32(&LB.running, started - t);
     LB.threads = started;
     rt_log("vk_pipeline: stage library prebuild: %zu compute pipelines and %zu recorded variants' libraries "
-           "(DKB_LIB_PREBUILD_KEEP %d) on %d idle-priority threads; library state clamp %u, polygon mode %u, depth "
+           "(DKB_LIB_PREBUILD_KEEP %d) on %d low-priority threads; library state clamp %u, polygon mode %u, depth "
            "-w..w %u, samples %u", n_cs < n ? n_cs : n, n > n_cs ? n - n_cs : 0, LB.keep_n, started, LB.clamp, LB.poly,
            LB.minus_w, LB.samples);
 }

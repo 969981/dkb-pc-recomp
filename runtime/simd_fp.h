@@ -70,8 +70,13 @@ SN T FN(nan3)(uint64_t fpcr, T a, T b, T d) {
    : (op) == FOP_RECPS ? __builtin_elementwise_fma(a, b, KK(2))                                    \
    : (op) == FOP_RSQRTS ? __builtin_elementwise_fma(a, b, KK(3)) * KK(0.5) : (a))
 
-// Lanes whose fast result needs fixing: NaN results (NaN operand or invalid op), RSQRTS overflow.
-#define FBAD(op, r) ((op) == FOP_RSQRTS ? ((r) != (r)) | (__builtin_elementwise_abs(r) == K(INFINITY)) : (r) != (r))
+// Lanes whose fast result needs fixing: NaN results (NaN operand or invalid op), RSQRTS overflow. The fast RSQRTS
+// rounds 3 + a*b before halving it: an overflow there gives inf when rounding to nearest, but the largest normal
+// when rounding toward zero or away from the overflow, which halved is a wrong finite result. AArch64 runs the fast
+// path under the guest's rounding mode (the host FPCR is the guest's), so every lane at or above half the largest
+// binade's start (exponent field emax - 1, which takes in +-MAX/2 and inf) is redone with the halve-first rsqrts.
+#define FRSQ_BIG FN(fv)((U)((1u << EB) - 3) << MB)
+#define FBAD(op, r) ((op) == FOP_RSQRTS ? ((r) != (r)) | (__builtin_elementwise_abs(r) >= FRSQ_BIG) : (r) != (r))
 
 // (3 + a*b) / 2 with one rounding (a already negated): halve a normal operand first, so a product beyond
 // the format's range (which the fast path rounds to inf, or to the largest normal when rounding down) is exact.

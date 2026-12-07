@@ -250,6 +250,10 @@
 # output_res, where the game would write two thirds of it and stretch it 1.5x (#649); with another upscaler, or on
 # 1.0.0, auto leaves the game's resolution alone. Read at start: a change of upscaler applies at the next start.
 # dlss_mode = auto
+# Run DLSS on the linear HDR scene buffer before bloom and tonemapping (0 = legacy post-tonemap, 1 = pre-tonemap HDR).
+# dlss_pre_tonemap = 0
+# Depth of field timing when dlss_pre_tonemap = 1 (pre = run at render resolution before DLSS, post = defer after DLSS).
+# dlss_pre_tonemap_dof = pre
 # A set of defaults for a class of PC (output_res, scene_res, upscaler, astc_bc, fps_limit, frame_gen): custom (nothing
 # changes), recommended (from your GPU memory, RAM and processors) or 1 Minimum, 2 Low, 3 Medium, 4 High, 5 Ultra
 # (docs/dkb-testing.md), or lowspec: the integrated GPU profile of docs/dkb-lowend.md (astc = gpu, astc_bc = 1,
@@ -495,6 +499,11 @@
 # whose render has completed waits for that copy alone instead of the work queued since (docs/dkb-testing.md,
 # DKB_WB_AHEAD). Measured as a gain only together with nx2_read_nowait = 1.
 # wb_ahead = 0
+# Signals the game's frame fence before the temporal upscaler (FSR 4, FSR 3.1, DLSS) and the passes after it, when they
+# write nothing the game reads, so the next frame does not wait for them (docs/dkb-testing.md, DKB_FENCE_EARLY). Only
+# with the replay on the submitting thread, shadow storage (Linux) and objmv = 0. 0 off, 1 on, ab alternates with DKB_AB's
+# blocks.
+# fence_early = 0
 # Extra lines in the log, comma separated: svc, host, ipc, fs, gfx, perf, sched, audio, present or all. The menu's
 # Performance log sets perf (frame timings). Default: none.
 # trace = perf

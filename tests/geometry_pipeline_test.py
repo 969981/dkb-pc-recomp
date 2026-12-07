@@ -6,6 +6,8 @@ are extracted verbatim from gfx_shader.c. Original probe programs are authored,
 translated and spirv-val checked before the C checks run.
 """
 import argparse
+import os
+import sys
 import hashlib
 import json
 from pathlib import Path
@@ -16,6 +18,8 @@ import spirv_interface_test as interface
 import vk_geometry_probe_test as probe
 import vk_geometry_passthrough_probe_test as portable_probe
 import geometry_shader_fixture as original
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_cc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -34,7 +38,8 @@ def shader_adapter():
     start = source.index('enum { OP_ENTRY_POINT')
     enum = source[start:source.index('};', start) + 2]
     names = ['static void reflect_spirv(', 'const uint32_t *gfx_shader_spirv(',
-             'int gfx_shader_stage(', 'int gfx_shader_is_variant(', 'const GfxShaderGeometry *gfx_shader_geometry(',
+             'int gfx_shader_stage(', 'int gfx_shader_res_stage(', 'int gfx_shader_is_variant(',
+             'const GfxShaderGeometry *gfx_shader_geometry(',
              'int gfx_shader_resources(', 'uint32_t gfx_shader_inputs(',
              'uint32_t gfx_shader_outputs(', 'const uint8_t *gfx_shader_input_id(']
     return '\n'.join([struct, enum] + [interface.function(source, name) for name in names])
@@ -78,7 +83,8 @@ def pipeline_source():
     prefix += '''
 static void vertex_input(const VkPipeState *s,VtxInput *v) { (void)s;(void)v;abort(); }
 static uint32_t vs_outs(const GfxShader *v,const GfxShader *f,GfxShaderIo io[32]) {(void)v;(void)f;(void)io;abort();}
-// gfx_spirv_final's optional rewrites (light-quad fold, screen UV, FMZ, HDR shoulder, NaN guard, dump, override) are off
+// gfx_spirv_final's optional rewrites (light-quad fold, screen UV, FMZ, HDR shoulder, NaN guard, precise fma, dump,
+// override) are off
 // here: this fixture checks the geometry-chain module path only.
 static uint32_t *lq_fold(const GfxShader *src,const uint32_t *w,uint64_t words,uint64_t *out_n) {(void)src;(void)w;(void)words;(void)out_n;return NULL;}
 VkPipelineCreateFlags vk_pipeline_capture_flags(void) {return 0;}
@@ -92,6 +98,8 @@ uint32_t *spirv_screen_uv(const uint32_t *w,uint64_t n,uint64_t *out_n);
 uint32_t *spirv_fmz(const uint32_t *w,uint64_t n,int vertex_only,uint64_t *out_n,unsigned *nm,unsigned *nf) {(void)w;(void)n;(void)vertex_only;(void)out_n;(void)nm;(void)nf;return NULL;}
 static uint32_t *hdr_shoulder(const GfxShader *src,const uint32_t *w,uint64_t words,uint64_t *out_n) {(void)src;(void)w;(void)words;(void)out_n;return NULL;}
 static uint32_t *nan_guard(const GfxShader *src,const uint32_t *w,uint64_t words,uint64_t *out_n) {(void)src;(void)w;(void)words;(void)out_n;return NULL;}
+static uint32_t *precise_fma(const uint32_t *w,uint64_t words,uint64_t *out_n) {(void)w;(void)words;(void)out_n;return NULL;}
+int gfx_shader_is_gs_fallback(const GfxShader *s) {(void)s;return 0;}
 static void spv_dump(const uint32_t *w,uint64_t words,const GfxShader *src) {(void)w;(void)words;(void)src;}
 static uint32_t *spv_override(const uint32_t *w,uint64_t words,uint64_t *out_n) {(void)w;(void)words;(void)out_n;return NULL;}
 '''
@@ -353,7 +361,7 @@ def main():
     exe = args.out / 'pipeline.exe'
     run([args.cc, '-std=gnu11', f'-O{args.opt}', '-ffunction-sections', '-fdata-sections',
          '-I', ROOT / 'runtime', '-I', args.deps / 'include', '-I', args.deps / 'include/vma',
-         generated, '-Wl,--gc-sections,--exclude-all-symbols', '-o', exe], args.out / 'compile.log')
+         generated, *host_cc.GC_SECTIONS_NO_EXPORTS, '-o', exe], args.out / 'compile.log')
     output = run([exe.resolve(), args.out.resolve()], args.out / 'test.log')
     legacy = (args.out / 'legacy-key.bin').read_bytes()
     # Frozen from d9fe9f7's actual VkPipeState/KeyRec/rec_fill on the 64-bit ABI,

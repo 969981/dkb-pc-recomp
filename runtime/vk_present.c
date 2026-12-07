@@ -309,6 +309,7 @@ int vk_present_hdr10(void) { return __atomic_load_n(&g_sc_hdr, __ATOMIC_ACQUIRE)
 // on the window thread, and the driver does not report the swapchain as out of date.
 static int create_swapchain(void) {
     gfx_window_take_dirty();
+    vk_sidecar_invalidate();
     if (g_headless) {
         int b = build_offscreen();
         if (!b) gfx_window_mark_dirty();   // a failed build keeps g_sc_n at 0: mark for retry, as the window branch does

@@ -8,12 +8,15 @@ A last process checks vk_spec_helpers_for, the count without DKB_REPLAY_HELPERS,
 processors.
 Use --source-root on another checkout to run the same cases against its vk_spec.c.
 """
+import sys
 import argparse
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_cc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
@@ -37,8 +40,8 @@ def main():
     ap.add_argument('--source-root', type=Path, default=ROOT)
     args = ap.parse_args()
     runtime = args.source_root / 'runtime'
-    platform = 'win32.c' if os.name == 'nt' else 'linux.c'
-    libraries = ['-lbcrypt', '-lpdh', '-lpsapi', '-lrstrtmgr', '-lshell32', '-lwinmm'] if os.name == 'nt' else ['-ldl', '-pthread']
+    platform = host_cc.PLATFORM_SOURCE
+    libraries = host_cc.PLATFORM_LIBS
     include = args.deps / 'include'
     with tempfile.TemporaryDirectory(prefix='dkb-vk-spec-') as tmp:
         for opt in ('-O0', '-O2'):
@@ -47,7 +50,7 @@ def main():
                             '-I', str(runtime), '-I', str(include), '-I', str(include / 'vma'),
                             str(ROOT / 'tests/vk_spec_handoff_test.c'), str(runtime / 'vk_spec.c'),
                             str(runtime / 'platform' / platform), str(runtime / 'platform/common.c'),
-                            '-Wl,--gc-sections', *libraries, '-o', str(exe)], check=True)
+                            *host_cc.GC_SECTIONS, *libraries, '-o', str(exe)], check=True)
             for case in CASES:
                 subprocess.run([str(exe), *case], check=True, timeout=120)
             subprocess.run([str(exe), 'counts'], check=True, timeout=120)

@@ -57,8 +57,10 @@ static int pad_east_a;               // ... and labels its east face button A (N
 static int pad_layout = -1;          // PAD_LAYOUT_* in effect for the open gamepad, -1 to pick again; live (cfg_version)
 static unsigned pad_layout_seen;
 static volatile int32_t pad_layout_shown = -1;   // pad_layout for the menu (any thread), -1 without a gamepad
-static SDL_JoystickID sensor_pad;    // the gamepad whose sensors the motion thread set up, 0 none
+static SDL_JoystickID sensor_pad;    // player 1's gamepad whose sensors the motion thread set up, 0 none
 static int sensor_ok;                // ... and it has both sensors, enabled
+static SDL_JoystickID sensor_pad2;   // player 2's gamepad (co-op), 0 none; feeds motion_global2()
+static int sensor_ok2;               // ... and it has both sensors, enabled
 static int motion_thread;            // 0 not started, 1 running, -1 off (DKB_MOTION=0, no SDL)
 static char calib_pad_name[128];     // the controller the gyro bias belongs to; empty when there is none
 // Steam Input (from TotK Recomp's input.c, patch by St5sz2Jk, upstream issue #1282; ours is #551): a game Steam starts
@@ -67,11 +69,15 @@ static char calib_pad_name[128];     // the controller the gyro bias belongs to;
 // DualSense under Steam Input gives no gyro. steam_reveal keeps the list here and clears the hint: buttons and sticks
 // still come from the virtual pad (gamepad_ids leaves the listed devices out while another gamepad is there, so
 // Steam's remapping holds and nothing is read twice), and only the sensors come from the real controller (motion_source).
-enum { STEAM_HIDDEN_MAX = 64 };
+// Steam hands over one pair per controller type it knows; a recent client sends more than 64, so the list arrived full
+// and a real controller could be hidden yet absent from it (a DualSense Edge was: #670). 512 pairs is 2 KB.
+enum { STEAM_HIDDEN_MAX = 512 };
 static uint16_t steam_hidden[STEAM_HIDDEN_MAX][2];   // vendor, product
 static int steam_hidden_n;
-static SDL_Gamepad *motion_extra;    // the hidden controller opened for its sensors only, NULL none
+static SDL_Gamepad *motion_extra;    // player 1: the hidden controller opened for its sensors only, NULL none
+static SDL_Gamepad *motion_extra2;   // player 2: the same for her gamepad, NULL none
 static uint64_t next_motion_scan;
+static uint64_t next_motion_scan2;
 
 // SDL buttons of the gamepad inputs (input_map.h PAD_*), by position; PAD_ZL and PAD_ZR are the triggers (axes).
 static const SDL_GamepadButton pad_sdl[PAD_COUNT] = {
@@ -733,6 +739,12 @@ static void pad2_release(void) {
     SDL_RumbleGamepad(pad2, 0, 0, 0);
     SDL_CloseGamepad(pad2);
     pad2 = NULL;
+    // Her sensors go with her gamepad: a reassigned pad2 (another controller, or none) is a different source, so the
+    // fusion starts over from its first reading instead of carrying the old angle over.
+    if (motion_extra2) { SDL_CloseGamepad(motion_extra2); motion_extra2 = NULL; }
+    sensor_pad2 = 0;
+    sensor_ok2 = 0;
+    motion_restart(motion_global2());
     pad2_next_scan = 0;
     rt_log("input: player 2 gamepad released");
 }
@@ -1267,7 +1279,7 @@ static void pad2_scan(void) {
     pad2_next_scan = now + RESCAN_MS;
     if (want == current || !pad2) return;
     pad2_east_a = SDL_GetGamepadButtonLabel(pad2, SDL_GAMEPAD_BUTTON_EAST) == SDL_GAMEPAD_BUTTON_LABEL_A;
-    rt_log("input: player 2 gamepad \"%s\" (ID %u; player 1 is ID %u, its rumble goes to it, motion follows player 1)",
+    rt_log("input: player 2 gamepad \"%s\" (ID %u; player 1 is ID %u, its rumble goes to it, her motion comes from it)",
            SDL_GetGamepadName(pad2), (unsigned)SDL_GetGamepadID(pad2), (unsigned)p1);
 }
 
@@ -1609,24 +1621,116 @@ static SDL_Gamepad *motion_source(void) {
         next_motion_scan = plat_now_ns() / 1000000u + RESCAN_MS;
         int n = 0;
         SDL_JoystickID *ids = SDL_GetGamepads(&n), skip = pad_on ? SDL_GetGamepadID(pad) : 0;
-        for (int i = 0; ids && i < n && !motion_extra; i++) {
-            int seen = 0;
-            for (int r = 0; r < 8; r++) seen |= rejected[r] == ids[i];
-            if (ids[i] == skip || seen || !steam_hidden_id(ids[i])) continue;
-            SDL_Gamepad *g = SDL_OpenGamepad(ids[i]);
-            if (g && has_motion(g)) {
-                motion_extra = g;
-                rt_log("input: motion from \"%s\" (%04x:%04x), the controller behind Steam Input's virtual gamepad",
-                       SDL_GetGamepadName(g), SDL_GetGamepadVendor(g), SDL_GetGamepadProduct(g));
-            } else {
-                if (g) SDL_CloseGamepad(g);
-                memmove(rejected + 1, rejected, sizeof rejected - sizeof rejected[0]);
-                rejected[0] = ids[i];
+        // Player 2's motion-only pad is off limits: she reads it, and a rescan after a Bluetooth hiccup would otherwise
+        // take it and leave both players fed from her controller.
+        SDL_JoystickID skip2 = motion_extra2 ? SDL_GetGamepadID(motion_extra2) : 0;
+        // His virtual pad reports the vendor and product of the controller behind it: prefer the candidate with those ids,
+        // then any other hidden pad with both sensors. Hers is skipped when it is a different model (same model: no way
+        // to tell them apart, first come first served), or a rescan would take her controller and player 2 would lose
+        // motion; motion_source2 skips his in the same way.
+        uint16_t want_v = pad_on ? SDL_GetGamepadVendor(pad) : 0, want_p = pad_on ? SDL_GetGamepadProduct(pad) : 0;
+        int pad2_open = pad2 && SDL_GamepadConnected(pad2);
+        uint16_t pad2_v = pad2_open ? SDL_GetGamepadVendor(pad2) : 0;
+        uint16_t pad2_p = pad2_open ? SDL_GetGamepadProduct(pad2) : 0;
+        int pad2_differs = pad2_open && (pad2_v != want_v || pad2_p != want_p);
+        for (int pass = 0; pass < 2 && !motion_extra; pass++) {
+            for (int i = 0; ids && i < n && !motion_extra; i++) {
+                int seen = 0;
+                for (int r = 0; r < 8; r++) seen |= rejected[r] == ids[i];
+                if (ids[i] == skip || ids[i] == skip2 || seen || !steam_hidden_id(ids[i])) continue;
+                uint16_t v = 0, p = 0;
+                raw_ids(ids[i], &v, &p);
+                if (pad2_differs && v == pad2_v && p == pad2_p) continue;
+                if (pass == 0 && (v != want_v || p != want_p)) continue;
+                SDL_Gamepad *g = SDL_OpenGamepad(ids[i]);
+                if (g && has_motion(g)) {
+                    motion_extra = g;
+                    rt_log("input: motion from \"%s\" (%04x:%04x), the controller behind Steam Input's virtual gamepad",
+                           SDL_GetGamepadName(g), v, p);
+                } else {
+                    if (g) SDL_CloseGamepad(g);
+                    memmove(rejected + 1, rejected, sizeof rejected - sizeof rejected[0]);
+                    rejected[0] = ids[i];
+                }
             }
         }
         SDL_free(ids);
     }
     return motion_extra ? motion_extra : pad_on ? pad : NULL;
+}
+
+// Under lock: player 2's sensors (Pauline in co-op), NULL without a second gamepad playing. The same shape as
+// motion_source: her pad when it has a gyro and Steam hid nothing, otherwise the controller Steam hid that has both.
+// Her fusion is never calibrated (only the player 1 gamepad's gyro bias is measured and saved).
+static SDL_Gamepad *motion_source2(void) {
+    static SDL_JoystickID rejected2[8];
+    // One controller feeds one player. If her motion-only pad became someone's gamepad, or player 1's motion source,
+    // drop it here: SDL's open is reference-counted, so both players would read the same sensors.
+    if (motion_extra2 && (motion_extra2 == pad || motion_extra2 == motion_extra || !SDL_GamepadConnected(motion_extra2))) {
+        rt_log("input: \"%s\" (player 2 motion only) released", SDL_GetGamepadName(motion_extra2));
+        SDL_CloseGamepad(motion_extra2);
+        motion_extra2 = NULL;
+    }
+    // A co-op pad stays open after DisconnectNpad(1) (nothing calls input_poll2 while allowed2 is 0, so pad2_release
+    // does not run), but her fusion must not keep running at 250 Hz once co-op is turned off. A pad opened for her sensors is ours to close.
+    int pad2_on = pad2 && SDL_GamepadConnected(pad2) && cfg_bool("DKB_COOP");
+    if (!pad2_on) {   // no second player: nothing reads her fusion, so no pad is opened for it
+        if (motion_extra2) {
+            rt_log("input: \"%s\" (player 2 motion only) released: no co-op gamepad",
+                   SDL_GetGamepadName(motion_extra2));
+            SDL_CloseGamepad(motion_extra2);
+            motion_extra2 = NULL;
+            sensor_pad2 = 0;
+            sensor_ok2 = 0;
+        }
+        return NULL;
+    }
+    if (has_motion(pad2) && !(steam_hidden_n && steam_virtual(pad2))) {
+        if (motion_extra2) { SDL_CloseGamepad(motion_extra2); motion_extra2 = NULL; }
+        return pad2;
+    }
+    if (!motion_extra2 && steam_hidden_n && plat_now_ns() / 1000000u >= next_motion_scan2) {
+        next_motion_scan2 = plat_now_ns() / 1000000u + RESCAN_MS;
+        int n = 0;
+        SDL_JoystickID *ids = SDL_GetGamepads(&n);
+        SDL_JoystickID skip2 = SDL_GetGamepadID(pad2);
+        SDL_JoystickID skip1 = motion_extra ? SDL_GetGamepadID(motion_extra) : 0;
+        SDL_JoystickID skip1pad = pad && SDL_GamepadConnected(pad) ? SDL_GetGamepadID(pad) : 0;
+        // Her virtual pad reports the vendor and product of the controller behind it, so the candidate with those ids is
+        // her controller and not player 1's. Prefer it; only then take any other hidden pad with both sensors.
+        uint16_t want_v = SDL_GetGamepadVendor(pad2), want_p = SDL_GetGamepadProduct(pad2);
+        // Player 1's controller, when it is a different model. For up to RESCAN_MS after his motion-only pad drops (a
+        // Bluetooth hiccup) motion_extra is NULL. If her scan fired in that window it would take his controller, and
+        // motion_source would then skip it as hers: he loses motion so she can read his sensors.
+        int pad_open = pad && SDL_GamepadConnected(pad);
+        uint16_t pad_v = pad_open ? SDL_GetGamepadVendor(pad) : 0;
+        uint16_t pad_p = pad_open ? SDL_GetGamepadProduct(pad) : 0;
+        // Same model: no way to tell them apart, first come first served.
+        int pad_differs = pad_open && (pad_v != want_v || pad_p != want_p);
+        for (int pass = 0; pass < 2 && !motion_extra2; pass++) {
+            for (int i = 0; ids && i < n && !motion_extra2; i++) {
+                int seen = 0;
+                for (int r = 0; r < 8; r++) seen |= rejected2[r] == ids[i];
+                if (ids[i] == skip2 || ids[i] == skip1 || ids[i] == skip1pad || seen || !steam_hidden_id(ids[i])) continue;
+                uint16_t v = 0, p = 0;
+                raw_ids(ids[i], &v, &p);
+                if (pad_differs && v == pad_v && p == pad_p) continue;
+                if (pass == 0 && (v != want_v || p != want_p)) continue;
+                SDL_Gamepad *g = SDL_OpenGamepad(ids[i]);
+                if (g && has_motion(g)) {
+                    motion_extra2 = g;
+                    rt_log("input: player 2 motion from \"%s\" (%04x:%04x), the controller behind Steam Input's "
+                           "virtual gamepad", SDL_GetGamepadName(g), v, p);
+                } else {
+                    if (g) SDL_CloseGamepad(g);
+                    memmove(rejected2 + 1, rejected2, sizeof rejected2 - sizeof rejected2[0]);
+                    rejected2[0] = ids[i];
+                }
+            }
+        }
+        SDL_free(ids);
+    }
+    return motion_extra2 ? motion_extra2 : pad2;
 }
 
 // Under lock: (re)enable the sensors when the motion source changed; 1 if it has both and they are on.
@@ -1671,20 +1775,52 @@ static void motion_main(void *arg) {
     (void)arg;
     for (;;) {
         plat_wait_ns(4000000);
-        float a[3], g[3];
-        int have = 0;
+        float a[3], g[3], a2[3], g2[3];
+        int have = 0, have2 = 0;
         plat_mutex_lock(&lock);
         SDL_Gamepad *src = motion_source();
+        // In co-op the second gamepad drives Pauline (npad No.2, which asks for its own six-axis handle). Her samples go
+        // into her own fusion: sharing player 1's would make her aim follow DK's controller.
+        SDL_Gamepad *src2 = motion_source2();
+        if (src || src2) SDL_UpdateGamepads();
         if (src) {
-            SDL_UpdateGamepads();
             have = !pad_dropped && sensors_ready(src) && SDL_GetGamepadSensorData(src, SDL_SENSOR_ACCEL, a, 3) &&
                    SDL_GetGamepadSensorData(src, SDL_SENSOR_GYRO, g, 3);
         }
+        if (src2) {
+            if (SDL_GetGamepadID(src2) != sensor_pad2) {
+                sensor_pad2 = SDL_GetGamepadID(src2);
+                SDL_SetEventEnabled(SDL_EVENT_GAMEPAD_SENSOR_UPDATE, false);   // nothing drains the queue (sensors_ready)
+                sensor_ok2 = has_motion(src2) &&
+                             SDL_SetGamepadSensorEnabled(src2, SDL_SENSOR_GYRO, true) &&
+                             SDL_SetGamepadSensorEnabled(src2, SDL_SENSOR_ACCEL, true);
+                motion_restart(motion_global2());   // another source: her orientation starts from its first reading
+                if (sensor_ok2)
+                    rt_log("input: player 2 motion sensors on (gyro %.0f Hz, accelerometer %.0f Hz)",
+                           (double)SDL_GetGamepadSensorDataRate(src2, SDL_SENSOR_GYRO),
+                           (double)SDL_GetGamepadSensorDataRate(src2, SDL_SENSOR_ACCEL));
+                else if (has_motion(src2))
+                    rt_log("input: \"%s\" (player 2) has a gyro and an accelerometer but SDL could not turn them on (%s): "
+                           "her six-axis sensor reads a controller at rest", SDL_GetGamepadName(src2), SDL_GetError());
+                else
+                    rt_log("input: \"%s\" (player 2) has no gyro and accelerometer: her six-axis sensor reads a "
+                           "controller at rest", SDL_GetGamepadName(src2));
+            }
+            have2 = !pad2_bg_latch && sensor_ok2 && SDL_GetGamepadSensorData(src2, SDL_SENSOR_ACCEL, a2, 3) &&
+                    SDL_GetGamepadSensorData(src2, SDL_SENSOR_GYRO, g2, 3);
+        }
         plat_mutex_unlock(&lock);
-        if (!have || !input_motion_enabled()) continue;
-        double acc[3], gyro[3];
-        input_motion_axes(a, g, acc, gyro);
-        motion_feed(motion_global(), acc, gyro, kern_now_ns());
+        if (!input_motion_enabled()) continue;
+        if (have) {
+            double acc[3], gyro[3];
+            input_motion_axes(a, g, acc, gyro);
+            motion_feed(motion_global(), acc, gyro, kern_now_ns());
+        }
+        if (have2) {
+            double acc2[3], gyro2[3];
+            input_motion_axes(a2, g2, acc2, gyro2);
+            motion_feed(motion_global2(), acc2, gyro2, kern_now_ns());
+        }
     }
 }
 

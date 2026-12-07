@@ -6,11 +6,14 @@ Check fractional timing, controller outputs, register preservation and memory bo
 import argparse
 from pathlib import Path
 import subprocess
+import platform
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT/'recomp'))
 from lifter import Lifter
+# -march as tools/build_game.py sets it on x86-64; AArch64 needs none (vector extensions and fma are baseline).
+X86_MARCH = ['-march=x86-64-v3'] if platform.machine().lower() in ('amd64', 'x86_64') else []
 
 
 def main():
@@ -54,7 +57,7 @@ def main():
     assert offsets[0] + 8 not in offsets
     original = lifter.lift(0xb9404281, 0x70001ead2c)
     bodies.append('void original_interval(Cpu *c) {\n'+original.code+'\n}')
-    source = '#include "cpu.h"\n#include <math.h>\n#include <stdio.h>\n'+'\n'.join(bodies)
+    source = '#include "cpu.h"\n#include "simd.h"\n#include <math.h>\n#include <stdio.h>\n'+'\n'.join(bodies)
     source += r'''
 int main(void) {
     unsigned errors=0, cases=0;
@@ -101,7 +104,7 @@ int main(void) {
     path.write_text(source)
     for opt in ('-O0', '-O2'):
         exe = args.out/('timing'+opt[1:]+('.exe' if sys.platform == 'win32' else ''))
-        subprocess.run([args.cc, opt, '-march=x86-64-v3', '-fno-strict-aliasing',
+        subprocess.run([args.cc, opt, *X86_MARCH, '-fno-strict-aliasing',
                         '-I', str(ROOT/'runtime'), str(path), '-o', str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 

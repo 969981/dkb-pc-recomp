@@ -126,6 +126,7 @@ void vk_caps_init(VkCtx *c) {
     uint32_t geometry_told = vk_caps.sg_pin_stages & VK_SHADER_STAGE_GEOMETRY_BIT ? want : sg.subgroupSize;
     gfx_shader_set_geometry_host(geometry_told);
     gfx_spirv_set_lq_fold_platform(c->props.vendorID == 0x10de);   // the light-quad fold is for NVIDIA (gfx_spirv.c)
+    gfx_spirv_set_precise_fma_platform(vk_caps.moltenvk);   // precise multiplies and adds as fma (gfx_spirv.c)
     if (gather) rt_log("vk caps: gather coordinates biased for %u sub-texel bits (DKB_GATHER_BIAS)", gather);
 
     char dv[32];

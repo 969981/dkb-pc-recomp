@@ -8,11 +8,14 @@ import argparse
 import re
 from pathlib import Path
 import subprocess
+import platform
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'recomp'))
 from lifter import Lifter
+# -march as tools/build_game.py sets it on x86-64; AArch64 needs none (vector extensions and fma are baseline).
+X86_MARCH = ['-march=x86-64-v3'] if platform.machine().lower() in ('amd64', 'x86_64') else []
 
 
 def check_mouse_calls(table, patch_set='mousecamera', slots=range(0x200, 0x250, 0x10)):
@@ -64,7 +67,7 @@ def main():
     assert len(bodies) == 4
     check_mouse_calls(args.table)
     check_mouse_calls(args.table, 'mapstate', (0x290, 0x2a0))
-    source = '#include "cpu.h"\n#include <math.h>\n#include <stdio.h>\n' + '\n'.join(bodies)
+    source = '#include "cpu.h"\n#include "simd.h"\n#include <math.h>\n#include <stdio.h>\n' + '\n'.join(bodies)
     source += '\nvoid (*patches[])(Cpu*,void*) = {' + ','.join(f'patch{i}' for i in range(len(bodies))) + '};\n'
     source += r'''
 int main(void) {
@@ -118,7 +121,7 @@ int main(void) {
     src.write_text(source)
     for opt in ('-O0', '-O2'):
         exe = args.out / ('projection' + opt[1:] + ('.exe' if sys.platform == 'win32' else ''))
-        subprocess.run([args.cc, opt, '-march=x86-64-v3', '-fno-strict-aliasing',
+        subprocess.run([args.cc, opt, *X86_MARCH, '-fno-strict-aliasing',
                         '-I', str(ROOT / 'runtime'), str(src), '-o', str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
 

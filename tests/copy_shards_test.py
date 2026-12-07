@@ -1,9 +1,12 @@
 """Multithreaded stress test for sharded command-copy maps (DKB_COPY_SHARDS) in runtime/nvn_api_cmd.c."""
+import sys
 import argparse
 import os
 from pathlib import Path
 import shutil
 import subprocess
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_cc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,7 +26,7 @@ def main():
                         '-I', str(ROOT / 'runtime'),
                         str(ROOT / 'tests' / 'copy_shards.c'),
                         str(ROOT / 'runtime' / 'nvn_api_cmd.c'),
-                        '-Wl,--gc-sections', *([] if os.name == 'nt' else ['-pthread']),
+                        *host_cc.GC_SECTIONS, *([] if os.name == 'nt' else ['-pthread']),
                         '-o', str(exe)], check=True)
         for mode in ('1', '0'):
             env = dict(os.environ, DKB_COPY_SHARDS=mode)

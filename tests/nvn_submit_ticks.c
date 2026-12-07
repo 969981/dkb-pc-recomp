@@ -35,6 +35,18 @@ static void state_reset(VkExec *ex) { memset(ex,0,sizeof *ex); }
 void vk_dump_init(void) {}
 void vk_exec_pass_end(VkExec *ex) { ex->in_pass=0; }
 static void par_flush(VkExec *ex) { (void)ex; }
+// Pre-tonemap DLSS: never armed here, so record_impl takes the plain walk.
+static struct { int armed; } pre_pt_plan __attribute__((unused));
+void vk_exec_draw_fallback_dof2(VkExec *ex) { (void)ex; abort(); }
+static void pre_dlss_reset(void) {}
+// DKB_FENCE_EARLY: never armed, so no split submission, tail or effect exists here.
+volatile int vk_fe_tail, vk_fe_collect;
+uint64_t vk_fe_first;
+void vk_fe_effect(void (*fn)(void *), void *arg) { (void)fn; (void)arg; abort(); }
+void vk_sync_fe_last(uint64_t v[2]) { v[0] = v[1] = 0; }
+void vk_usnap_refence(uint64_t f) { (void)f; abort(); }
+void vk_exec_draw_new_cb(VkExec *ex) { (void)ex; }
+static void pre_dlss_scan(const VkExec *ex, const uint64_t *handles, int n) { (void)ex; (void)handles; (void)n; }
 // No pass end is held back (DKB_PAR_DEFER off): nothing to settle, and no slice contexts wait for their merge.
 static void par_settle_all(VkExec *ex) { (void)ex; }
 static int par_no_defer __attribute__((unused)), par_unmerged, par_nworkers;

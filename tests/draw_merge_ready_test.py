@@ -59,6 +59,7 @@ struct GfxShader {
 
 const uint8_t *gfx_shader_input_id(const GfxShader *s) { return s->iid; }
 int gfx_shader_is_variant(const GfxShader *s) { return s && s->is_var; }
+int gfx_shader_is_gs_fallback(const GfxShader *s) { (void)s; return 0; }
 const GfxShader *gfx_shader_instance_c4(const GfxShader *s) { return s ? s->inst_c4 : NULL; }
 
 static struct { int on; } A;

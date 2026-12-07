@@ -503,7 +503,7 @@ class CandidateTest(unittest.TestCase):
         shader_project = args.ryu_src / 'src/Ryujinx.Graphics.Shader/Ryujinx.Graphics.Shader.csproj'
         source = ROOT / 'tests/storage_candidates_resource_probe.cs'
         project.write_text('<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType>'
-                           '<TargetFramework>net10.0</TargetFramework><EnableDefaultCompileItems>false</EnableDefaultCompileItems>'
+                           '<TargetFramework>net10.0</TargetFramework><RollForward>Major</RollForward><EnableDefaultCompileItems>false</EnableDefaultCompileItems>'
                            '</PropertyGroup><ItemGroup><Compile Include="' + escape(str(source)) + '" />'
                            '<ProjectReference Include="' + escape(str(shader_project)) + '" /></ItemGroup></Project>')
         run = subprocess.run([str(args.dotnet), 'build', str(project), '-c', 'Release', '--disable-build-servers',

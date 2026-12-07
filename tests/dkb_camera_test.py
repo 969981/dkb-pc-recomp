@@ -2,11 +2,14 @@
 
 Usage: python tests/dkb_camera_test.py --cc /path/to/clang
 """
+import sys
 import argparse
 import os
 from pathlib import Path
 import shutil
 import subprocess
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_cc  # noqa: E402
 
 src = Path(__file__).resolve().parents[1]
 ap = argparse.ArgumentParser(description=__doc__)
@@ -126,7 +129,7 @@ for name, sources in [
 ]:
     exe = out/(name+suffix)
     subprocess.run([args.cc, '-O2', '-fno-strict-aliasing', '-ffunction-sections', '-fdata-sections',
-                    '-fuse-ld=lld', '-Wl,--gc-sections',
+                    '-fuse-ld=lld', *host_cc.GC_SECTIONS,
                     *(['-Wl,--exclude-all-symbols'] if os.name == 'nt' else []),
                     *(['-pthread'] if os.name != 'nt' else []),
                     '-I', str(src/'runtime'), *[str(p) for p in sources], '-o', str(exe)], check=True)

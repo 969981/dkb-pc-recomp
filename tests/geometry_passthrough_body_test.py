@@ -6,6 +6,7 @@ existing full-TU cache fixture unchanged, with its disclosed fail-loud providers
 This does not implement passthrough linkage or GPU memory, and it checks only that a
 single ViewportMask write translates, not how the primitive is culled.
 """
+import sys
 import argparse
 import hashlib
 import importlib.util
@@ -19,6 +20,8 @@ import unittest
 import geometry_shader_fixture as geometry
 import geometry_passthrough_fixture as portable
 from xlate_geometry_test import GeometrySpirv
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_cc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCATION = 6
@@ -225,11 +228,11 @@ class BodyInputs(unittest.TestCase):
         path.write_text('#define FIXTURE_GEOMETRY 1\n' + source, encoding='utf-8')
         cls.runtime = args.out / ('runtime-fixture.exe' if os.name == 'nt' else 'runtime-fixture')
         runtime = ROOT / 'runtime'
-        platform = 'win32.c' if os.name == 'nt' else 'linux.c'
-        libraries = ['-lbcrypt', '-lpdh', '-lpsapi', '-lrstrtmgr', '-lshell32', '-lwinmm'] if os.name == 'nt' else ['-ldl', '-pthread']
+        platform = host_cc.PLATFORM_SOURCE
+        libraries = host_cc.PLATFORM_LIBS
         command = [str(args.cc), '-std=gnu11', '-O2', '-ffunction-sections', '-fdata-sections', '-I', str(runtime),
-                   str(path), str(runtime / 'sha256.c'), str(runtime / 'spirv_instance_c4.c'), str(runtime / 'boot_progress.c'), str(runtime / 'platform' / platform),
-                   str(runtime / 'platform/common.c'), '-Wl,--gc-sections', *libraries, '-o', str(cls.runtime)]
+                   str(path), str(runtime / 'sha256.c'), str(runtime / 'spirv_instance_c4.c'), str(runtime / 'spirv_gs_fallback.c'), str(runtime / 'boot_progress.c'), str(runtime / 'platform' / platform),
+                   str(runtime / 'platform/common.c'), *host_cc.GC_SECTIONS, *libraries, '-o', str(cls.runtime)]
         run = subprocess.run(command, capture_output=True, text=True, timeout=90)
         (args.out / 'runtime-compile.log').write_text(run.stdout + run.stderr, encoding='utf-8')
         if run.returncode:

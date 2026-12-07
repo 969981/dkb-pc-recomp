@@ -148,6 +148,10 @@ def dev_commit(root):
 
 def dev_layout_posix(root):
     clang, ninja = shutil.which('clang'), shutil.which('ninja')
+    # macOS: Homebrew's LLVM, as tools/build_game.py picks it; Apple's clang carries no llvm-ar.
+    brew_clang = Path('/opt/homebrew/opt/llvm/bin/clang')
+    if sys.platform == 'darwin' and brew_clang.is_file():
+        clang = str(brew_clang)
     semver = (root / 'VERSION').read_text(encoding='utf-8').strip()
     return Layout(
         root=root, dev=True, release=f'{semver}-dev+{dev_commit(root) or "unknown"}',

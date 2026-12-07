@@ -2,11 +2,14 @@
 
 Usage: python tests/nvn_push_constants_test.py [--cc /path/to/clang]
 """
+import sys
 import argparse
 import os
 from pathlib import Path
 import shutil
 import subprocess
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_cc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -23,7 +26,7 @@ def main():
     subprocess.run([args.cc, '-O2', '-Wall', '-fno-strict-aliasing', '-ffunction-sections', '-fdata-sections',
                     '-I', str(ROOT / 'runtime'), str(ROOT / 'tests' / 'nvn_push_constants.c'),
                     str(ROOT / 'runtime' / 'nvn_api_cmd.c'), str(ROOT / 'runtime' / 'nvn_api_nvn2.c'),
-                    '-Wl,--gc-sections', '-o', str(exe)], check=True)
+                    *host_cc.GC_SECTIONS, '-o', str(exe)], check=True)
     return subprocess.run([str(exe)]).returncode
 
 

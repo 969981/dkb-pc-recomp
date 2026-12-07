@@ -1,9 +1,9 @@
 """Which steps run, in what order, and the bookkeeping around them: fresh install, resume and update are one rule.
 
 Each step has a key: a fingerprint of everything its output depends on, computed before anything runs (a step's key
-includes the keys of the steps it reads from, so a change upstream reaches every step below it). A step is skipped
-when totk-install.json records it with the same key and its output still matches the record (Step.current, cheap).
-Otherwise it runs. A transient step (its output lives in the temp folder and only the next step reads it) runs only
+includes the keys of the steps it reads from, so a change upstream reaches every step below it). An enabled step is
+skipped when totk-install.json records it with the same key and its output still matches the record (Step.current,
+cheap); a disabled step remains visible in the plan as skipped. Otherwise it runs. A transient step (its output lives in the temp folder and only the next step reads it) runs only
 when the next step runs. `always` steps (check, cleanup) run every time.
 
 Update mode is the same rule with a newer release: the extraction's key depends only on the expected hashes, so a
@@ -35,6 +35,14 @@ class Step:
     id = ''
     transient = False
     always = False
+
+    def enabled(self, ctx):
+        """Whether this step is part of the current run. Disabled steps remain visible as skipped."""
+        return True
+
+    def on_skip(self, ctx, reason):
+        """Optional side effect for a skipped step, such as an informational log entry."""
+        pass
 
     def key(self, ctx):
         """Fingerprint of the step's inputs; may read ctx.keys of earlier steps."""
@@ -79,11 +87,13 @@ class Context:
                 self.keys[s.id] = s.key(self)
         for s in self.steps:
             rec = self.record(s.id)
-            if s.always or s.id in forced:
-                self.runs[s.id] = True
+            if not s.enabled(self):
+                self.runs[s.id], self.reasons[s.id] = False, 'disabled'
+            elif s.always or s.id in forced:
+                self.runs[s.id], self.reasons[s.id] = True, ''
             else:
                 self.runs[s.id] = not (rec and rec.get('key') == self.keys[s.id] and s.current(self, rec))
-            self.reasons[s.id] = '' if self.runs[s.id] else 'current'
+                self.reasons[s.id] = '' if self.runs[s.id] else 'current'
         for i in range(len(self.steps) - 2, -1, -1):
             s, after = self.steps[i], self.steps[i + 1]
             if s.transient and self.runs[s.id] and not self.runs[after.id]:
@@ -124,7 +134,9 @@ def run_steps(steps, ctx):
                  skip={s.id: ctx.reasons[s.id] for s in steps if not ctx.runs[s.id]})
         for s in steps:
             if not ctx.runs[s.id]:
-                rep.step(s.id, 'skipped', reason=ctx.reasons[s.id])
+                reason = ctx.reasons[s.id]
+                rep.step(s.id, 'skipped', reason=reason)
+                s.on_skip(ctx, reason)
                 continue
             current = s.id
             rep.step(s.id, 'started')

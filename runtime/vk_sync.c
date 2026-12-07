@@ -192,7 +192,9 @@ typedef struct { uint32_t pair, noted, prologue; uint64_t fence; PartNote note; 
 // of the first: the pass's targets (vk_exec.c vk_exec_pass_begin), or 0 for what runs outside passes (barriers,
 // dispatches, copies, clears). Every 600 frames the perf trace lists the costliest keys. Marks of a part that the
 // replay holds back (vk_sync_split_defer) may land in the next part's list; their time then goes to the wrong key.
-#define MK_Q 65536
+// The ring's size. Metal keeps a counter sample buffer to 32768 bytes, so on MoltenVK a larger pool makes it emulate
+// the timestamps on the CPU; 4096 queries still span several frames of passes.
+static uint32_t mk_q;
 static VkQueryPool mk_pool;
 static uint32_t mk_next;
 static int mk_on = -1;
@@ -204,8 +206,9 @@ void vk_sync_mark(VkCommandBuffer cb, uint64_t key) {
     if (note_in_slice || ts_cur < 0) return;
     if (mk_on < 0) {
         mk_on = rt_knob("PASS_GPU", "0");
+        mk_q = vk_caps.moltenvk ? 4096 : 65536;
         VkQueryPoolCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO, .queryType = VK_QUERY_TYPE_TIMESTAMP,
-                                    .queryCount = MK_Q};
+                                    .queryCount = mk_q};
         if (mk_on && vkCreateQueryPool(vk_ctx()->device, &qi, NULL, &mk_pool) != VK_SUCCESS) mk_on = 0;
     }
     if (!mk_on) return;
@@ -215,7 +218,7 @@ void vk_sync_mark(VkCommandBuffer cb, uint64_t key) {
         if (!p) return;
         note.marks = p, note.mcap = cap;
     }
-    uint32_t q = mk_next++ % MK_Q;   // ponytail: a ring read within a few frames, no busy check
+    uint32_t q = mk_next++ % mk_q;   // ponytail: a ring read within a few frames, no busy check
     vkCmdResetQueryPool(cb, mk_pool, q, 1);
     vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, mk_pool, q);
     note.marks[note.nmarks++] = (PassMark){q, key};
@@ -478,6 +481,15 @@ WEAK int vk_exec_record(VkCommandBuffer cb, const uint64_t *handles, int n, uint
     return 0;
 }
 
+// DKB_FENCE_EARLY without vk_exec.c (probes): never splits.
+WEAK void vk_exec_fe_arm(int on) { (void)on; }
+WEAK int vk_exec_fe_stopped(void) { return 0; }
+WEAK int vk_exec_record_resume(VkCommandBuffer cb, const uint64_t *handles, int n, uint64_t fence, uint64_t submitted_ticks) {
+    (void)cb, (void)handles, (void)n, (void)fence, (void)submitted_ticks;
+    rt_fatal("vk: op replay is not linked");
+    return 0;
+}
+
 // How many 100 ms waits in a row may time out with the timeline standing still before the GPU counts as hung: 30 s, or
 // DKB_GPU_HANG_S seconds (0: never). Timeouts are counted, not wall time, so a suspended PC or a process stopped in a
 // debugger adds nothing.
@@ -499,6 +511,32 @@ static void gpu_hang(uint64_t want, uint64_t newest, unsigned waits) {
     vk_device_fault_report(VK_ERROR_DEVICE_LOST);
     rt_fatal("vk: the GPU stopped answering (no submission finished for %u s; DKB_GPU_HANG_S=0 turns this check off)",
              waits / 10);
+}
+
+// Waits for the GPU to reach value, in the completion thread's 100 ms steps, and ends the process with the same report
+// when the timeline does not move for DKB_GPU_HANG_S. For a thread that waits while it holds a lock a completion
+// callback may take (vk_memory.c fe_guard_check holds shadow_lock and gen_lock): there the completion thread can block
+// in that callback before it counts a stalled wait, so its own check would never fire.
+void vk_sync_wait_gpu(uint64_t value) {
+    VkCtx *c = vk_ctx();
+    const unsigned limit = hang_limit();
+    unsigned stalled = 0;
+    uint64_t last = 0;
+    for (;;) {
+        VkSemaphoreWaitInfo wi = {.sType = VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, .semaphoreCount = 1,
+                                  .pSemaphores = &c->timeline, .pValues = &value};
+        VkResult r = vkWaitSemaphores(c->device, &wi, 100000000ull);
+        if (r == VK_SUCCESS) return;
+        if (r != VK_TIMEOUT) {
+            vk_device_fault_report(r);
+            rt_fatal("vk: wait for value %llu failed (%d; device lost?)", (unsigned long long)value, (int)r);
+        }
+        uint64_t reached = 0;
+        vkGetSemaphoreCounterValue(c->device, c->timeline, &reached);
+        stalled = reached == last ? stalled + 1 : 0;   // waits in a row with the timeline at the same value
+        last = reached;
+        if (limit && stalled >= limit) gpu_hang(reached + 1, __atomic_load_n(&issued, __ATOMIC_ACQUIRE), stalled);
+    }
 }
 
 static void completion_main(void *arg) {
@@ -538,6 +576,9 @@ static void completion_main(void *arg) {
             plat_mutex_unlock(&st_lock);
             vk_mem_collect();
             plat_mutex_lock(&st_lock);
+            // A callback queued for a reached value meanwhile (vk_completion_add_early) runs before the value counts as
+            // done: from here to the store st_lock is held, and vk_completion_add_early runs its own once it is.
+            if (qn && queue[qhead].fence <= reached) continue;
             __atomic_store_n(&done, reached, __ATOMIC_RELEASE);
             plat_cond_broadcast(&cv_done);
         }
@@ -842,17 +883,10 @@ uint64_t vk_sync_reserve(void) {
     return v;
 }
 
-static uint64_t submit_record(VkSyncRecordFn record, void *context, uint64_t submitted_ticks, int guest) {
-    if (!record) rt_fatal("vk: submission without a recorder");
-    // The replay runs above the game's normal-priority threads. The game's loading threads fill every logical processor
-    // on a 6-thread CPU during a level transition, and the replaying thread (the game's render thread, or the async
-    // replay thread) then waited a quantum for each slice of CPU: replays of a few draws took 10 to 80 ms with under 1
-    // ms of CPU. The rest of the frame keeps the thread's own priority.
-    int prio = plat_thread_priority_get();
-    if (prio < PLAT_PRIO_ABOVE_NORMAL) plat_thread_priority(PLAT_PRIO_ABOVE_NORMAL);
-    vk_sync_start();
-    VkCtx *c = vk_ctx();
-    plat_mutex_lock(&sub_lock);
+// One submission: sub_lock held by the caller (submit_record, or vk_sync_submit_guest around the two halves of a split
+// one). guest: a guest submission's start (a new texture-freshness epoch); the second half of a split one is not a new
+// guest submission.
+static uint64_t submit_locked(VkCtx *c, VkSyncRecordFn record, void *context, uint64_t submitted_ticks, int guest) {
     // Keep texture freshness stable while another guest submission is recording.
     if (guest) vk_texture_new_submit();
     vk_mem_dirty_submit();   // DKB_TRACE=perf: what a mirror would upload before this submit
@@ -903,6 +937,21 @@ static uint64_t submit_record(VkSyncRecordFn record, void *context, uint64_t sub
     plat_mutex_unlock(&st_lock);
     static unsigned subs;
     if (++subs % 4096 == 0) rec_stats_log();
+    return fence;
+}
+
+static uint64_t submit_record(VkSyncRecordFn record, void *context, uint64_t submitted_ticks, int guest) {
+    if (!record) rt_fatal("vk: submission without a recorder");
+    // The replay runs above the game's normal-priority threads. The game's loading threads fill every logical processor
+    // on a 6-thread CPU during a level transition, and the replaying thread (the game's render thread, or the async
+    // replay thread) then waited a quantum for each slice of CPU: replays of a few draws took 10 to 80 ms with under 1
+    // ms of CPU. The rest of the frame keeps the thread's own priority.
+    int prio = plat_thread_priority_get();
+    if (prio < PLAT_PRIO_ABOVE_NORMAL) plat_thread_priority(PLAT_PRIO_ABOVE_NORMAL);
+    vk_sync_start();
+    VkCtx *c = vk_ctx();
+    plat_mutex_lock(&sub_lock);
+    uint64_t fence = submit_locked(c, record, context, submitted_ticks, guest);
     plat_mutex_unlock(&sub_lock);
     if (prio < PLAT_PRIO_ABOVE_NORMAL) plat_thread_priority(prio);
     return fence;
@@ -924,9 +973,200 @@ uint64_t vk_sync_submit(const uint64_t *handles, int n, uint64_t submitted_ticks
     return vk_sync_submit_record(record_handles, &r, submitted_ticks);
 }
 
+static int record_resume(VkCommandBuffer cb, uint64_t fence, uint64_t submitted_ticks, void *context) {
+    const ReplayHandles *r = context;
+    return vk_exec_record_resume(cb, r->handles, r->n, fence, submitted_ticks);
+}
+
+// DKB_FENCE_EARLY (vk.h, vk_exec.c): 0 off, 1 on, 2 ab. Only with the replay on the submitting thread (each half takes
+// the next value as it is submitted; the asynchronous replay hands values out at enqueue) and with the shadow storage;
+// vk_exec_fe_arm leaves it off while DKB_OBJMV is on. Read once; ab is decided per submission.
+static int fe_mode = -1;
+static struct {
+    uint64_t subs, splits, early, dirty[VK_FE_N], tail_ns, frame;
+} fe_st;
+static uint64_t fe_pair[2];   // sub_lock: vk_sync_fe_last
+// DKB_FENCE_EARLY diagnostics: waits that found their value not done, by where it lies against the newest split
+// (first half F, tail T): 0 at or below F, 1 the tail itself, 2 above it (a later submission), 3 no split yet.
+static volatile uint64_t fe_lastF, fe_lastT;
+static volatile int64_t fw_n[4], fw_ns[4];
+
+void vk_sync_fe_last(uint64_t v[2]) {
+    plat_mutex_lock(&sub_lock);
+    v[0] = fe_pair[0], v[1] = fe_pair[1];
+    plat_mutex_unlock(&sub_lock);
+}
+
+static int fe_ready(void) {
+    if (fe_mode < 0) {
+        int m = rt_knob("FENCE_EARLY", "0");
+        const char *why = NULL;
+        if (m && vk_replay_async()) why = "the replay is asynchronous (DKB_REPLAY_ASYNC)";
+        else if (m && !vk_mem_shadow_on()) why = "no shadow storage (the GPU would read guest memory itself)";
+        // vk_exec.c vk_exec_fe_arm never arms while the object store is on; read the setting itself, since
+        // vk_objmv_on is set only at the replay's first submission.
+        else if (m && nvn_ubo_obj_on()) why = "object motion vectors are on (DKB_OBJMV, on by default: objmv = 0 turns them off)";
+        if (why) rt_log("vk: DKB_FENCE_EARLY off: %s", why), m = 0;
+        else if (m)
+            rt_log("vk: DKB_FENCE_EARLY=%s: the guest's fence before the upscaler and the passes after it, when they write "
+                   "nothing the guest can see", m == 2 ? "ab (in the B blocks)" : "1");
+        fe_mode = m;
+    }
+    return RT_KNOB_ON(fe_mode);
+}
+
+static void fe_log(void) {
+    uint64_t f = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);
+    if (!fe_st.frame) fe_st.frame = f;
+    uint64_t per = (rt_trace & RT_TRACE_PERF) ? 60 : 600;
+    if (f < fe_st.frame + per) return;
+    uint64_t waits, wait_ns, spans, clears;
+    vk_mem_fe_stats(&waits, &wait_ns, &spans, &clears);
+    double nf = (double)(f - fe_st.frame);
+    rt_log("vk: fence early frame %llu: %llu guest submissions, %llu split before the upscaler, %llu with the guest's "
+           "fence before it; tails written to guest-visible memory: storage %llu, transfer/report %llu, mirrored target "
+           "%llu, mirror %llu; tail recording %.3f ms a split; shadow guard: %.1f spans a frame, %llu waits (%.3f ms a "
+           "frame), %llu ended without a wait",
+           (unsigned long long)f, (unsigned long long)fe_st.subs, (unsigned long long)fe_st.splits,
+           (unsigned long long)fe_st.early, (unsigned long long)fe_st.dirty[VK_FE_WRITE],
+           (unsigned long long)fe_st.dirty[VK_FE_XFER], (unsigned long long)fe_st.dirty[VK_FE_TEX],
+           (unsigned long long)fe_st.dirty[VK_FE_MIRROR], fe_st.splits ? fe_st.tail_ns / 1e6 / (double)fe_st.splits : 0.0,
+           spans / nf, (unsigned long long)waits, wait_ns / 1e6 / nf, (unsigned long long)clears);
+    int64_t n[4], ns[4];
+    for (int k = 0; k < 4; k++) n[k] = __atomic_exchange_n(&fw_n[k], 0, __ATOMIC_RELAXED), ns[k] = __atomic_exchange_n(&fw_ns[k], 0, __ATOMIC_RELAXED);
+    rt_log("vk: fence early frame %llu: fence waits a frame (count, ms): for a first half %.2f %.3f, for its tail %.2f %.3f, "
+           "for a later submission %.2f %.3f, before any split %.2f %.3f", (unsigned long long)f, n[0] / nf, ns[0] / 1e6 / nf,
+           n[1] / nf, ns[1] / 1e6 / nf, n[2] / nf, ns[2] / 1e6 / nf, n[3] / nf, ns[3] / 1e6 / nf);
+    memset(&fe_st, 0, sizeof fe_st);
+    fe_st.frame = f;
+}
+
+// The tail's effects at F (vk.h vk_fe_effect, vk_fe_ub_note), in recording order. The replay thread with sub_lock held
+// adds them; they are handed to the completion queue only once the tail is on the GPU queue and the shadow guard is up,
+// so no effect of the tail is visible to any guest thread before then.
+typedef struct { void (*fn)(void *); void *arg; } FeEffect;
+static FeEffect *fe_fx;
+static int fe_nfx, fe_cfx;
+typedef struct { uint64_t dst, size; uint8_t *data; } FeUb;
+typedef struct { int n; FeUb u[]; } FeUbSet;
+static FeUb *fe_ub;
+static int fe_nub, fe_cub;
+
+void vk_fe_effect(void (*fn)(void *), void *arg) {
+    if (fe_nfx == fe_cfx) {
+        fe_cfx = fe_cfx ? fe_cfx * 2 : 64;
+        if (!(fe_fx = realloc(fe_fx, sizeof *fe_fx * (size_t)fe_cfx))) rt_fatal("vk: out of memory");
+    }
+    fe_fx[fe_nfx++] = (FeEffect){fn, arg};
+}
+
+void vk_fe_ub_note(uint64_t dst, const void *data, uint64_t size) {
+    if (fe_nub == fe_cub) {
+        fe_cub = fe_cub ? fe_cub * 2 : 64;
+        if (!(fe_ub = realloc(fe_ub, sizeof *fe_ub * (size_t)fe_cub))) rt_fatal("vk: out of memory");
+    }
+    uint8_t *c = malloc(size);
+    if (!c) rt_fatal("vk: out of memory");
+    memcpy(c, data, size);
+    fe_ub[fe_nub++] = (FeUb){dst, size, c};
+}
+
+// At F: the guest's copies of the tail's inline uniform updates, in order (what the write-back at the tail's value
+// would have copied from the shadow: the same bytes, as no other write of the tail goes there unnoticed).
+static void fe_ub_write(void *arg) {
+    FeUbSet *s = arg;
+    for (int i = 0; i < s->n; i++) {
+        mem_thaw(s->u[i].dst, s->u[i].size);
+        memcpy((void *)(uintptr_t)s->u[i].dst, s->u[i].data, s->u[i].size);
+        vk_guest_written(s->u[i].dst, s->u[i].size);
+    }
+}
+
+// At the tail's value: the GPU's bytes are in the shadow; the shadow takes the guest's bytes of the ranges again. The
+// syncs in between skipped the ranges (pending GPU writes), so they are stamped as written once more: a guest write
+// made there meanwhile, which no write-back overwrites here, reaches the shadow at the next sync (equal bytes are not
+// copied).
+static void fe_ub_done(void *arg) {
+    FeUbSet *s = arg;
+    for (int i = 0; i < s->n; i++) {
+        vk_mem_gpu_pending_drop(s->u[i].dst, s->u[i].size);
+        vk_guest_written(s->u[i].dst, s->u[i].size);
+        free(s->u[i].data);
+    }
+    free(s);
+}
+
+static void fe_commit(uint64_t at, uint64_t tail) {
+    for (int i = 0; i < fe_nfx; i++) vk_completion_add_early(at, fe_fx[i].fn, fe_fx[i].arg);
+    fe_nfx = 0;
+    if (!fe_nub) return;
+    FeUbSet *s = malloc(sizeof *s + sizeof(FeUb) * (size_t)fe_nub);
+    if (!s) rt_fatal("vk: out of memory");
+    s->n = fe_nub;
+    memcpy(s->u, fe_ub, sizeof(FeUb) * (size_t)fe_nub);
+    fe_nub = 0;
+    vk_completion_add_early(at, fe_ub_write, s);
+    vk_completion_add(tail, fe_ub_done, s);
+}
+
 uint64_t vk_sync_submit_guest(const uint64_t *handles, int n, uint64_t submitted_ticks) {
     ReplayHandles r = {handles, n};
-    return submit_record(record_handles, &r, submitted_ticks, 1);
+    if (!fe_ready()) return submit_record(record_handles, &r, submitted_ticks, 1);
+    // DKB_FENCE_EARLY: as submit_record, with both halves under one hold of sub_lock (vk_exec.c vk_exec_fe_arm).
+    int prio = plat_thread_priority_get();
+    if (prio < PLAT_PRIO_ABOVE_NORMAL) plat_thread_priority(PLAT_PRIO_ABOVE_NORMAL);
+    vk_sync_start();
+    VkCtx *c = vk_ctx();
+    plat_mutex_lock(&sub_lock);
+    vk_exec_fe_arm(1);
+    uint64_t f = submit_locked(c, record_handles, &r, submitted_ticks, 1);
+    int split = vk_exec_fe_stopped();
+    vk_exec_fe_arm(0);
+    fe_st.subs++;
+    fe_pair[0] = fe_pair[1] = 0;
+    if (split) {
+        uint64_t t0 = kern_now_ns();
+        vk_texture_copy_small(f);   // before the tail in queue order: the guest's wait for f lands them without it
+        __atomic_add_fetch(&vk_fe_gen, 1, __ATOMIC_RELAXED);
+        __atomic_store_n(&vk_fe_mask, 0, __ATOMIC_RELAXED);
+        __atomic_store_n(&vk_fe_collect, 1, __ATOMIC_RELEASE);
+        vk_fe_first = f;
+        __atomic_store_n(&vk_fe_tail, 1, __ATOMIC_RELEASE);
+        uint64_t tail = submit_locked(c, record_resume, &r, submitted_ticks, 0);
+        __atomic_store_n(&vk_fe_tail, 0, __ATOMIC_RELEASE);
+        __atomic_store_n(&vk_fe_collect, 0, __ATOMIC_RELEASE);
+        vk_fe_first = 0;
+        uint32_t seen = __atomic_load_n(&vk_fe_mask, __ATOMIC_ACQUIRE);
+        // Every kind counts, mirror writes too (an inline uniform update's own mirror write is not noted: its guest
+        // copy is written at F, vk_fe_ub_note).
+        uint32_t mask = seen;
+        vk_mem_fe_guard(tail);   // the tail is on the queue: later shadow writes into its ranges wait for it
+        fe_commit(mask ? tail : f, tail);   // its effects that need no GPU result: at F when the guest gets F
+        fe_st.splits++, fe_st.tail_ns += kern_now_ns() - t0;
+        for (int k = 0; k < VK_FE_N; k++)
+            if (seen >> k & 1) fe_st.dirty[k]++;
+        fe_pair[0] = f, fe_pair[1] = tail;
+        __atomic_store_n(&fe_lastF, f, __ATOMIC_RELAXED), __atomic_store_n(&fe_lastT, tail, __ATOMIC_RELAXED);
+        if (mask) f = tail;   // the tail wrote something the guest may read: its fence covers the tail, as before
+        else fe_st.early++;
+    }
+    fe_log();
+    plat_mutex_unlock(&sub_lock);
+    if (prio < PLAT_PRIO_ABOVE_NORMAL) plat_thread_priority(prio);
+    return f;
+}
+
+uint64_t vk_fe_first;
+
+void vk_completion_add_early(uint64_t fence, void (*fn)(void *), void *arg) {
+    plat_mutex_lock(&st_lock);
+    if (fence <= done) {   // completion_main publishes done only with no queued callback at or below it
+        plat_mutex_unlock(&st_lock);
+        fn(arg);
+        return;
+    }
+    plat_mutex_unlock(&st_lock);
+    vk_completion_add(fence, fn, arg);
 }
 
 void vk_completion_add(uint64_t fence, void (*fn)(void *), void *arg) {
@@ -942,7 +1182,13 @@ void vk_completion_add(uint64_t fence, void (*fn)(void *), void *arg) {
             queue = q, qcap = cap;
         }
     }
-    queue[qhead + qn++] = (Pending){fence, fn, arg};
+    // In value order: values are queued in submit order, except a split submission's tail, whose effects that need no
+    // GPU result go to its first half's value (DKB_FENCE_EARLY), behind that value's callbacks and before the tail's.
+    int at = qhead + qn;
+    while (at > qhead && queue[at - 1].fence > fence) at--;
+    if (at < qhead + qn) memmove(queue + at + 1, queue + at, sizeof *queue * (size_t)(qhead + qn - at));
+    queue[at] = (Pending){fence, fn, arg};
+    qn++;
     // The completion thread sleeps only while nothing is issued beyond done: a callback for a later value (the replay's,
     // for the submission it records: counter reports, freed resources) becomes due through the submit, which wakes it.
     if (fence <= done) plat_cond_broadcast(&cv_work);
@@ -953,7 +1199,15 @@ static int fence_wait_impl(uint64_t value, uint64_t timeout_ns);
 
 int vk_sync_fence_wait(uint64_t value, uint64_t timeout_ns) {
     uint64_t p0 = perf_begin();
+    int cat = -1;
+    uint64_t w0 = 0;
+    if (fe_mode > 0 && __atomic_load_n(&done, __ATOMIC_ACQUIRE) < value) {   // DKB_FENCE_EARLY's wait line
+        uint64_t F = __atomic_load_n(&fe_lastF, __ATOMIC_RELAXED), T = __atomic_load_n(&fe_lastT, __ATOMIC_RELAXED);
+        cat = !F ? 3 : value <= F ? 0 : value == T ? 1 : 2;
+        w0 = kern_now_ns();
+    }
     int ok = fence_wait_impl(value, timeout_ns);
+    if (cat >= 0) plat_inc64(&fw_n[cat]), plat_add64(&fw_ns[cat], (int64_t)(kern_now_ns() - w0));
     perf_end(PERF_FENCE, p0);
     perf_gpu_wait(p0);
     return ok;

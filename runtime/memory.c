@@ -102,6 +102,7 @@ enum { FRZ_HOLES = 1, FRZ_WHOLE = 2, FRZ_EMPTY = 3 };
 static volatile uint8_t frz[RT_ADDRESS_LIMIT >> FRZ_SHIFT];
 static uint32_t thaw_ms[RT_ADDRESS_LIMIT >> FRZ_SHIFT];   // frz_lock: GetTickCount of the last thaw request, 0 never
 static volatile int32_t nfrz;
+static volatile uint32_t thaw_n[RT_ADDRESS_LIMIT >> FRZ_SHIFT];   // thaws of each region, any cause (mem_thaws)
 static PlatMutex frz_lock = PLAT_MUTEX_INIT;
 static volatile int64_t frz_count[4];   // freezes; thaws by a write fault, by mem_thaw, by a mapping change
 // mem_freeze's refusals by reason (host.h MEM_FRZ_NO_N): a guarded page in the region (GPU-owned or the read probe's),
@@ -167,6 +168,7 @@ static void thaw_locked(uint64_t r, int why, int writable) {
         if (plat_mem_state(a, end, &b) == PLAT_PROT_READ && !plat_mem_protect(a, b - a, PLAT_PROT_RW))
             rt_fatal("memory: thawing %#llx+%#llx failed", (unsigned long long)a, (unsigned long long)(b - a));
     __atomic_store_n(&frz[r], 0, __ATOMIC_RELEASE);
+    __atomic_add_fetch(&thaw_n[r], 1, __ATOMIC_RELEASE);
     plat_dec32(&nfrz);
     plat_inc64(&frz_count[why]);
 }
@@ -330,6 +332,7 @@ int mem_freeze(uint64_t a) {
 }
 
 int mem_frozen(uint64_t a) { return a < RT_ADDRESS_LIMIT && __atomic_load_n(&frz[a >> FRZ_SHIFT], __ATOMIC_ACQUIRE); }
+uint32_t mem_thaws(uint64_t a) { return a < RT_ADDRESS_LIMIT ? __atomic_load_n(&thaw_n[a >> FRZ_SHIFT], __ATOMIC_ACQUIRE) : 0; }
 
 // ---- read probe (DKB_STAGED_READ_PROBE=1, off by default; Windows only)
 // Whether anything on the CPU reads the bytes the GPU writes into a staged pool (vk_memory.c staged mirror): once the

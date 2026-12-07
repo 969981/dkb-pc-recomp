@@ -41,6 +41,8 @@ typedef struct { DrawCtx *draw; } VkExec;
 #define DC_OF(ex) ((ex)->draw)
 #define IS_HELPER(dc) ((void)(dc), 0)
 #define vk_spec_fail(x) 0
+#define vk_fe_tail 0   // DKB_FENCE_EARLY: no split submission here
+#define vk_fe_dirty(why) ((void)0)
 static CbRes *cb_res(VkExec *ex) { return ex->draw->cur; }
 static void *grow(void *p, int *cap, size_t elem) {
     int n = *cap ? *cap * 2 : 64;

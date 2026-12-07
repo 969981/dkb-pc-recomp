@@ -33,7 +33,7 @@ void *plat_aligned_alloc(size_t size, size_t align) {
     (void)align;
     return calloc(1, size);
 }
-void *plat_mem_alloc(uint64_t bytes) { return calloc(1, (size_t)bytes); }
+void *plat_mem_alloc(size_t bytes) { return calloc(1, bytes); }
 int plat_mem_protect(uint64_t addr, uint64_t bytes, int prot) { (void)addr, (void)bytes, (void)prot; return 1; }
 int plat_mem_readable(uint64_t addr, uint64_t bytes) { (void)addr, (void)bytes; return 0; }
 void plat_commit_info(double *proc, double *used, double *limit) { *proc = *used = *limit = 0; }

@@ -12,6 +12,7 @@ import copy
 import importlib.util
 import json
 import os
+import sys
 import shutil
 import signal
 import stat
@@ -91,8 +92,13 @@ def contains(parent, child):
     return child == parent or parent in child.parents
 
 
+# macOS keeps /var, /tmp and /etc as fixed links into /private, so every temporary folder ($TMPDIR is under /var)
+# has one above it. They are part of the system, not a redirect someone placed, and do not count as links here.
+SYSTEM_LINKS = {Path('/var'), Path('/tmp'), Path('/etc')} if sys.platform == 'darwin' else set()
+
+
 def ensure_plain(path):
-    if any(linked(p) for p in (path, *path.parents)):
+    if any(linked(p) and p not in SYSTEM_LINKS for p in (path, *path.parents)):
         raise InstallError('dkb.path_link', path=str(path))
 
 
@@ -676,7 +682,7 @@ def preflight(layout, options, dest, temp, rep):
             ours = entries <= {DEST_OWNER, *resume_files} and matches_owner(dest / DEST_OWNER, dest_owner)
         if not ours:
             raise InstallError('dkb.dest_unrelated', path=str(dest))
-    if nuget_needs_fallback(temp) and any(c.isspace() for c in tempfile.gettempdir()):
+    if nuget_needs_fallback(temp) and nuget_fallback_root() is None:
         raise InstallError('dkb.temp_space', path=str(temp))
     owner = {'game': game, 'destination': str(dest), 'temporary': str(temp)}
     for p in (temp / OWNER, dest / STATE, dest / (STATE + '.tmp'), dest / DEST_OWNER):
@@ -826,6 +832,30 @@ def copy_file(src, dst):
 def nuget_needs_fallback(temp):
     """NativeAOT hands its native libraries to clang unquoted on POSIX, so NuGet must live where no path has a space."""
     return os.name != 'nt' and any(c.isspace() for c in str(temp / 'nuget'))
+
+
+def nuget_fallback_root(posix=os.name != 'nt'):
+    """The first folder without a space that we can write to, for NuGet's packages when the setup's own folder has a
+    space: the system temporary folder, then a per-user cache folder, then (POSIX) /var/tmp or (Windows) the drive root.
+    None when no candidate qualifies. NuGet's cache is never moved into the install folder, so the folder may sit on
+    any filesystem."""
+    if posix:
+        cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache')
+        candidates = [cache / 'dkb-recomp-temp', Path('/var/tmp/dkb-recomp-temp')]
+    else:
+        local = os.environ.get('LOCALAPPDATA')
+        candidates = [*([Path(local) / 'dkb-recomp-temp'] if local else []),
+                      Path(os.path.splitdrive(os.getcwd())[0] + '\\') / 'dkb-temp']
+    for folder in (Path(tempfile.gettempdir()), *candidates):
+        if any(c.isspace() for c in str(folder)):
+            continue
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            tempfile.TemporaryFile(dir=folder).close()   # writable?
+        except OSError:
+            continue
+        return folder
+    return None
 
 
 def lock_temp(temp):
@@ -1139,7 +1169,11 @@ class Translator(Step):
         source = ctx.info['translator']
         if source is None:
             out = ctx.temp / 'xlate'
-            nuget = Path(tempfile.mkdtemp(prefix='dkb-nuget-')) if nuget_needs_fallback(ctx.temp) else ctx.temp / 'nuget'
+            nuget = ctx.temp / 'nuget'
+            if nuget_needs_fallback(ctx.temp):
+                root = nuget_fallback_root()
+                ctx.reporter.log(f'translator: the setup folder has a space, so NuGet uses {root}')
+                nuget = Path(tempfile.mkdtemp(prefix='dkb-nuget-', dir=root))
             env = {'PATH': str(ctx.info['dotnet'].parent) + os.pathsep + os.environ.get('PATH', ''),
                    'DOTNET_ROOT': str(ctx.info['dotnet'].parent), 'DOTNET_CLI_HOME': str(ctx.temp / 'dotnet-home'),
                    'NUGET_PACKAGES': str(nuget),
@@ -1301,6 +1335,13 @@ class Shaders(Step):
 class WideLayouts(Step):
     """Validate both HUD variants for every wide menu preset before publishing any overlay."""
     id = 'dkb_wide'
+
+    def enabled(self, ctx):
+        return ctx.state.get('wide_layouts') != 'off'
+
+    def on_skip(self, ctx, reason):
+        if reason == 'disabled':
+            ctx.reporter.info('dkb.info.wide_layouts_skipped')
 
     def key(self, ctx):
         return digest(ctx.keys['dkb_data'], ctx.info['game'], WIDE_SIZES, TALL_SIZES,
@@ -1587,8 +1628,8 @@ class Cleanup(Step):
 
 
 def all_steps():
-    return [Check(), Data(), Translator(), Lift(), Compile(), Shaders(), WideLayouts(), PadPrompts(), Fsr4(), Dlss(), Renhdrum(), Prepare(),
-            Cleanup()]
+    return [Check(), Data(), Translator(), Lift(), Compile(), Shaders(), WideLayouts(), PadPrompts(), Fsr4(), Dlss(),
+            Renhdrum(), Prepare(), Cleanup()]
 
 
 def cancel(*_):
@@ -1924,6 +1965,11 @@ def main(options):
             ctx.state['renhdrum'] = 'off'
         elif choice == 'on':
             ctx.state.pop('renhdrum', None)
+        choice = getattr(options, 'wide_layouts', None)
+        if choice == 'off':
+            ctx.state['wide_layouts'] = 'off'
+        elif choice == 'on':
+            ctx.state.pop('wide_layouts', None)
         unpack_mod_zips(dest, rep)   # before the steps: a zip's code patches count in this run
         steps = all_steps()
         rep.emit('start', release=layout.release, mode=ctx.mode, dev=layout.dev, dest=str(dest), log=str(log),

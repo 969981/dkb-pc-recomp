@@ -119,6 +119,8 @@ class Reporter:
             name = render(c, 'step.' + e['step'])
             extra = f' ({e["seconds"]:.1f} s)' if 'seconds' in e else f' ({e["reason"]})' if 'reason' in e else ''
             return f'{name}: {e["state"]}{extra}'
+        if kind == 'info':
+            return render(c, e['id'], e.get('params'))
         if kind == 'progress':
             text = render(c, f'phase.{e["step"]}.{e["phase"]}')
             if e.get('total'):
@@ -148,6 +150,9 @@ class Reporter:
         if unit:
             fields['unit'] = unit
         return self.emit('progress', **fields)
+
+    def info(self, id, **params):
+        return self.emit('info', id=id, params=params)
 
     def warning(self, id, **params):
         return self.emit('warning', id=id, params=params)
@@ -197,6 +202,8 @@ class LauncherReporter(Reporter):
         if kind == 'progress':
             within = e['done'] / e['total'] if e.get('total') else 0.0
             return self.line(e['step'], within, render(self.catalog, f'phase.{e["step"]}.{e["phase"]}'))
+        if kind == 'info':
+            return self.line(None, 0.0, render(self.catalog, e['id'], e.get('params')))
         if kind == 'error':
             # The launcher leaves progress lines out of the last lines it shows for a failed step, so the reason also
             # goes out as a plain line, the last one. An error about the player's copy names that input first

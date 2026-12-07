@@ -59,7 +59,7 @@ enum { PAR_WHY_UNSEEN, PAR_WHY_NONE, PAR_WHY_NEW, PAR_WHY_SMALL, PAR_WHY_BANNED,
 // twin: the texture ids (of the pool the pass sampled them from) whose depth twins par_start copies before the pass
 // begins (vk_exec_draw_twins_copy), learned from the slices that needed one (vk_exec_par_twin).
 #define PAR_TWINS 4
-typedef struct { uint64_t sig; uint32_t draws; uint8_t banned, ntwin; uint32_t twin[PAR_TWINS]; } ParHist;
+typedef struct { uint64_t sig; uint32_t draws; uint8_t banned, ntwin, fbneed; uint32_t twin[PAR_TWINS]; } ParHist;
 typedef struct { int n; uint32_t id[PAR_TWINS]; } ParTwins;
 // The depth twins the replay thread copied for an unsliced pass (vk_exec_draw.c twin_prepare), kept for its target
 // set's history until the pass ends (vk_exec_pass_end): its next sliced pass copies them ahead, and its slices do not
@@ -147,7 +147,7 @@ typedef struct {
     const prog_t *prog;
     int32_t prog_stages;
     uint64_t push_set0;
-    uint8_t vp_hi, vbuf_hi, ubo_hi[3], ssbo_hi[3], tex_hi[3], samp_hi[3], img_hi[3];
+    uint8_t vp_hi, vbuf_hi, ubo_hi[3], ssbo_hi[3], tex_hi[3], samp_hi[3], img_hi[3], upscale_stage;
     uint32_t push0[NVN2_ROOT_WORDS];
     float vp[16][6];
     NVNbufferRange vbuf[16];
@@ -184,6 +184,11 @@ static struct {
     VkQueryControlFlags oq_flags;
     uint8_t dlss_done;                           // vk_dlss_scene_draw settled for this pass (captured or ineligible)
     uint8_t inline_binds;                        // 1: par_bind_op handles binds inline (0 when DKB_DRAW_PROFILE is on)
+    uint8_t fbchk;                               // DKB_PAR_FB: the collection checks draws for feedback restarts (par_fb_stop)
+    uint32_t fbd;                                // with fbchk: attachments the collected draws of this pass may have written
+    uint32_t fball;                              // with fbchk: the pass's attachments (fbd can grow no further)
+    uint32_t sfb[PAR_MAX_SLICES];                // each slice's starting fb_dirty (0x1ff without fbchk: all written)
+    uint8_t schk[PAR_MAX_SLICES];                // each slice's collection had fbchk
 } PC;
 
 // A recording thread's secondary command buffers: its own pool (pools are used by one thread at a time) and the ones whose
@@ -536,15 +541,22 @@ static int bc_target(const tex_t *t, const view_t *v, int has_v, const VkTexImag
     return 1;
 }
 
-static void resolve_target(const tex_t *t, const view_t *v, int has_v, int depth_slot, VkExecTarget *o) {
+static void resolve_target(VkExec *ex, const tex_t *t, const view_t *v, int has_v, int depth_slot, VkExecTarget *o,
+                           uint32_t *gw_out, uint32_t *gh_out) {
     memset(o, 0, sizeof *o);
+    if (gw_out) *gw_out = 0;
+    if (gh_out) *gh_out = 0;
     o->tex = t;
     if (!t) return;
     const VkTexImage *img = vk_texture_get_target(t);
     // The helper thread makes no texture entry (vk_texture.c entry_of): its part is lost, and the target is not one
     // to report as unrenderable.
     if (!img && vk_spec_helper()) { vk_spec_fail(VK_SPEC_TARGET); return; }
-    if (img && !depth_slot && bc_target(t, v, has_v, img, o)) return;   // a 3D BC image: its stand-in
+    if (img && !depth_slot && bc_target(t, v, has_v, img, o)) {
+        if (gw_out) *gw_out = o->width;
+        if (gh_out) *gh_out = o->height;
+        return;   // a 3D BC image: its stand-in
+    }
     VkImageUsageFlags need = depth_slot ? VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT : VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
     int is3d = img && img->type == VK_IMAGE_TYPE_3D && !depth_slot;   // slices drawn through 2D views (2D_ARRAY_COMPATIBLE)
     if (!img || !(img->usage & need) || (img->type != VK_IMAGE_TYPE_2D && !is3d)) {
@@ -600,9 +612,54 @@ static void resolve_target(const tex_t *t, const view_t *v, int has_v, int depth
     o->blocks = (uint8_t)blocks;
     o->width = level_extent(img->width, level), o->height = level_extent(img->height, level);
     if (blocks) o->width = (o->width + 3) / 4, o->height = (o->height + 3) / 4;   // the view's extent: 4x4 blocks
+    if (gw_out) *gw_out = o->width;
+    if (gh_out) *gh_out = o->height;
     o->samples = img->samples ? img->samples : 1;
     o->nvn_format = nvn_fmt;
-    if (!o->aspect) o->image = VK_NULL_HANDLE;
+    if (!o->aspect) { o->image = VK_NULL_HANDLE; return; }
+
+    const VkPreTonemapInfo *pre = vk_exec_pre_tonemap(ex);
+    if (ex->upscale_stage == VK_UPSCALE_STAGE_POST && pre->active && vk_pre_tonemap_active() &&
+        !blocks && !is3d && img->type == VK_IMAGE_TYPE_2D && img->samples <= 1) {
+        if (vk_pre_tonemap_dof_post() && !depth_slot && level == 0 && pre->hdr_out.image &&
+            img->image == pre->scene_image && img->addr == pre->scene_addr && img->format == pre->scene_format &&
+            img->width == pre->in_w && img->height == pre->in_h) {
+            vk_sidecar_ensure_general(ex->cb, pre->hdr_out.image);
+            vk_sidecar_mark_post(pre->hdr_out.image, pre->post_epoch);
+            o->image = pre->hdr_out.image;
+            o->format = pre->hdr_out.format;
+            o->nvn_format = NVN_FORMAT_RGBA16F;
+            o->is_sidecar = 1;
+            o->width = level_extent(pre->out_w, level);
+            o->height = level_extent(pre->out_h, level);
+        } else if (img->width <= pre->in_w && img->height <= pre->in_h) {
+            uint32_t out_w = vk_sidecar_scale_dim(img->width, pre->in_w, pre->out_w);
+            uint32_t out_h = vk_sidecar_scale_dim(img->height, pre->in_h, pre->out_h);
+            uint32_t out_levels = vk_sidecar_mip_levels(img->levels, img->width, img->height, out_w, out_h);
+            VkSidecarKey sk = {
+                .guest_image = img->image,
+                .addr = img->addr,
+                .format = img->format,
+                .in_w = img->width,
+                .in_h = img->height,
+                .out_w = out_w,
+                .out_h = out_h,
+                .levels = out_levels,
+                .layers = img->layers,
+                .aspect = o->aspect,
+                .want_storage = 0,
+            };
+            VkTexImage sc_tex;
+            if (vk_sidecar_acquire(&sk, &sc_tex)) {
+                vk_sidecar_ensure_general(ex->cb, sc_tex.image);
+                vk_sidecar_mark_post(sc_tex.image, pre->post_epoch);
+                o->image = sc_tex.image;
+                o->is_sidecar = 1;
+                o->width = level_extent(out_w, level);
+                o->height = level_extent(out_h, level);
+            }
+        }
+    }
 }
 
 /* The size of a pass without attachments: the far corner of viewport 0, else of the scissor, 1..16384, as
@@ -637,32 +694,39 @@ static void resolve_rt(VkExec *ex) {
     ex->rt_resolved = 1;
     const p_set_rt *r = &ex->rt;
     int n = r->n < 0 ? 0 : r->n > 8 ? 8 : r->n;
-    uint32_t w = UINT32_MAX, h = UINT32_MAX, layers = UINT32_MAX, samples = 0;
+    uint32_t w = UINT32_MAX, h = UINT32_MAX, gw = UINT32_MAX, gh = UINT32_MAX, layers = UINT32_MAX, samples = 0;
     for (int i = 0; i < 8; i++) {
         VkExecTarget *t = &ex->color[i];
-        resolve_target(i < n ? r->color[i] : NULL, &r->cview[i], i < n && r->has_cview[i], 0, t);
+        uint32_t tgw = 0, tgh = 0;
+        resolve_target(ex, i < n ? r->color[i] : NULL, &r->cview[i], i < n && r->has_cview[i], 0, t, &tgw, &tgh);
         ex->pass_color[i] = t->image ? t->format : VK_FORMAT_UNDEFINED;
         ex->pipe.color_fmt[i] = t->image ? t->nvn_format : 0;
         if (!t->image) continue;
         if (t->width < w) w = t->width;
         if (t->height < h) h = t->height;
+        if (tgw && tgw < gw) gw = tgw;
+        if (tgh && tgh < gh) gh = tgh;
         if (t->layers < layers) layers = t->layers;
         if (!samples) samples = t->samples;
     }
     VkExecTarget *d = &ex->depth;
-    resolve_target(r->depth, &r->dview, r->has_dview, 1, d);
+    uint32_t dgw = 0, dgh = 0;
+    resolve_target(ex, r->depth, &r->dview, r->has_dview, 1, d, &dgw, &dgh);
     ex->pass_depth = d->image && (d->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) ? d->format : VK_FORMAT_UNDEFINED;
     ex->pass_stencil = d->image && (d->aspect & VK_IMAGE_ASPECT_STENCIL_BIT) ? d->format : VK_FORMAT_UNDEFINED;
     ex->pipe.depth_fmt = d->image ? d->nvn_format : 0;
     if (d->image) {
         if (d->width < w) w = d->width;
         if (d->height < h) h = d->height;
+        if (dgw && dgw < gw) gw = dgw;
+        if (dgh && dgh < gh) gh = dgh;
         if (d->layers < layers) layers = d->layers;
         if (!samples) samples = d->samples;
     }
     ex->pass_noatt = w == UINT32_MAX;
     if (ex->pass_noatt) {
         vk_exec_noatt_dims(ex, &w, &h);
+        gw = w, gh = h;
         layers = 1;
         static int logged;
         if (logged < 8 && ex->has_vp && (ex->vp[0][0] != 0 || ex->vp[0][1] != 0 || ex->vp[0][2] != w || ex->vp[0][3] != h))
@@ -670,6 +734,8 @@ static void resolve_rt(VkExec *ex) {
                              ex->vp[0][1], ex->vp[0][2], ex->vp[0][3]);
     }
     ex->pass_w = w, ex->pass_h = h, ex->pass_layers = layers;
+    ex->pre_guest_w = gw == UINT32_MAX ? w : gw;
+    ex->pre_guest_h = gh == UINT32_MAX ? h : gh;
     ex->pass_ncolor = (uint32_t)n;
     ex->pass_samples = samples ? samples : 1;
     ex->pipe.samples = (uint8_t)ex->pass_samples;
@@ -707,6 +773,11 @@ void vk_exec_resolve_targets(VkExec *ex) { resolve_rt(ex); }
 static VkImageView view_of(VkExec *ex, const VkExecTarget *t) {
     if (t->img && t->img->image == t->image)
         return vk_exec_target_view(t->img, t->format, t->view_type, t->aspect, t->level, t->base_layer, t->layers, t->blocks);
+    if (t->is_sidecar) {
+        VkImageView sv =
+            vk_sidecar_view(t->image, t->view_type, t->format, t->aspect, t->level, 1, t->base_layer, t->layers);
+        if (sv != VK_NULL_HANDLE) return sv;
+    }
     ViewEnt *v = ex->views;
     for (int i = 0; i < ex->nviews; i++)
         if (v[i].image == t->image && v[i].format == t->format && v[i].type == t->view_type && v[i].aspect == t->aspect &&
@@ -1008,6 +1079,10 @@ void vk_exec_pass_begin(VkExec *ex) {
 
 void vk_exec_pass_end(VkExec *ex) {
     if (!ex->in_pass) return;
+    if (ex == &X && vk_exec_gs_pending(ex)) {   // a held run of geometry fallback draws ends first, and opens the pass again
+        vk_exec_gs_flush(ex);
+        if (!ex->in_pass) return;
+    }
     if (par_slice) { vk_exec_par_hazard(); return; }   // a slice cannot end the pass (parallel passes)
     // The draws this pass's targets take, for the next time (par_start). A pass with fewer draws lowers the count by an
     // eighth only: a big pass comes in several pieces when a counter op ends a collection, and its targets may also
@@ -1051,7 +1126,8 @@ void vk_exec_pass_end(VkExec *ex) {
     ex->in_pass = 0;
     vk_exec_oq_pass_ended(ex);   // a sliced pass's query, begun before the pass
     for (int i = 0; i < ex->pass_ncolor && i < 8; i++)   // stand-ins of 3D BC targets go to their textures
-        if (ex->color[i].image && ex->color[i].img && ex->color[i].img->image != ex->color[i].image)
+        if (ex->color[i].image && ex->color[i].img && ex->color[i].img->image != ex->color[i].image &&
+            !ex->color[i].is_sidecar)
             bc_copy_back(ex, &ex->color[i]);
     if (vk_dump_armed && !vk_spec_helper()) vk_dump_pass_end(ex);
     uint64_t stamp = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED) + 1;
@@ -1126,6 +1202,15 @@ VkRect2D vk_exec_scissor(const VkExec *ex) {
     if (!ex->has_scissor) return (VkRect2D){{0, 0}, {(uint32_t)w, (uint32_t)h}};
     int64_t x0 = ex->scissor.x, y0 = ex->scissor.y;
     int64_t x1 = x0 + ex->scissor.w, y1 = y0 + ex->scissor.h;
+    if (ex->upscale_stage == VK_UPSCALE_STAGE_POST && vk_exec_pre_tonemap(ex)->active && ex->pre_guest_w &&
+        ex->pre_guest_h && (ex->pass_w != ex->pre_guest_w || ex->pass_h != ex->pre_guest_h)) {
+        double sx = (double)ex->pass_w / (double)ex->pre_guest_w;
+        double sy = (double)ex->pass_h / (double)ex->pre_guest_h;
+        x0 = (int64_t)llround((double)x0 * sx);
+        y0 = (int64_t)llround((double)y0 * sy);
+        x1 = (int64_t)llround((double)x1 * sx);
+        y1 = (int64_t)llround((double)y1 * sy);
+    }
     dkb_wide_ui_scissor(ex, &x0, &x1);
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
@@ -1144,6 +1229,11 @@ static int whole_target(const VkExec *ex, const VkExecTarget *t) {
     // cannot clear a compressed image: views of BC blocks clear in a pass too
     if (ex->in_pass || t->is3d || t->blocks || t->width != ex->pass_w || t->height != ex->pass_h) return 0;
     if (!ex->has_scissor) return 1;
+    if (ex->upscale_stage == VK_UPSCALE_STAGE_POST && vk_exec_pre_tonemap(ex)->active && ex->pre_guest_w &&
+        ex->pre_guest_h && (ex->pass_w != ex->pre_guest_w || ex->pass_h != ex->pre_guest_h)) {
+        VkRect2D sc = vk_exec_scissor(ex);
+        return sc.offset.x <= 0 && sc.offset.y <= 0 && sc.extent.width >= t->width && sc.extent.height >= t->height;
+    }
     const p_scissor *s = &ex->scissor;
     return s->x <= 0 && s->y <= 0 && (int64_t)s->x + s->w >= t->width && (int64_t)s->y + s->h >= t->height;
 }
@@ -1247,11 +1337,249 @@ static void clear_ds(VkExec *ex, const p_clear_ds *c) {
     clear_attachment(ex, &a);
 }
 
+// ---- Pre-tonemap DLSS state & frame boundary scanner
+
+static VkPreTonemapInfo pre_pt;
+static const VkPreTonemapInfo pre_pt_empty;
+static struct {
+    int armed;
+    uint32_t target_rt_seq;
+    uint32_t cur_rt_seq;
+    uint64_t scene_addr;
+    uint32_t in_w, in_h, out_w, out_h;
+} pre_pt_plan;
+
+const VkPreTonemapInfo *vk_exec_pre_tonemap(const VkExec *ex) {
+    (void)ex;
+    return pre_pt.active ? &pre_pt : &pre_pt_empty;
+}
+
+int vk_exec_pre_tonemap_armed(void) {
+    return __atomic_load_n(&pre_pt_plan.armed, __ATOMIC_RELAXED);
+}
+
+static void pre_dlss_reset(void) {
+    __atomic_store_n(&pre_pt_plan.armed, 0, __ATOMIC_RELAXED);
+    memset(&pre_pt, 0, sizeof pre_pt);
+    memset(&pre_pt_plan, 0, sizeof pre_pt_plan);
+    vk_exec_draw_reset_dof2();
+}
+
+static const VkTexImage *scan_peek_tex(const dpool_ref *pool, uint64_t h) {
+    if (!h || !pool->addr) return NULL;
+    view_t v;
+    int hv = 0, target = -1;
+    vk_texture_lock();
+    const VkTexImage *img = vk_texture_peek_by_id_locked(pool, (int)(h & 0xfffff), &v, &hv, &target);
+    if (!img) img = vk_texture_by_id_locked(pool, (int)(h & 0xfffff), &v, &hv);
+    vk_texture_unlock();
+    return img;
+}
+
+static void pre_dlss_scan(const VkExec *ex, const uint64_t *handles, int n) {
+    pre_dlss_reset();
+    if (!n || strcmp(rt_game_target, "dkb458752") || !vk_pre_tonemap_active()) return;
+
+    // Seed from ex->rt / ex->tex_pool so deduplication matches set_rt() across submissions.
+    p_set_rt cur_rt = ex->rt;
+    dpool_ref tex_pool = ex->tex_pool;
+    uint64_t cs_tex0 = 0, cs_img1 = 0;
+    uint64_t scene_addr = 0;
+    uint32_t scene_w = 0, scene_h = 0;
+    uint32_t rt_seq = 0, last_scene_rt_seq = 0;
+
+    const op_hdr *ret[CALL_DEPTH];
+    uint32_t steps = 0;
+    for (int hi = 0; hi < n && !pre_pt_plan.armed; hi++) {
+        if (!handles[hi]) continue;
+        const op_hdr *h = nvn_op_first(handles[hi]);
+        int depth = 0;
+        while (h && steps++ < 1000000u) {
+            if (h->size < sizeof *h || (h->size & 7) || h->op >= OP_COUNT_) break;
+            const void *a = nvn_op_payload(h);
+            switch (h->op) {
+            case OP_END:
+                if (depth > 0) {
+                    h = ret[--depth];
+                    continue;
+                }
+                h = NULL;
+                continue;
+            case OP_JUMP:
+                h = (const op_hdr *)(uintptr_t)((const p_jump *)a)->target;
+                continue;
+            case OP_CALL:
+                if (depth >= CALL_DEPTH) { h = NULL; continue; }
+                ret[depth++] = nvn_op_next(h);
+                h = nvn_op_first(((const p_jump *)a)->target);
+                continue;
+            case OP_SET_RT: {
+                const p_set_rt *r = a;
+                if (memcmp(&cur_rt, r, sizeof cur_rt)) {
+                    cur_rt = *r;
+                    rt_seq++;
+                }
+                break;
+            }
+            case OP_SET_TEX_POOL:
+                tex_pool = ((const p_set_pool *)a)->pool;
+                break;
+            case OP_BIND_TEX: {
+                const p_bind_handles *b = a;
+                if (b->stage == GFX_STAGE_CS && b->first <= 0 && b->first + b->n > 0 && b->n <= 32)
+                    cs_tex0 = b->h[-b->first];
+                break;
+            }
+            case OP_BIND_IMG: {
+                const p_bind_handles *b = a;
+                if (b->stage == GFX_STAGE_CS && b->first <= 1 && b->first + b->n > 1 && b->n <= 32)
+                    cs_img1 = b->h[1 - b->first];
+                break;
+            }
+            case OP_DRAW:
+            case OP_DRAW_IDX:
+            case OP_DRAW_IDX_IND: {
+                if (h->op == OP_DRAW && ((const p_draw *)a)->count <= 0) break;
+                if (h->op == OP_DRAW_IDX && ((const p_draw_idx *)a)->count <= 0) break;
+                const tex_t *c0 = cur_rt.n > 0 ? cur_rt.color[0] : NULL;
+                const tex_t *dz = cur_rt.depth;
+                if (c0 && c0->d.format == NVN_FORMAT_R11G11B10F && c0->d.width >= 256 && c0->d.height >= 256) {
+                    uint64_t c0_addr = (uint64_t)(uintptr_t)c0->mem;
+                    if (!scene_addr && dz &&
+                        (dz->d.format == NVN_FORMAT_DEPTH32F || dz->d.format == NVN_FORMAT_DEPTH32F_STENCIL8) &&
+                        dz->d.width == c0->d.width && dz->d.height == c0->d.height) {
+                        scene_addr = c0_addr;
+                        scene_w = c0->d.width;
+                        scene_h = c0->d.height;
+                    }
+                    if (scene_addr && c0_addr == scene_addr && c0->d.width == scene_w && c0->d.height == scene_h)
+                        last_scene_rt_seq = rt_seq;
+                }
+                break;
+            }
+            case OP_DISPATCH: {
+                const p_dispatch *dp = a;
+                if ((int64_t)dp->x * dp->y >= 16 && dp->z == 1 && cs_tex0 && cs_img1 && scene_addr &&
+                    last_scene_rt_seq) {
+                    const VkTexImage *ta = scan_peek_tex(&tex_pool, cs_tex0);
+                    const VkTexImage *tb = scan_peek_tex(&tex_pool, cs_img1);
+                    if (ta && tb && ta->format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && tb->format == ta->format &&
+                        ta->samples <= 1 && tb->samples <= 1 && ta->type == VK_IMAGE_TYPE_2D &&
+                        tb->type == VK_IMAGE_TYPE_2D && ta->width == scene_w && ta->height == scene_h) {
+                        double aspect = (double)ta->width / ta->height - (double)tb->width / tb->height;
+                        int same = tb->width == ta->width && tb->height == ta->height &&
+                                   dkb_native_aa_issued_by(dp->caller);
+                        if ((same || (tb->width > ta->width && tb->height > ta->height)) && aspect >= -0.02 &&
+                            aspect <= 0.02) {
+                            pre_pt_plan.target_rt_seq = last_scene_rt_seq + 1;
+                            pre_pt_plan.scene_addr = scene_addr;
+                            pre_pt_plan.in_w = ta->width;
+                            pre_pt_plan.in_h = ta->height;
+                            pre_pt_plan.out_w = tb->width;
+                            pre_pt_plan.out_h = tb->height;
+                            __atomic_store_n(&pre_pt_plan.armed, 1, __ATOMIC_RELEASE);
+                            h = NULL;
+                            continue;
+                        }
+                    }
+                }
+                break;
+            }
+            default:
+                break;
+            }
+            h = nvn_op_next(h);
+        }
+    }
+}
+
+static void pre_dlss_on_set_rt(VkExec *ex) {
+    if (!pre_pt_plan.armed) return;
+    pre_pt_plan.cur_rt_seq++;
+    if (pre_pt_plan.cur_rt_seq != pre_pt_plan.target_rt_seq) return;
+    __atomic_store_n(&pre_pt_plan.armed, 0, __ATOMIC_RELAXED);
+
+    resolve_rt(ex);
+    const VkExecTarget *c0 = &ex->color[0];
+    if (!c0->image || !c0->img || c0->img->addr != pre_pt_plan.scene_addr ||
+        c0->width != pre_pt_plan.in_w || c0->height != pre_pt_plan.in_h) {
+        vk_exec_draw_fallback_dof2(ex);
+        return;
+    }
+
+    VkTexImage in_tex = *c0->img;
+    in_tex.image = c0->image;
+    in_tex.format = c0->format;
+    in_tex.width = c0->width;
+    in_tex.height = c0->height;
+    VkImage depth_image = VK_NULL_HANDLE;
+    VkFormat depth_format = VK_FORMAT_UNDEFINED;
+    VkImageAspectFlags depth_aspect = 0;
+    VkImageUsageFlags depth_usage = 0;
+    uint32_t depth_w = 0, depth_h = 0, depth_level = 0, depth_layer = 0;
+    if (ex->depth.image && ex->depth.width == pre_pt_plan.in_w && ex->depth.height == pre_pt_plan.in_h &&
+        (ex->depth.aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) {
+        depth_image = ex->depth.image;
+        depth_format = ex->depth.format;
+        depth_aspect = ex->depth.aspect;
+        depth_w = ex->depth.width;
+        depth_h = ex->depth.height;
+        depth_level = ex->depth.level;
+        depth_layer = ex->depth.base_layer;
+        vk_texture_lock();
+        if (ex->depth.img) depth_usage = ex->depth.img->usage;
+        vk_texture_unlock();
+    }
+
+    VkTexImage out_tex;
+    if (!vk_sidecar_dlss_hdr_output(pre_pt_plan.out_w, pre_pt_plan.out_h, &out_tex)) {
+        vk_exec_draw_fallback_dof2(ex);
+        return;
+    }
+    // End any pending feedback-loop attachment layouts and drain earlier writes before NGX reads in_tex/depth.
+    vk_exec_barrier(ex);
+    if (vk_dlss_warm(ex->cb, ex->fence)) vk_exec_draw_new_cb(ex), ex->dirty = VK_EXEC_DIRTY_ALL;
+
+    int dlss = vk_dlss_record_pre_tonemap(ex->cb, ex->fence, &in_tex, &out_tex);
+    if (dlss) vk_exec_draw_new_cb(ex), ex->dirty = VK_EXEC_DIRTY_ALL;
+    if (dlss > 0) {
+        ex->upscale_stage = VK_UPSCALE_STAGE_POST;
+        pre_pt.active = 1;
+        pre_pt.post_epoch = vk_sidecar_begin_post_epoch();
+        pre_pt.scene_addr = pre_pt_plan.scene_addr;
+        pre_pt.scene_image = in_tex.image;
+        pre_pt.scene_format = in_tex.format;
+        pre_pt.depth_image = depth_image;
+        pre_pt.depth_format = depth_format;
+        pre_pt.depth_aspect = depth_aspect;
+        pre_pt.depth_usage = depth_usage;
+        pre_pt.depth_w = depth_w;
+        pre_pt.depth_h = depth_h;
+        pre_pt.depth_level = depth_level;
+        pre_pt.depth_layer = depth_layer;
+        pre_pt.in_w = pre_pt_plan.in_w;
+        pre_pt.in_h = pre_pt_plan.in_h;
+        pre_pt.out_w = pre_pt_plan.out_w;
+        pre_pt.out_h = pre_pt_plan.out_h;
+        pre_pt.hdr_out = out_tex;
+        vk_exec_draw_replay_dof2(ex);
+    } else {
+        vk_exec_draw_fallback_dof2(ex);
+    }
+}
+
 // ---- the op loop
 
 static void set_rt(VkExec *ex, const p_set_rt *r) {
     if (!memcmp(&ex->rt, r, sizeof *r)) return;   // the same targets again: the pass goes on
     vk_exec_pass_end(ex);
+    if (ex == &X) {
+        if (vk_pre_tonemap_active()) pre_dlss_on_set_rt(ex);
+        else if (pre_pt_plan.armed) {
+            __atomic_store_n(&pre_pt_plan.armed, 0, __ATOMIC_RELAXED);
+            vk_exec_draw_fallback_dof2(ex);
+        }
+    }
     ex->rt = *r;
     ex->rt_resolved = 0;
     ex->skip_shadow = 0;
@@ -2053,8 +2381,17 @@ static void par_log(void) {
 // hazard: a target set is left unsliced after PAR_BAN_AFTER of those, and at once after a draw that stores over a
 // uniform snapshot copy, which makes later bindings depend on the draw order (vk_exec_par_order_hazard).
 static int par_collecting(void) { return PC.on; }
-void vk_exec_par_hazard(void) { if (!par_hazard) par_hazard = 1; }
-void vk_exec_par_order_hazard(void) { if (par_hazard < 2) par_hazard = 2; }
+// DKB_PAR_FB: inside a feedback restart (par_fbsite), and whether the slice met a hazard from anything else (par_nonfb).
+static _Thread_local int par_fbsite, par_nonfb;
+void vk_exec_par_fb_site(int on) { par_fbsite = on; }
+void vk_exec_par_hazard(void) {
+    if (!par_fbsite) par_nonfb = 1;
+    if (!par_hazard) par_hazard = 1;
+}
+void vk_exec_par_order_hazard(void) {
+    par_nonfb = 1;
+    if (par_hazard < 2) par_hazard = 2;
+}
 void vk_exec_par_twin_seen(VkExec *ex, uint32_t id) {
     if (!par_mode || ex != &X) return;
     uint64_t sig = par_sig(ex);
@@ -2158,6 +2495,7 @@ static void par_snap_take(ParSnap *s, const VkExec *ex) {
     s->prim_restart = ex->prim_restart;
     s->pipe = ex->pipe;
     s->prog = ex->prog, s->prog_stages = ex->prog_stages;
+    s->upscale_stage = ex->upscale_stage;
     s->push_set0 = ex->push_set[0][0];
     if (s->push_set0) memcpy(s->push0, ex->push[0][0], sizeof s->push0);
     s->vp_hi = ex->vp_hi;
@@ -2192,6 +2530,7 @@ static void par_snap_load(VkExec *w, const ParSnap *s) {
     w->prim_restart = s->prim_restart;
     w->pipe = s->pipe;
     w->prog = s->prog, w->prog_stages = s->prog_stages;
+    w->upscale_stage = s->upscale_stage;
     w->push_set[0][0] = s->push_set0;
     if (s->push_set0) memcpy(w->push[0][0], s->push0, sizeof s->push0);
     PAR_SLICE_LOAD(w->vp, s->vp, w->vp_hi, s->vp_hi);
@@ -2272,6 +2611,48 @@ static int par_threads(void) {
     return par_mode;
 }
 
+// DKB_PAR_FB (off by default; 1 on, ab: on in the B blocks of DKB_AB), only with VK_FEEDBACK_RESTART (RADV's default):
+// a slice starts with every attachment counted as written (par_record), so the first of its draws that samples an
+// attachment of the pass asks for a pass restart, which a slice cannot make: a hazard, and after PAR_BAN_AFTER of them
+// the target set is never sliced again. On the heavy wide view of Bananza 3.2.0 (RX 7900 XT, RADV) that left the two
+// biggest passes, about 2,900 of 7,900 draws a frame, on the submitting thread for the rest of the run, banned within
+// three frames of the level loading (the hazards came from vk_exec_pass_end in pass_restart, called by
+// vk_exec_draw.c feedback_prepare).
+// With it on, the collection keeps what the draws it took may have written (vk_exec_draw_fb_writes: feedback_written's
+// rule with the draw's fragment shader outputs, every output while the shader is not known) and asks each draw which attachments
+// its fragment shader samples (vk_exec_draw_fb_sampled). A draw that samples one of those ends the collection before
+// it, and starts the next one: the pass ends behind the slices and begins again behind the full barrier of
+// vk_exec_pass_begin, which is the restart the unsliced replay makes there (feedback_prepare), and its slices start
+// from what the collection knows (sfb) instead of all attachments. In the A blocks of ab, a target set whose
+// collection stopped that way is refused like a banned one (fbneed), which is the steady state without the switch,
+// minus the hazards' dropped restarts.
+static int par_fb_mode = -1;
+static _Thread_local int par_fb_stop;   // the collection ended before a draw that restarts the pass: start the next at it
+static uint64_t par_fb_stops, par_fb_refused, par_fb_small;
+static int par_fb_knob(void) {
+    if (par_fb_mode < 0) {
+        int m = rt_knob("PAR_FB", "0");
+        if (m && vk_ctx()->feedback != VK_FEEDBACK_RESTART) m = 0;
+        if (m) rt_log("vk: a sliced pass's collection ends before a draw that samples an attachment its draws may have "
+                      "written, and its slices start from those writes (DKB_PAR_FB=%s)", m == 2 ? "ab" : "1");
+        par_fb_mode = m;
+    }
+    return par_fb_mode;
+}
+
+// par_take, par_collect_walk: 1 when the draw at ex ends the collection (DKB_PAR_FB); else the draw's writes are added.
+static inline int par_fb_check(VkExec *ex) {
+    if (!PC.fbchk) return 0;
+    if (PC.draws && PC.fbd && (vk_exec_draw_fb_sampled(ex) & PC.fbd)) {   // never at the first draw: it starts the collection
+        ParHist *e = par_find(PC.sig, 0);
+        if (e) e->fbneed = 1;
+        par_fb_stops++;
+        par_fb_stop = 1;
+        return 1;
+    }
+    return 0;
+}
+
 static int par_start(VkExec *ex) {
     par_threads();
     // An open pass (a clear opened it) can still be sliced: it is ended and opened again below. One look per pass.
@@ -2293,6 +2674,16 @@ static int par_start(VkExec *ex) {
     if (!e) return pass_why = PAR_WHY_NEW, par_no[0]++, 0;
     if (e->draws < PAR_MIN_DRAWS) return pass_why = PAR_WHY_SMALL, par_no[0]++, 0;
     if (e->banned >= PAR_BAN_AFTER) return pass_why = PAR_WHY_BANNED, par_no[1]++, 0;
+    int fbm = par_fb_knob();
+    if (fbm && e->fbneed && !RT_KNOB_ON(fbm)) return pass_why = PAR_WHY_BANNED, par_no[1]++, par_fb_refused++, 0;
+    // A set whose collections end at feedback restarts comes in pieces, and after the big one Bananza's G-buffer pass
+    // has a run of pieces of 10-30 draws (a draw samples the depth the draws before it wrote): slicing those cost more
+    // than they took (2.3 ms a frame more replay on that view). Such a set's piece is sliced only when the same piece
+    // took PAR_MIN_DRAWS or more the last time (par_expect, kept for those only).
+    if (fbm && e->fbneed) {
+        uint32_t *px = par_expect(par_piece_key(sig, 0), 0);
+        if (!px || *px < PAR_MIN_DRAWS) return pass_why = PAR_WHY_SMALL, par_no[0]++, par_fb_small++, 0;
+    }
     if (ex->pass_noatt) return pass_why = PAR_WHY_NOATT, par_no[2]++, 0;
     // Before the restart below: a device that cannot inherit queries must not lose the open pass for nothing.
     if (!vk_exec_oq_sliceable()) return pass_why = PAR_WHY_QUERY, pass_tried = 1, par_skipped_oq++, 0;
@@ -2342,7 +2733,10 @@ static int par_start(VkExec *ex) {
     par_pass_take(&par_pass[PC.upd], ex);
     par_usd[PC.upd] = vk_usnap_drops();   // the uniform copies as of the pass's start (vk_usnap_view)
     par_ttb[PC.upd] = vk_texture_takebacks();   // non-waiting render-target takebacks before this pass (vk_texture_view)
-    vk_dlss_jitter_take(ex->depth.image, &par_jit[PC.upd]);   // its draws' jitter, before the evaluation moves it
+    if (vk_pre_tonemap_active() && (ex->upscale_stage != VK_UPSCALE_STAGE_PRE || !pre_pt_plan.armed))
+        par_jit[PC.upd] = (VkDlssJitterView){0};
+    else
+        vk_dlss_jitter_take(ex->depth.image, &par_jit[PC.upd]);   // its draws' jitter, before the evaluation moves it
     vk_exec_draw_slices_begin(par_nworkers + 1, PC.upd);   // the pass's slices read the inline uniform updates noted so far
     vk_exec_draw_twins_snap(ex, PC.upd, twins);            // and the depth twins copied above
     uint32_t *x = par_expect(par_piece_key(sig, 0), 0);
@@ -2350,6 +2744,11 @@ static int par_start(VkExec *ex) {
     PC.on = 1, PC.sig = sig, PC.draws = 0, PC.twin = known;
     PC.dlss_done = 0, PC.inline_binds = (uint8_t)vk_exec_draw_inline_ok(ex);
     PC.slice_size = PC.slice_draws = par_size();   // the first draw starts a slice
+    // ab: the A blocks collect as without the switch (no check), apart from refusing the fbneed sets above.
+    PC.fbchk = (uint8_t)(fbm && RT_KNOB_ON(fbm)), PC.fbd = ex->fb_dirty;   // 0: the pass has just begun
+    PC.fball = ex->depth.image ? 0x100 : 0;
+    for (uint32_t i = 0; i < ex->pass_ncolor && i < 8; i++)
+        if (ex->color[i].image) PC.fball |= 1u << i;
     par_t0 = kern_now_ns();
     par_wake_workers();   // they spin while the pass is collected
     return 1;
@@ -2520,6 +2919,7 @@ static int par_take(VkExec *ex, const op_hdr *h, const void *a) {
     // (par_indirect) brings that back.
     case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_IDX_IND:
         if (h->op == OP_DRAW_IDX_IND && !par_indirect()) return 0;
+        if (par_fb_check(ex)) return 0;
         if (PC.slice_draws >= PC.slice_size && PC.nslices < PAR_MAX_SLICES) {
             // A new slice starts at this draw, from ex as it is now; the one before is complete and goes to the workers.
             if (PC.nslices > PC.s0) par_publish();
@@ -2530,10 +2930,12 @@ static int par_take(VkExec *ex, const op_hdr *h, const void *a) {
             PC.snote[i] = (uint8_t)vk_sync_noting();
             PC.stag[i] = wb_tag_walk;
             pss0[i] = (uint16_t)PC.s0;
+            PC.sfb[i] = PC.fbchk ? PC.fbd : 0x1ff, PC.schk[i] = PC.fbchk;
             __atomic_store_n(&pdone[i], 0, __ATOMIC_RELAXED);
             PC.slice_draws = 0;
             PC.slice_size = par_size();
         }
+        if (PC.fbchk && PC.fbd != PC.fball) PC.fbd |= vk_exec_draw_fb_writes(ex, PC.fball & ~PC.fbd);
         PC.slice_draws++, PC.draws++;
         vk_exec_frame.draws_seen++;
         // DLSS takes the scene's depth and camera from the first scene draw of a pass, in draw order. The slices are
@@ -2556,6 +2958,7 @@ typedef struct {
     ParCb cb;
     uint32_t fb_dirty;
     int recorded, hazard;
+    uint8_t fbu;         // DKB_PAR_FB: its hazards all came from feedback restarts, in a collection that did not check
     ViewEnt *views;      // views the slice made (freed with the submission)
     int nviews;
     VkSyncNote *note;    // what the slice drew, for DKB_PERF_SLOW_GPU_MS (par_notes), NULL when its part is untimed
@@ -2564,6 +2967,7 @@ typedef struct {
 } ParOut;
 
 static ParOut par_out[PAR_MAX_SLICES];
+static int par_hz_fbu;   // DKB_PAR_FB: all hazards par_outputs met last were ParOut.fbu ones (par_hazards)
 
 // Records slice i into a secondary command buffer of pp, from the slice's copy of the replay state, into w.
 static void par_rec_note(int worker, int i, uint64_t ns) {   // DKB_TRACE=perf: who recorded slice i, and how long
@@ -2590,7 +2994,7 @@ static void par_record(int i, ParPool *pp, VkExec *w, struct DrawCtx *dc) {
     w->cb = cb, w->recorded = 0, w->dirty = VK_EXEC_DIRTY_ALL;
     // Feedback targets: what earlier slices wrote is not known here, so every attachment counts as written and the
     // slice's first draw that samples one records its by-region barrier (vk_exec_draw.c feedback_barrier).
-    w->fb_dirty = 0x1ff;
+    w->fb_dirty = PC.sfb[i];   // 0x1ff unless DKB_PAR_FB's collection knew better (par_take)
     w->views = NULL, w->nviews = 0, w->cap_views = 0;   // the slice's own; merged into the primary's after
     w->barrier_at = w->cs_tail = w->cs_barrier_at = -1, w->game_barrier = 0;
     w->fb_fs = NULL, w->fb_serial = w->fb_pass = w->fb_sampled = 0, w->tex_serial = 0, w->fs_tex_serial = 0, w->pipe_serial = 0;
@@ -2599,7 +3003,7 @@ static void par_record(int i, ParPool *pp, VkExec *w, struct DrawCtx *dc) {
     vk_usnap_view(par_usd[PC.supd[i]] + 1);   // the drops made before the pass began
     vk_texture_view(par_ttb[PC.supd[i]] + 1);   // hide non-waiting takebacks made after the pass began
     vk_dlss_jitter_view(&par_jit[PC.supd[i]]);   // the jitter as of the pass's start (vk_dlss.c vk_dlss_jitter_take)
-    par_slice = 1, par_hazard = 0, par_ntw = 0;
+    par_slice = 1, par_hazard = 0, par_ntw = 0, par_nonfb = 0, par_fbsite = 0;
     VkSyncNote *note = vk_sync_slice_note_begin(PC.snote[i]);   // not the part's note, which the replay keeps writing
     vk_mem_count_quiet(1), vk_usnap_quiet(1);
     uint32_t tag = vk_mem_wb_tag(PC.stag[i]);
@@ -2617,7 +3021,8 @@ static void par_record(int i, ParPool *pp, VkExec *w, struct DrawCtx *dc) {
     vk_mem_count_quiet(0), vk_usnap_quiet(0), vk_usnap_view(0), vk_texture_view(0);
     vk_dlss_jitter_view(NULL);
     if (vkEndCommandBuffer(cb) != VK_SUCCESS) rt_fatal("vk: secondary command buffer end failed");
-    par_out[i] = (ParOut){{pp, cb}, w->fb_dirty, w->recorded, par_hazard, w->views, w->nviews, note, par_ntw};
+    par_out[i] = (ParOut){{pp, cb}, w->fb_dirty, w->recorded, par_hazard, (uint8_t)(!par_nonfb && !PC.schk[i]),
+                          w->views, w->nviews, note, par_ntw};
     memcpy(par_out[i].tw, par_tw, sizeof par_tw);
 }
 
@@ -2742,6 +3147,11 @@ static void par_flush(VkExec *ex) {
             rt_log("perf: sliced passes %llu with %llu slices and %llu draws; %llu passes not sliced for want of "
                    "inherited queries", (unsigned long long)par_passes, (unsigned long long)par_slices,
                    (unsigned long long)par_sliced_draws, (unsigned long long)par_skipped_oq);
+        if (par_mode > 0 && par_fb_mode > 0)
+            rt_log("perf: walk: collections ended before a draw that samples a written attachment %llu, passes refused in "
+                   "the A blocks for it %llu, small pieces of such sets left unsliced %llu (DKB_PAR_FB)",
+                   (unsigned long long)par_fb_stops, (unsigned long long)par_fb_refused, (unsigned long long)par_fb_small);
+        par_fb_stops = par_fb_refused = par_fb_small = 0;
         if (par_mode > 0) {
             char line[400];
             size_t o = 0;
@@ -3059,13 +3469,14 @@ static int par_outputs(VkExec *ex, int s0, int s1, int held, uint64_t sig, const
     VkCommandBuffer *cbs = malloc(sizeof *cbs * (size_t)(n ? n : 1));
     if (!done || !cbs) rt_fatal("vk: out of memory");
     done->n = 0;
-    int hazard = 0;
+    int hazard = 0, fbu = 1;
     for (int i = s0; i < s1; i++) {
         ParOut *o = &par_out[i];
         done->cb[done->n++] = o->cb;
         cbs[i - s0] = o->cb.cb;
         if (!held) ex->fb_dirty |= o->fb_dirty, ex->recorded += o->recorded;
         if (o->hazard > hazard) hazard = o->hazard;
+        if (o->hazard && !o->fbu) fbu = 0;
         if (o->ntw) {
             ParHist *e = par_find(sig, 1);
             int miss = o->ntw > PAR_TWINS;
@@ -3083,6 +3494,7 @@ static int par_outputs(VkExec *ex, int s0, int s1, int held, uint64_t sig, const
                                "sliced pass", o->tw[k]);
                 } else miss = 1;
             }
+            if (miss) fbu = 0;
             if (miss && !hazard) hazard = 1;
         }
         for (int k = 0; k < o->nviews; k++) {   // the slice's views go with the submission like the primary's
@@ -3092,6 +3504,7 @@ static int par_outputs(VkExec *ex, int s0, int s1, int held, uint64_t sig, const
         free(o->views);
     }
     *done_out = done, *cbs_out = cbs;
+    par_hz_fbu = fbu;
     return hazard;
 }
 
@@ -3108,6 +3521,13 @@ static void par_hazards(int hazard, uint64_t sig) {
     // A feedback target learned inside a slice is one: its pass restart was dropped, and the next pass attaches
     // the target in the feedback layout, so a few hazards are expected; a set that keeps having them is left alone.
     par_no[3]++;
+    // DKB_PAR_FB: hazards that only dropped feedback restarts, in a collection that did not check for them (the A
+    // blocks of ab), mark the set for checking instead of counting towards its ban: its next collection in a B block
+    // splits at those draws. A checked collection whose slice still had one counts as before.
+    if (par_fb_mode > 0 && hazard == 1 && par_hz_fbu) {
+        e->fbneed = 1;
+        return;
+    }
     if (hazard >= 2 && e->banned < PAR_BAN_AFTER) {
         // A draw of a slice stored into a range a uniform snapshot copy covers: which later bindings take the copy
         // follows the draw order, which slices recorded at once do not keep.
@@ -3230,6 +3650,21 @@ void vk_exec_lookahead(VkExec *ex) {
     }
 }
 
+// A run of geometry fallback draws held for one end of the pass (vk_exec_draw.c gs_flush) ends before any op that does
+// work, a fallback draw excepted: an indexed draw that is not one ends it in prepare_draw, before it records anything.
+// Only the replay thread holds one.
+static void gs_run_end(VkExec *ex, uint32_t op) {
+    switch (op) {
+    case OP_DRAW: case OP_DRAW_IDX_IND: case OP_DISPATCH: case OP_DISPATCH_IND: case OP_SET_RT:
+    case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_BARRIER: case OP_COPY_B2B: case OP_COPY_B2T: case OP_COPY_T2B:
+    case OP_COPY_T2T: case OP_COPY_STRIDE: case OP_CLEAR_TEX: case OP_CLEAR_BUF: case OP_RESET_COUNTER: case OP_UPDATE_UB:
+    case OP_SIGNAL_EVENT: case OP_REPORT_COUNTER: case OP_END:
+        if (ex == &X && vk_exec_gs_pending(ex)) vk_exec_gs_flush(ex);
+        break;
+    default: break;
+    }
+}
+
 static void walk(VkExec *ex, const op_hdr *h, int depth);
 static _Thread_local int par_skip_start;   // stop op after a mid-OP_CALL flush in par_collect_walk: replay it unsliced, as walk() does
 
@@ -3267,6 +3702,7 @@ static inline void apply_vstream_inline(vs_st dst[16], const p_bind_vstream *b) 
 // sibling OP_CALL targets 6 ops ahead. Returns the op at which collection stopped (at d0: *resumed = 0, PC.on == 1 if
 // OP_END else flushed; when stopped mid-OP_CALL with depth > d0: flushes, unwinds remaining callee ops via walk(), and
 // returns the next op at d0 with *resumed = 1).
+static inline int fe_halted(const VkExec *ex);   // DKB_FENCE_EARLY, below
 static const op_hdr *par_collect_walk(VkExec *ex, const op_hdr *h, int d0, int *resumed) {
     int depth = d0, nops = PC.nops;
     int slice_draws = PC.slice_draws, slice_size = PC.slice_size, draws = PC.draws;
@@ -3511,6 +3947,10 @@ static const op_hdr *par_collect_walk(VkExec *ex, const op_hdr *h, int d0, int *
             continue;
         case OP_DRAW: case OP_DRAW_IDX: case OP_DRAW_IDX_IND:
             if (__builtin_expect(nops == PAR_MAX_OPS || vk_dump_armed || (op == OP_DRAW_IDX_IND && !par_indirect()), 0)) goto stop;
+            if (__builtin_expect(PC.fbchk, 0)) {
+                PC.draws = draws;   // par_fb_check reads it
+                if (par_fb_check(ex)) goto stop;
+            }
             if (__builtin_expect(slice_draws >= slice_size && PC.nslices < PAR_MAX_SLICES, 0)) {
                 if (last_vattr) apply_vattr_inline(ex->pipe.vattr, last_vattr), last_vattr = NULL;
                 if (last_vstream) apply_vstream_inline(ex->pipe.vstream, last_vstream), last_vstream = NULL;
@@ -3523,10 +3963,12 @@ static const op_hdr *par_collect_walk(VkExec *ex, const op_hdr *h, int d0, int *
                 PC.snote[i] = (uint8_t)vk_sync_noting();
                 PC.stag[i] = wb_tag_walk;
                 pss0[i] = (uint16_t)PC.s0;
+                PC.sfb[i] = PC.fbchk ? PC.fbd : 0x1ff, PC.schk[i] = PC.fbchk;
                 __atomic_store_n(&pdone[i], 0, __ATOMIC_RELAXED);
                 slice_draws = 0;
                 slice_size = par_size();
             }
+            if (__builtin_expect(PC.fbchk, 0) && PC.fbd != PC.fball) PC.fbd |= vk_exec_draw_fb_writes(ex, PC.fball & ~PC.fbd);
             slice_draws++, draws++;
             vk_exec_frame.draws_seen++;
             draws_total++, pass_draws++;
@@ -3564,9 +4006,12 @@ stop:
         for (int k = d0; k < depth; k++) walk_ret[k] = ret[k];
         walk_at = h, walk_depth = depth;
     }
-    par_skip_start = 1;
+    // A stop before a draw that restarts the pass (DKB_PAR_FB) lets that draw start the next collection.
+    par_skip_start = !par_fb_stop;
+    par_fb_stop = 0;
     while (depth > d0) {
         walk(ex, h, depth);
+        if (fe_halted(ex)) break;   // DKB_FENCE_EARLY: the walk stopped before the upscaler; the rest is the tail's
         if (pd_n) par_settle_ready(ex);
         if (split_draws >= split_n) maybe_split(ex);
         h = ret[--depth];
@@ -3575,8 +4020,80 @@ stop:
     return h;
 }
 
+// ---- DKB_FENCE_EARLY: the guest's fence before the upscaler (vk.h; vk_sync.c vk_sync_submit_guest)
+// A heavy frame of Bananza is one serial chain: the render thread replays the frame's submission, the game's main thread
+// waits in nvnSyncWait for its fence, runs ~1 ms and only then lets the render thread replay the next frame. The last
+// part of the submission is FSR 4 (4.2-5.0 ms of GPU at 4K, which replaces the game's upscaler dispatch), then the 4K
+// HUD and the HDR output pass, so the guest's fence, and the whole next frame, waited for them. Here the walk stops
+// before the upscaler dispatch (op_dispatch asks, vk_exec_fe_request), the first half ends as a submission does and
+// signals F; vk_exec_record_resume replays the rest as a submission of its own, F + 1, and the guest's sync gets F when
+// the tail recorded nothing the guest can observe (vk_fe_mask stays 0), else F + 1 as before.
+//
+// Why the guest cannot tell, when the tail is clean:
+// - Everything the guest can observe of a submission's GPU work reaches it through completion side effects keyed to the
+//   value the work was recorded under (ex->fence): the write-back of GPU writes into CPU-visible buffers (cb_done,
+//   vk_gpu_written_many), counter reports, events, occlusion results, mirror write-backs (vk_mem_mirror_end), and the
+//   write-back of mirrored render targets (vk_texture.c, stamped with vk_exec_recording_fence). The first half's are
+//   keyed F and done before F counts as done; anything the tail would add is keyed F + 1, and every kind of it marks the
+//   tail dirty (note_written, vk_mem_gpu_wrote*, gpu_written_entry for mirrored textures, the transfer ops below), so a
+//   guest that could see it waits for F + 1. A dirty tail is the old behaviour. Exceptions, the tail's effects that need
+//   no GPU result, which take effect at F instead (vk_sync.c fe_commit, queued only once the tail is on the GPU queue):
+//   counter reports other than samples passed (the callback writes a host time), event signals, and inline uniform
+//   updates (the command holds the bytes: their guest copy is written at F, and the shadow sync leaves those ranges
+//   alone until F + 1, then takes a guest write made in between). In Bananza the tail is FSR 4, ~40 HUD/HDR draws, 60
+//   inline uniform updates, 14 timestamp reports and 5 event signals: all of that kind.
+// - The guest's wait for F writes small mirrored targets back (cpu_synced): their copies are queued right behind the
+//   first half (vk_texture_copy_small), else they would queue behind the tail and the wait would last until it ends.
+// - Reads the guest makes that wait for a writer's fence (ReadTexels, guest reads of render-target storage) find the
+//   tail's targets stamped F + 1 and wait for that.
+// - The tail reads guest memory the guest may rewrite once released at F: through the shadow storage, which only
+//   shadow_put changes, at a later submission's sync; vk_memory.c guards the tail's ranges there until the GPU reached
+//   F + 1 (vk_mem_fe_guard). Uniform blocks come from the first half's snapshot (vk_usnap_refence), textures and
+//   mirrors change only through GPU copies queued behind the tail.
+// - GPU order: the tail ends, as every submission does, with a full barrier (record_impl: ALL_COMMANDS to ALL_COMMANDS),
+//   so the commands of every later submission (the next frame's passes, which overwrite the upscaler's inputs and the
+//   HUD's target, the present's blit) start after the tail is done; no double buffering is needed. Both halves are
+//   submitted under one hold of the submission lock, so no other submission comes between them, and both are on the
+//   queue before nvnQueueSubmitCommands returns, before any guest thread can hold a sync of F.
+// - Object lifetimes: the tail's views, descriptor pools, scratch and upscaler contexts are keyed F + 1 (it is a
+//   submission of its own); the first half's views are freed at F and the tail makes its own (views_to_fence resets the
+//   list). Guest releases after F defer to the values issued by then, which include F + 1.
+// Not armed with the asynchronous replay (values are reserved at enqueue), without the shadow storage (the GPU would
+// read guest memory itself) or with DKB_OBJMV (per-submission object store).
+static struct {
+    int armed;                       // this recording may stop before the upscaler dispatch (vk_exec_fe_arm)
+    int req, stopped;                // op_dispatch asked to stop there; the walk stopped
+    const op_hdr *h;                 // the dispatch the walk stopped at: the second half starts with it
+    int depth, hi;                   // its call depth, and the index of the handle it is in
+    const op_hdr *ret[CALL_DEPTH];   // where the calls it is inside return to
+} FE;
+
+void vk_exec_fe_arm(int on) {
+    FE.armed = on && !vk_objmv_on, FE.req = 0;   // DKB_OBJMV keeps a per-submission object store: never split
+    if (on) FE.stopped = 0;
+}
+int vk_exec_fe_stopped(void) { return FE.stopped; }
+int vk_exec_fe_wanted(void) { return FE.armed && !FE.req && x_here; }
+int vk_exec_fe_request(void) {
+    if (!FE.armed || FE.req || !x_here) return 0;
+    FE.req = 1;
+    return 1;
+}
+
+static void fe_stop(const op_hdr *h, int depth) {
+    FE.stopped = 1, FE.h = h, FE.depth = depth;
+    for (int k = 0; k < depth; k++) FE.ret[k] = walk_ret[k];
+}
+
+// The first half's recording stopped before the upscaler: every walk on the way out returns at once, so nothing after
+// the stop is recorded in the first half (vk_exec_record_resume records it). The walks out of a stop are walk's own
+// OP_CALL case, record_impl's handle loop, the loop par_collect_walk unwinds a collection with, and walk's loop after
+// par_collect_walk returned to it: each checks this.
+static inline int fe_halted(const VkExec *ex) { return __builtin_expect(FE.stopped, 0) && FE.armed && ex == &X && x_here; }
+
 static void walk(VkExec *ex, const op_hdr *h, int depth) {
     for (;;) {
+        if (fe_halted(ex)) return;   // DKB_FENCE_EARLY: stopped in a call par_collect_walk went into
         while (h == P.next && !depth) h = par_step(ex, h);
         if (ex == &X) walk_at = h, walk_depth = depth;
         if (h->size < sizeof *h || (h->size & 7) || h->op >= OP_COUNT_)
@@ -3587,6 +4104,10 @@ static void walk(VkExec *ex, const op_hdr *h, int depth) {
         if (PC.on && !P.next && par_collect_walk_on() && h->op != OP_END) {
             int res = 0;
             h = par_collect_walk(ex, h, depth, &res);
+            if (par_fb_stop) {   // DKB_PAR_FB: the draw it stopped at starts the next collection (par_start below)
+                par_fb_stop = 0;
+                if (!res) continue;
+            }
             if (res) continue;
             a = nvn_op_payload(h);
         } else if (h->op != OP_END && h->op != OP_BEGIN && h->op != OP_JUMP && h->op != OP_CALL) {
@@ -3598,10 +4119,18 @@ static void walk(VkExec *ex, const op_hdr *h, int depth) {
                 }
                 par_end_op[h->op]++;
                 par_flush(ex);
+                if (par_fb_stop) {   // DKB_PAR_FB: this draw starts the next collection
+                    par_fb_stop = 0;
+                    continue;
+                }
             } else if (!skip_par && par_run_op(h->op) == 2 && par_start(ex)) {
                 if (!P.next && par_collect_walk_on()) {
                     int res = 0;
                     h = par_collect_walk(ex, h, depth, &res);
+                    if (par_fb_stop) {
+                        par_fb_stop = 0;
+                        if (!res) continue;
+                    }
                     if (res) continue;
                     a = nvn_op_payload(h);
                 } else if (par_take(ex, h, a)) {
@@ -3611,9 +4140,14 @@ static void walk(VkExec *ex, const op_hdr *h, int depth) {
                 } else {
                     par_end_op[h->op]++;
                     par_flush(ex);
+                    if (par_fb_stop) {
+                        par_fb_stop = 0;
+                        continue;
+                    }
                 }
             }
         }
+        gs_run_end(ex, h->op);
         if (ex == &X && !ex->in_pass)   // DKB_PASS_GPU: the GPU work of ops outside passes, by op
             switch (h->op) {
             case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_DISPATCH: case OP_DISPATCH_IND: case OP_COPY_B2B: case OP_COPY_B2T:
@@ -3629,6 +4163,7 @@ static void walk(VkExec *ex, const op_hdr *h, int depth) {
             if (depth >= CALL_DEPTH) rt_fatal("vk: command buffer calls nested deeper than %d", CALL_DEPTH);
             if (ex == &X) walk_ret[depth] = nvn_op_next(h);
             walk(ex, nvn_op_first(((const p_jump *)a)->target), depth + 1);
+            if (fe_halted(ex)) return;   // DKB_FENCE_EARLY: stopped inside the call
             break;
         case OP_SET_RT: set_rt(ex, a); break;
         case OP_CLEAR_COLOR: clear_color(ex, a); break;
@@ -3659,10 +4194,23 @@ static void walk(VkExec *ex, const op_hdr *h, int depth) {
             // fall through
         case OP_SIGNAL_EVENT: case OP_REPORT_COUNTER: case OP_RESET_COUNTER: case OP_RENDER_ENABLE: case OP_RENDER_COND:
         case OP_CLEAR_BUF:
+            // DKB_FENCE_EARLY: in the tail, an op whose result the guest can see (a buffer written, a report, an event, a
+            // render condition read from guest memory) makes it dirty; image copies and clears are left to
+            // gpu_written_entry (mirrored storage), buffer-to-image copies read through the shadow guard.
+            // Counter reports other than samples passed and event signals take effect at the first half's value
+            // (vk_exec_xfer.c); render conditions and enables only read.
+            if (__builtin_expect(vk_fe_tail, 0) && h->op != OP_COPY_T2T && h->op != OP_CLEAR_TEX && h->op != OP_COPY_B2T &&
+                h->op != OP_SIGNAL_EVENT && h->op != OP_RENDER_COND && h->op != OP_RENDER_ENABLE &&
+                !(h->op == OP_REPORT_COUNTER && ((const p_report_counter *)a)->type != NVN_COUNTER_TYPE_SAMPLES_PASSED))
+                vk_fe_dirty(VK_FE_XFER);
             vk_exec_op_xfer(ex, h->op, a);
             break;
         default:
             if (!state_op(ex, h->op, a)) rt_fatal("vk: op %s has no replay handler", nvn_op_name(h->op));
+        }
+        if (__builtin_expect(FE.req, 0) && !FE.stopped && ex == &X) {   // DKB_FENCE_EARLY: op_dispatch recorded nothing
+            fe_stop(h, depth);
+            return;
         }
         if ((h->op == OP_DRAW || h->op == OP_DRAW_IDX || h->op == OP_DRAW_IDX_IND) && ex->in_pass) pass_draws++;
         // A held part goes to the queue as soon as its slices are recorded, not only at the next sliced pass or split:
@@ -3674,7 +4222,7 @@ static void walk(VkExec *ex, const op_hdr *h, int depth) {
 }
 
 static int record_impl(VkCommandBuffer cb, const uint64_t *handles, int n, uint64_t fence, uint64_t submitted_ticks,
-                       VkExecWorkFn work, void *context) {
+                       VkExecWorkFn work, void *context, int resume) {
     VkExec *ex = &X;
     if (!x_ready) state_reset(ex), vk_dump_init(), vk_objmv_init(), x_ready = 1;
     ex->cb = cb;
@@ -3700,30 +4248,49 @@ static int record_impl(VkCommandBuffer cb, const uint64_t *handles, int n, uint6
     // DKB_OBJMV (vk_objmv.c vk_objmv_submit), on every path, the work callbacks' too: it forgets the camera hash before
     // this submission's snapshot copies, and the store and the mirror of the object blocks run only with a temporal
     // upscaler. A part recorded by a helper has its draws seen out of order: the frame is left out.
-    const int objmv = vk_objmv_on && vk_objmv_submit(!par, fence);
+    const int objmv = !resume && vk_objmv_on && vk_objmv_submit(!par, fence);
     if (memory) {
         wb_tag_walk = 0;
         vk_mem_wb_tag(0);
         // Cached copies of the c4 blocks for draw merge; for DKB_OBJMV also of the camera, object and palette blocks
         // its store reads (vk_usnap.c cpu_reads)
-        vk_usnap_cpu_reads(!n ? 0 : objmv ? 2 : vk_exec_draw_merge_on());
+        if (!resume) vk_usnap_cpu_reads(!n ? 0 : objmv ? 2 : vk_exec_draw_merge_on());
         vk_mem_mirror_begin();
-        vk_usnap_begin(handles, n, fence);
+        if (!resume) vk_usnap_begin(handles, n, fence);
+        else vk_usnap_refence(fence);   // DKB_FENCE_EARLY: the first half's snapshot, as of the submit call
     }
     P.next = NULL;
-    if (work) work(ex, context);
-    else {
+    ex->upscale_stage = VK_UPSCALE_STAGE_PRE;
+    if (work) {
+        pre_dlss_reset();
+        work(ex, context);
+    } else {
+        pre_dlss_scan(ex, handles, n);
+        // Helper parts' SET_RTs are not counted, so an armed frame replays on one thread.
+        if (pre_pt_plan.armed) par = 0;
         if (vk_spec_on() && par_mode > 0) {
             static int told;
             if (!told++) rt_log("vk: passes are recorded on several threads (DKB_REPLAY_THREADS): the helper threads of DKB_REPLAY_PAR take no run");
         }
         P.rec += par;
-        for (int i = 0; i < n; i++) {
+        if (resume) {   // DKB_FENCE_EARLY: from the upscaler dispatch out through the calls it was inside, then the rest
+            vk_exec_draw_new_cb(ex);
+            for (int k = FE.depth; k >= 0; k--) {
+                for (int j = 0; j < k; j++) walk_ret[j] = FE.ret[j];
+                la_handles = handles, la_n = n, la_i = FE.hi;
+                walk(ex, k == FE.depth ? FE.h : FE.ret[k], k);
+            }
+        }
+        for (int i = resume ? FE.hi + 1 : 0; i < n; i++) {
             if (!handles[i]) rt_fatal("vk: command handle %d of a submission is null", i);
             const op_hdr *first = nvn_op_first(handles[i]);
             if (par) P.state = PS_SCAN, P.next = first;
             la_handles = handles, la_n = n, la_i = i;
             walk(ex, first, 0);
+            if (FE.stopped && FE.armed) {   // DKB_FENCE_EARLY: the first half ends before the upscaler
+                FE.hi = i;
+                break;
+            }
         }
         par_close(ex);
         walk_at = NULL, la_handles = NULL;   // the ops may go with the submission
@@ -3734,6 +4301,10 @@ static int record_impl(VkCommandBuffer cb, const uint64_t *handles, int n, uint6
     par_flush(ex);
     par_no_defer = 0;
     if (par_unmerged) vk_exec_draw_slices_end(par_nworkers + 1), par_unmerged = 0;   // no slice is recorded now
+    if (pre_pt_plan.armed) {
+        __atomic_store_n(&pre_pt_plan.armed, 0, __ATOMIC_RELAXED);
+        vk_exec_draw_fallback_dof2(ex);
+    }
     vk_exec_pass_end(ex);
     x_here = 0;
     if (ex->recorded) vk_exec_barrier(ex);   // later submissions see this one's writes
@@ -3741,7 +4312,7 @@ static int record_impl(VkCommandBuffer cb, const uint64_t *handles, int n, uint6
         uint64_t ph = perf_ph_begin_cpu();   // DKB_TRACE=perf: a part of the replay (perf.c ph_frame)
         ex->recorded += vk_mem_mirror_end(ex->cb, fence);
         perf_ph_end(PERF_PH_MIRROR_END, ph);
-        vk_usnap_end(fence);
+        if (!(FE.stopped && FE.armed)) vk_usnap_end(fence);   // a first half's snapshot goes on in its tail
     }
     views_to_fence(ex, fence);
     ex->cb = VK_NULL_HANDLE;
@@ -3756,10 +4327,15 @@ static int record_impl(VkCommandBuffer cb, const uint64_t *handles, int n, uint6
 }
 
 int vk_exec_record(VkCommandBuffer cb, const uint64_t *handles, int n, uint64_t fence, uint64_t submitted_ticks) {
-    return record_impl(cb, handles, n, fence, submitted_ticks, NULL, NULL);
+    return record_impl(cb, handles, n, fence, submitted_ticks, NULL, NULL, 0);
+}
+
+int vk_exec_record_resume(VkCommandBuffer cb, const uint64_t *handles, int n, uint64_t fence, uint64_t submitted_ticks) {
+    if (!FE.stopped || FE.armed || !FE.h || FE.hi >= n) rt_fatal("vk: DKB_FENCE_EARLY: a second half without a first");
+    return record_impl(cb, handles, n, fence, submitted_ticks, NULL, NULL, 1);
 }
 
 int vk_exec_record_work(VkCommandBuffer cb, uint64_t fence, uint64_t submitted_ticks, VkExecWorkFn work, void *context) {
     if (!work) rt_fatal("vk: work recording without a callback");
-    return record_impl(cb, NULL, 0, fence, submitted_ticks, work, context);
+    return record_impl(cb, NULL, 0, fence, submitted_ticks, work, context, 0);
 }

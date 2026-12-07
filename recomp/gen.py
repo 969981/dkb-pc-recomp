@@ -30,6 +30,8 @@ import re
 import sys
 import time
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from pathlib import Path
 
 import numpy as np
@@ -629,6 +631,32 @@ def _emit_chunk(task):
             'unsupported': dict(e.unsupported)}
 
 
+POOL_RETRIES = 2   # fresh pools after a worker died; the next failure emits the rest in this process
+
+
+def run_chunks(ctx, jobs, initargs, tasks, fn=_emit_chunk):
+    """Yield fn(task) for every task, in completion order. A multiprocessing.Pool whose worker dies loses that task and
+    waits for it forever (CPython bpo-22393); ProcessPoolExecutor raises BrokenProcessPool instead. The tasks with no
+    result yet then run again in a fresh pool, at most POOL_RETRIES times, and after that in this process. Chunk writes
+    are atomic and idempotent, so a chunk that was half done when its worker died is simply emitted again."""
+    todo = dict(enumerate(tasks))
+    for attempt in range(POOL_RETRIES + 1):
+        try:
+            with ProcessPoolExecutor(max(1, min(jobs, len(todo))), mp_context=ctx, initializer=_worker_init,
+                                     initargs=initargs) as pool:
+                futures = {pool.submit(fn, t): i for i, t in todo.items()}
+                for f in as_completed(futures):
+                    r = f.result()
+                    del todo[futures[f]]
+                    yield r
+            return
+        except BrokenProcessPool as e:
+            print(f'emit: a worker process died ({e}); {len(todo)} chunks run again', file=sys.stderr, flush=True)
+    _worker_init(*initargs)
+    for i in list(todo):
+        yield fn(todo.pop(i))
+
+
 # ------------------------------------------------------------------------------------------------ driver
 
 def table_text(name, addrs):
@@ -740,15 +768,14 @@ def main():
     ctx = mp.get_context('spawn')
     jobs, why = pick_jobs(args.jobs)
     print(f'emitting with {jobs} workers ({why})', file=sys.stderr, flush=True)
-    with ctx.Pool(jobs, initializer=_worker_init, initargs=(paths, starts_abs, table, opts)) as pool:
-        for i, r in enumerate(pool.imap_unordered(_emit_chunk, [t for _, t in tasks], chunksize=1)):
-            results[r['module']].append(r)
-            if r['error']:
-                errors.append(r['error'])
-            done_at[r['module']] = time.perf_counter() - t_emit
-            if (i + 1) % 200 == 0 or i + 1 == len(tasks):
-                print(f'emitted {i + 1}/{len(tasks)} chunks, {time.perf_counter() - t_emit:.0f}s', file=sys.stderr,
-                      flush=True)
+    for i, r in enumerate(run_chunks(ctx, jobs, (paths, starts_abs, table, opts), [t for _, t in tasks])):
+        results[r['module']].append(r)
+        if r['error']:
+            errors.append(r['error'])
+        done_at[r['module']] = time.perf_counter() - t_emit
+        if (i + 1) % 200 == 0 or i + 1 == len(tasks):
+            print(f'emitted {i + 1}/{len(tasks)} chunks, {time.perf_counter() - t_emit:.0f}s', file=sys.stderr,
+                  flush=True)
 
     for name, d in info.items():
         rs = sorted(results[name], key=lambda r: r['number'])

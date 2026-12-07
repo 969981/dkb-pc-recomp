@@ -50,6 +50,8 @@ static unsigned failures;
 static void rt_fatal(const char *fmt, ...) { (void)fmt; abort(); }
 enum { VK_SPEC_WRITE = 1 };
 static int vk_spec_fail(int why) { (void)why; abort(); }
+#define vk_fe_tail 0   // DKB_FENCE_EARLY: no split submission here
+#define vk_fe_dirty(why) ((void)0)
 static CbRes *cb_res(VkExec *ex) { (void)ex; return &res; }
 @GROW@
 static void vk_mem_gpu_pending(uint64_t addr, uint64_t size) {

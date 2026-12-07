@@ -16,6 +16,7 @@
 #include "spirv_hdr_shoulder.h"
 #include "spirv_lq_fold.h"
 #include "spirv_nan_guard.h"
+#include "spirv_precise_fma.h"
 #include "spirv_rewrite.h"
 #include "spirv_screen_uv.h"
 
@@ -240,6 +241,28 @@ static uint32_t *lq_fold(const GfxShader *src, const uint32_t *w, uint64_t words
     return o;
 }
 
+// The precise multiply and add rewrite (spirv_precise_fma.c) is for MoltenVK, whose SPIRV-Cross keeps NoContraction
+// through optimisation-disabled helper calls that make a large stage take tens of seconds to build. On by default
+// there; DKB_PRECISE_FMA=0 keeps the helpers, =1 rewrites on any driver.
+static int precise_fma_platform;
+void gfx_spirv_set_precise_fma_platform(int moltenvk) { precise_fma_platform = moltenvk; }
+
+static uint32_t *precise_fma(const uint32_t *w, uint64_t words, uint64_t *out_n) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = cfg_get("DKB_PRECISE_FMA");
+        on = e && *e ? strcmp(e, "0") != 0 : precise_fma_platform;
+        rt_log("vk: precise float multiplies and adds %s (DKB_PRECISE_FMA%s)", on ? "written as fma" : "left to the driver",
+               e && *e ? "" : " default");
+    }
+    if (!on) return NULL;
+    unsigned nm = 0, na = 0;
+    uint64_t n = 0;
+    uint32_t *o = spirv_precise_fma(w, words, &n, &nm, &na);
+    if (o) *out_n = n;
+    return o;
+}
+
 uint32_t *gfx_spirv_final(const GfxShader *src, const uint32_t *w, uint64_t words, int geometry_chain,
                           uint32_t clip_cull_limit, uint64_t *out_words) {
     uint64_t lq_n = 0;
@@ -299,13 +322,16 @@ uint32_t *gfx_spirv_final(const GfxShader *src, const uint32_t *w, uint64_t word
     if (hs) w = hs, words = hs_n;
     uint32_t *nan = nan_guard(src, w, words, &words);
     if (nan) w = nan;
+    uint32_t *pf = precise_fma(w, words, &words);   // last: the rewrites before it may add multiplies
+    if (pf) w = pf;
     spv_dump(w, words, src);
     uint64_t ov_n = 0;
     uint32_t *ov = spv_override(w, words, &ov_n);
     if (ov) w = ov, words = ov_n;
     // w is the last copy made, or still the caller's module: that copy is the result, the earlier ones go
-    uint32_t *last = ov ? ov : nan ? nan : hs ? hs : fmz ? fmz : suv ? suv : fixed ? fixed : lq;
+    uint32_t *last = ov ? ov : pf ? pf : nan ? nan : hs ? hs : fmz ? fmz : suv ? suv : fixed ? fixed : lq;
     if (ov != last) free(ov);
+    if (pf != last) free(pf);
     if (nan != last) free(nan);
     if (hs != last) free(hs);
     if (fmz != last) free(fmz);

@@ -2,7 +2,10 @@
 import argparse
 from pathlib import Path
 import subprocess
+import sys
 
+# MinGW links winpthread statically (as build_game.py does); ld64 has no -Bstatic, and libSystem carries pthreads.
+PTHREAD = [] if sys.platform == 'darwin' else ['-Wl,-Bstatic', '-lpthread', '-Wl,-Bdynamic']
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -18,7 +21,7 @@ def main():
         subprocess.run([args.cc, '-std=gnu11', opt, '-Wall', '-Wextra', '-Werror',
                         '-I', str(ROOT / 'runtime'), '-I', str(args.deps / 'include'),
                         str(ROOT / 'tests/codec_abi.c'), '-L', str(args.deps / 'lib'),
-                        '-lvpx', '-Wl,-Bstatic', '-lpthread', '-Wl,-Bdynamic', '-o', str(exe)], check=True)
+                        '-lvpx', *PTHREAD, '-o', str(exe)], check=True)
         subprocess.run([str(exe)], check=True)
     return 0
 

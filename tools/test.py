@@ -45,6 +45,9 @@ RUNS = ROOT / 'build' / 'test' / 'runner'
 WIN = os.name == 'nt'
 EXE = '.exe' if WIN else ''
 MSYS = Path(os.environ.get('MSYS2_ROOT', 'C:/msys64')) / 'ucrt64'
+DARWIN = sys.platform == 'darwin'
+# Homebrew's LLVM, which tools/build_game.py builds with on macOS: Apple's clang lacks llvm-ar and is not the verified one.
+HOMEBREW = Path('/opt/homebrew')
 TIER_NAMES = {0: 'python', 1: 'host', 2: 'gpu', 3: 'game', 4: 'scenario'}
 SKIP_EXIT = 77   # a test that exits 77 is skipped, with its last output line as the reason (the automake convention)
 
@@ -67,17 +70,39 @@ def _msys(name):
     return MSYS / 'bin' / (name + EXE) if WIN else None
 
 
+def _brew_llvm(name):
+    return HOMEBREW / 'opt' / 'llvm' / 'bin' / name if DARWIN else None
+
+
+def _darwin_deps():
+    """Homebrew ships the Vulkan headers but no vk_mem_alloc.h, which tools/build_game.py fetches into toolchain/vma.
+    The tests take one root holding both, so it is assembled from symlinks under build/test."""
+    vma = ROOT / 'toolchain' / 'vma' / 'vk_mem_alloc.h'
+    if not (HOMEBREW / 'include' / 'vulkan' / 'vulkan.h').is_file() or not vma.is_file():
+        return None
+    root = ROOT / 'build' / 'test' / 'deps-darwin'
+    links = {Path('include') / n: HOMEBREW / 'include' / n for n in ('vulkan', 'vk_video')}
+    links[Path('include') / 'vma'] = vma.parent
+    links[Path('lib')] = HOMEBREW / 'lib'
+    for rel, target in links.items():
+        link = root / rel
+        if target.exists() and not link.exists():
+            link.parent.mkdir(parents=True, exist_ok=True)
+            link.symlink_to(target, target_is_directory=True)
+    return root
+
+
 def _deps():
     """A root holding include/vulkan/vulkan.h and include/vma/vk_mem_alloc.h (MSYS2's ucrt64, or /usr)."""
     for root in ([MSYS] if WIN else []) + [Path('/usr'), ROOT / 'toolchain' / 'deps-mingw']:
         if (root / 'include' / 'vulkan' / 'vulkan.h').is_file() and (root / 'include' / 'vma' / 'vk_mem_alloc.h').is_file():
             return root
-    return None
+    return _darwin_deps() if DARWIN else None
 
 
 def _layer_dir():
     for d in ([MSYS / 'bin', MSYS / 'share' / 'vulkan' / 'explicit_layer.d'] if WIN else []) + \
-             [Path('/usr/share/vulkan/explicit_layer.d')]:
+             [Path('/usr/share/vulkan/explicit_layer.d'), HOMEBREW / 'share' / 'vulkan' / 'explicit_layer.d']:
         if (d / 'VkLayer_khronos_validation.json').is_file():
             return d
     sdk = os.environ.get('VULKAN_SDK')
@@ -90,7 +115,7 @@ def _vulkan_library():
     if WIN:
         return _first(MSYS / 'lib' / 'libvulkan-1.dll.a',
                       os.environ.get('VULKAN_SDK') and Path(os.environ['VULKAN_SDK']) / 'Lib' / 'vulkan-1.lib')
-    return _first('/usr/lib/x86_64-linux-gnu/libvulkan.so', '/usr/lib/libvulkan.so')
+    return _first('/usr/lib/x86_64-linux-gnu/libvulkan.so', '/usr/lib/libvulkan.so', HOMEBREW / 'lib' / 'libvulkan.dylib')
 
 
 def _exefs():
@@ -106,9 +131,9 @@ TOOLS = {
     'python314': ('Python 3.14 environment for the installer GUI tests',
                   lambda: _first(ROOT / '.venv-py314' / ('Scripts/python.exe' if WIN else 'bin/python'))),
     'cc': ('C compiler (Clang)', lambda: _first(os.environ.get('CC') and _which(os.environ['CC']), _msys('clang'),
-                                                _which('clang'))),
+                                                _brew_llvm('clang'), _which('clang'))),
     'cxx': ('C++ compiler (Clang)', lambda: _first(os.environ.get('CXX') and _which(os.environ['CXX']), _msys('clang++'),
-                                                   _which('clang++'))),
+                                                   _brew_llvm('clang++'), _which('clang++'))),
     'glslc': ('glslc (shaderc)', lambda: _first(_msys('glslc'), _which('glslc'))),
     'spirv_val': ('spirv-val (SPIRV-Tools)', lambda: _first(_msys('spirv-val'), _which('spirv-val'))),
     'deps': ('dependency root with include/vulkan and include/vma', _deps),
@@ -279,6 +304,11 @@ def run_one(t, tools, gpu, verbose):
     env['PYTHONUTF8'] = '1'
     env['PYTHONDONTWRITEBYTECODE'] = '1'
     env.setdefault('DKB_VOLUME', '0')   # games the tests start are silent unless the caller sets a volume
+    if DARWIN and HOMEBREW.is_dir():
+        # Homebrew's headers and libraries (SDL3, zstd, libvpx, opus) are not on Clang's default search paths, as /usr's
+        # are on Linux; tools/build_game.py passes them as -I and -L, the tests' own compiles get them from here.
+        for var, sub in (('CPATH', 'include'), ('LIBRARY_PATH', 'lib')):
+            env[var] = os.pathsep.join(filter(None, [env.get(var), str(HOMEBREW / sub)]))
     # The tests that pick their own compiler read CC/CXX; MSYS2's bin goes first so its DLLs and tools are found.
     if 'cc' in tools:
         env['CC'] = str(tools['cc'])

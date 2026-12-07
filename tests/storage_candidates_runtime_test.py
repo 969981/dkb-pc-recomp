@@ -99,7 +99,7 @@ int vk_mem_resolve(uint64_t addr, uint64_t n, VkMemSpan *span) {
         'static VkDescriptorBufferInfo zero_info(', 'static int bind_range(',
         'static void c0_fill(', 'static int find_stage_scan(',
         'static int ssbo_slot(', 'static int ubo_ptr_res(')]
-    pieces += [function(draw, 'static void upd_note('), function(draw, 'static int upd_read('),
+    pieces += [function(draw, 'static void upd_note('), function(draw, 'static int upd_read(const VkExec *ex, uint64_t a, void *out, size_t n) {'),
                function(draw, 'static uint64_t ubo_ptr('),
                '#define find_stage(dc, p, st, ctl, code, len) ((void)(dc), find_stage_scan(p, st, ctl, code, len))\n',
                # bind_range asks for a stage origin only when vk_sync_noting(), which is 0 in this fixture

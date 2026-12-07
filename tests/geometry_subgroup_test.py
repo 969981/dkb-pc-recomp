@@ -4,6 +4,8 @@ Uses actual reflection, interface validation and pipe_miss from production.
 Complete positive modules are independently spirv-val checked. Negative parser
 controls are never submitted to Vulkan and are not claimed to be valid modules.
 """
+import sys
+import os
 import argparse
 import hashlib
 import json
@@ -14,6 +16,8 @@ import subprocess
 
 import geometry_pipeline_test as pipeline
 import spirv_interface_test as interface
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import host_cc  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -184,7 +188,7 @@ def main():
     exe = args.out / 'fixture.exe'
     pipeline.run([args.cc, '-std=gnu11', f'-O{args.opt}', '-ffunction-sections', '-fdata-sections',
                   '-I', ROOT / 'runtime', '-I', args.deps / 'include', '-I', args.deps / 'include/vma',
-                  path, '-Wl,--gc-sections,--exclude-all-symbols', '-o', exe], args.out / 'compile.log')
+                  path, *host_cc.GC_SECTIONS_NO_EXPORTS, '-o', exe], args.out / 'compile.log')
     result = subprocess.run([str(exe), str(args.out)], capture_output=True, text=True, timeout=30)
     (args.out / 'test.log').write_text(result.stdout + result.stderr)
     manifest = {'result': result.stdout.strip(), 'exit_code': result.returncode, 'opt': args.opt,
