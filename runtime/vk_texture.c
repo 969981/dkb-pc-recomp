@@ -82,9 +82,10 @@ typedef struct {
     view_t v;
     tex_t t;
 } TexSlot;
-// s: vk_sampler_for(&p) once looked up; s_post: stage >= STAGE_POST_UPSCALE zero-bias variant;
-// sp: its point-sampled form (vk_sampler_point_by_id_locked); book_gen: the sampler book generation
-typedef struct { samp_par p; VkSampler s, s_post, sp; uint32_t book_gen; uint8_t used; } SampSlot;
+// s: biased sampler (normal / pre-upscale stage); s_nobias: unbiased post-stage sampler (no upscale_bias);
+// sp: its point-sampled form (vk_sampler_point_by_id_locked); book_gen: the sampler book generation;
+// bias_gen: the upscale mip bias generation
+typedef struct { samp_par p; VkSampler s, s_nobias, sp; uint32_t book_gen, bias_gen; uint8_t used; } SampSlot;
 enum { DESC_TEXTURE = 1, DESC_SAMPLER };
 typedef struct {
     uint32_t kind, serial;
@@ -105,9 +106,11 @@ static nvn_hmap descriptors = {.klen = sizeof(VkDescKey)};
 enum { DESC_BUCKET_SHIFT = 20 };
 typedef struct { uint32_t n, cap; DescSlot **v; } DescBucket;
 static nvn_hmap desc_buckets = {.klen = sizeof(uint64_t)};
-// samp_par -> its ParRef (freed at shutdown): the sampler the game's state resolved to at book generation gen.
-typedef struct { VkSampler s, s_post; uint32_t gen, gen_post; } ParRef;
-static nvn_hmap samplers = {.klen = sizeof(samp_par)};
+// SampKey -> its ParRef (freed at shutdown): the sampler the game's state resolved to at (book_gen, bias_gen).
+typedef struct { samp_par p; uint8_t want_upscale_bias; uint8_t pad[3]; } SampKey;
+_Static_assert(sizeof(SampKey) == 48, "SampKey has no implicit padding");
+typedef struct { VkSampler s; uint32_t gen, bias_gen; } ParRef;
+static nvn_hmap samplers = {.klen = sizeof(SampKey)};
 static SamplerBook book;   // the samplers made, one for each distinct create info (sampler_book.h); texture lock held
 static int nreleased;
 static Tex *rel_head, *rel_tail;   // released entries in release order (sweep_released drops from the head)
@@ -139,8 +142,15 @@ static uint64_t gpu_writes;  // GPU writes into mirrored textures so far: Tex.gp
 static uint32_t tex_gen = 1;
 // Bumped with tex_gen and whenever a slot is registered: what vk_texture_by_id returns for any slot may have changed.
 static uint32_t slots_gen = 1;
-// Bumped whenever a sampler slot is registered or replaced: vk_sampler_by_id may answer otherwise.
+// Bumped whenever a sampler slot is registered or replaced, or live bias/pre-tonemap state changes: vk_sampler_by_id may answer otherwise.
 static uint32_t samp_gen = 1;
+static uint32_t bias_gen = 1;
+static float cur_upscale_bias;
+static uint32_t bias_cfg_ver = ~0u;
+static int bias_pre_tm = -1;
+static int bias_temporal = -1;
+static int bias_logged_valid;
+static float bias_logged_val;
 static uint64_t n_checks;    // draw-binding storage checks (make_fresh_snap) since the last perf line
 // tex_gen per storage address (hashed): a slot resolves through the entries at its own address only (slot_resolve), so
 // a slot's resolution stays valid while its address's generation does. TotK finalizes and initializes transient
@@ -1443,6 +1453,7 @@ void vk_texture_release(const tex_t *t) {
     Tex *e = nvn_hm_get(&by_key, &k);
     if (e && !e->released) {
         e->released = 1;
+        __atomic_add_fetch(&e->pub.guest_gen, 1, __ATOMIC_RELEASE);
         nreleased++;
         rel_append(e);
         tex_gen_bump(k.addr);
@@ -1625,7 +1636,62 @@ uint64_t vk_texture_slot_token_again(const VkSlotStamp *st) {
     if (!st->valid || __atomic_load_n(&rgen[st->ridx], __ATOMIC_ACQUIRE) != st->rgen || tb_bucket_stale(st->aidx)) return 0;
     return (uint64_t)st->serial << 32 | __atomic_load_n(&agen[st->aidx], __ATOMIC_ACQUIRE);
 }
-uint32_t vk_sampler_gen(void) { return __atomic_load_n(&samp_gen, __ATOMIC_RELAXED); }
+// Recomputes cur_upscale_bias when live settings (cfg_version, pre-tonemap gate, or temporal upscaler availability)
+// change (called once per submit by vk_exec.c record_impl, and by make_sampler and vk_sampler_for), bumping bias_gen when the upscale bias value changes and samp_gen whenever live state flips.
+void vk_sampler_bias_sync(void) {
+    uint32_t cv = cfg_version();
+    int pre = vk_pre_tonemap_active();
+    int temp = vk_temporal_wanted();
+    if (__atomic_load_n(&bias_cfg_ver, __ATOMIC_ACQUIRE) == cv &&
+        __atomic_load_n(&bias_pre_tm, __ATOMIC_ACQUIRE) == pre &&
+        __atomic_load_n(&bias_temporal, __ATOMIC_ACQUIRE) == temp)
+        return;
+    lock();
+    cv = cfg_version();
+    pre = vk_pre_tonemap_active();
+    temp = vk_temporal_wanted();
+    if (bias_cfg_ver != cv || bias_pre_tm != pre || bias_temporal != temp) {
+        const char *res = cfg_value("DKB_SCENE_RES");
+        const char *mode = cfg_value("DKB_LOD_BIAS");
+        const int amd = !strcmp(mode, "amd");
+        float new_bias = 0.0f;
+        // (scene_res and dlss_mode are restart-only and the render ratio is fixed at boot, so it is read once)
+        static float ratio;
+        if (!ratio) {
+            // (as dkb_wide.c dkb_scene_ratio: with scene_res = auto, dlss_mode names the ratio)
+            ratio = strcmp(res, "auto") ? (float)atof(res) : dkb_dlss_mode_ratio(cfg_value("DKB_DLSS_MODE"));
+            if (!(ratio >= 1.0f && ratio <= 3.0f)) ratio = 1.5f;
+        }
+        if (!rt_game_version && (amd || !strcmp(mode, "auto")) && temp && strcmp(res, "full")) {
+            // (auto: 0 at a ratio of 1, dlss_mode = dlaa: no bias)
+            new_bias = -log2f(ratio) - (amd ? 1.0f : 0.0f);
+        }
+        int changed = 0;
+        if (bias_cfg_ver == ~0u || new_bias != cur_upscale_bias) {
+            cur_upscale_bias = new_bias;
+            if (bias_cfg_ver != ~0u) {
+                bias_gen++;
+                changed = 1;
+            }
+            if (new_bias < 0.0f && (!bias_logged_valid || bias_logged_val != new_bias)) {
+                bias_logged_valid = 1;
+                bias_logged_val = new_bias;
+                rt_log("vk: mipmapped linear samplers get a mip bias of %.2f for the upscale by %.2f "
+                       "(DKB_LOD_BIAS=%s)", (double)new_bias, (double)ratio, amd ? "amd" : "auto");
+            }
+        }
+        if (bias_pre_tm >= 0 && bias_pre_tm != pre) changed = 1;
+        if (changed) __atomic_add_fetch(&samp_gen, 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&bias_pre_tm, pre, __ATOMIC_RELEASE);
+        __atomic_store_n(&bias_temporal, temp, __ATOMIC_RELEASE);
+        __atomic_store_n(&bias_cfg_ver, cv, __ATOMIC_RELEASE);
+    }
+    unlock();
+}
+
+uint32_t vk_sampler_gen(void) {
+    return __atomic_load_n(&samp_gen, __ATOMIC_ACQUIRE);
+}
 
 int vk_texture_slot_checked(uint32_t serial, uint32_t epoch) {
     return serial && __atomic_load_n(&chk[chk_idx(serial)], __ATOMIC_ACQUIRE) == ((uint64_t)serial << 32 | epoch);
@@ -2725,8 +2791,9 @@ static VkSampler sampler_admit(VkCtx *c, const SbKey *key) {
     return (VkSampler)(uintptr_t)h;
 }
 
-static VkSampler make_sampler(VkCtx *c, const samp_par *d, int stage_post) {
+static VkSampler make_sampler(VkCtx *c, const samp_par *d, int want_upscale_bias) {
     sampler_features(c);
+    vk_sampler_bias_sync();
     VkSamplerCreateInfo si = {.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO};
     si.magFilter = d->magf == NVN_MAG_FILTER_LINEAR ? VK_FILTER_LINEAR : VK_FILTER_NEAREST;
     uint32_t mf = d->minf;
@@ -2756,58 +2823,22 @@ static VkSampler make_sampler(VkCtx *c, const samp_par *d, int stage_post) {
     if (si.maxLod < si.minLod) si.maxLod = si.minLod;
     float lim = c->props.limits.maxSamplerLodBias;
     si.mipLodBias = fmaxf(-lim, fminf(lim, d->lod_bias));
-    // DKB_LOD_BIAS = auto or amd (Bananza; read at the first sampler creation): while a temporal upscaler (upscaler =
-    // fsr3, fsr4 or dlss) draws from a smaller 3D picture, the same samplers pick their mip level as if the picture had
-    // the upscaler's output size: a bias of -log2(output / render), the rule NVIDIA's DLSS guide gives. Without it
-    // textures are filtered for the small picture and stay soft after the upscale; the upscaler's jittered frames
-    // resolve the extra detail. The scale is the Render resolution's ratio (scene_res; dkb_wide.c dkb_scene_ratio), 1.5
-    // for "auto", where the game's dynamic resolution usually sits at two thirds (docs/dkb-testing.md). The idea of a
-    // mip bias that follows the upscaler is OptiScaler's Mipmap Lod Bias override
-    // (https://github.com/optiscaler/OptiScaler, Config.md); no code of it is used. Compare samplers (shadow maps) and
-    // samplers that are nearest or without mip levels keep the game's value. The gate is vk_temporal_wanted: the
-    // upscaler runs, not just the setting naming it (DLSS without NGX, FSR 4 without AMD's DLLs, which falls back to
-    // FSR 3.1). A failure that only shows once frames are drawn (DLSS feature creation, FSR 3.1 context) comes after
-    // the bias is fixed, and so does a change of the upscaler from the menu: the first value stays until a restart.
+    // DKB_LOD_BIAS = auto or amd (Bananza): while a temporal upscaler (upscaler = fsr3, fsr4 or dlss) draws from a
+    // smaller 3D picture, the same samplers pick their mip level as if the picture had the upscaler's output size: a
+    // bias of -log2(output / render), the rule NVIDIA's DLSS guide gives. Without it textures are filtered for the small
+    // picture and stay soft after the upscale; the upscaler's jittered frames resolve the extra detail. The scale is
+    // the Render resolution's ratio (scene_res; dkb_wide.c dkb_scene_ratio), 1.5 for "auto", where the game's dynamic
+    // resolution usually sits at two thirds (docs/dkb-testing.md). The idea of a mip bias that follows the upscaler is
+    // OptiScaler's Mipmap Lod Bias override (https://github.com/optiscaler/OptiScaler, Config.md); no code of it is
+    // used. Compare samplers (shadow maps) and samplers that are nearest or without mip levels keep the game's value.
+    // Under pre-tonemap DLSS (vk_pre_tonemap_active()), post-upscale stages (VK_UPSCALE_STAGE_POST / _UI) omit
+    // upscale_bias (want_upscale_bias = 0) while keeping d->lod_bias, since post-processing runs at output size.
     // amd is AMD's rule (the FidelityFX SDK documentation of the FSR 3 upscaler, "Mipmap biasing": mipBias =
     // log2(renderResolution / displayResolution) - 1.0), one stop sharper than auto: -1.58 at Quality's 1.5, -1.0 with
     // no upscale (dlss_mode = dlaa). It is applied with any temporal upscaler, DLSS too, with the same gate as auto.
-    static float upscale_bias = 1;   // 1: not read yet; else <= 0
-    if (!vk_pre_tonemap_active() && upscale_bias > 0) {
-        upscale_bias = 0;
-        const char *res = cfg_value("DKB_SCENE_RES");
-        const char *mode = cfg_value("DKB_LOD_BIAS");
-        const int amd = !strcmp(mode, "amd");
-        if (!rt_game_version && (amd || !strcmp(mode, "auto")) && vk_temporal_wanted() && strcmp(res, "full")) {
-            // (as dkb_wide.c dkb_scene_ratio: with scene_res = auto, dlss_mode names the ratio)
-            float ratio = strcmp(res, "auto") ? (float)atof(res) : dkb_dlss_mode_ratio(cfg_value("DKB_DLSS_MODE"));
-            if (!(ratio >= 1.0f && ratio <= 3.0f)) ratio = 1.5f;
-            // (auto: 0 at a ratio of 1, dlss_mode = dlaa: no bias)
-            upscale_bias = -log2f(ratio) - (amd ? 1.0f : 0.0f);
-            if (upscale_bias < 0)
-                rt_log("vk: mipmapped linear samplers get a mip bias of %.2f for the upscale by %.2f "
-                       "(DKB_LOD_BIAS=%s)", (double)upscale_bias, (double)ratio, amd ? "amd" : "auto");
-        }
-    }
-    if (vk_pre_tonemap_active()) {
-        if (stage_post) {
-            if (!d->cmp_mode) si.mipLodBias = 0.0f;
-        } else {
-            const char *res = cfg_value("DKB_SCENE_RES");
-            if (!rt_game_version && strcmp(res, "full")) {
-                static float pre_bias = 1.0f;
-                if (pre_bias > 0.0f) {
-                    float ratio = strcmp(res, "auto") ? (float)atof(res) : dkb_dlss_mode_ratio(cfg_value("DKB_DLSS_MODE"));
-                    if (!(ratio >= 1.0f && ratio <= 3.0f)) ratio = 1.5f;
-                    pre_bias = sb_pre_tonemap_mip_bias(0, ratio);
-                    if (pre_bias < 0.0f)
-                        rt_log("vk: mipmapped linear samplers get a pre-tonemap mip bias of %.2f for ratio %.2f "
-                               "(0.0 post-upscale)", (double)pre_bias, (double)ratio);
-                }
-                if (pre_bias < 0.0f && si.minFilter == VK_FILTER_LINEAR && mf > NVN_MIN_FILTER_LINEAR && !d->cmp_mode)
-                    si.mipLodBias = fmaxf(-lim, fminf(lim, d->lod_bias + pre_bias));
-            }
-        }
-    } else if (upscale_bias < 0 && si.minFilter == VK_FILTER_LINEAR && mf > NVN_MIN_FILTER_LINEAR && !d->cmp_mode) {
+    float upscale_bias = cur_upscale_bias;
+    if (want_upscale_bias && upscale_bias < 0 && si.minFilter == VK_FILTER_LINEAR && mf > NVN_MIN_FILTER_LINEAR &&
+        !d->cmp_mode) {
         si.mipLodBias = fmaxf(-lim, fminf(lim, d->lod_bias + upscale_bias));
     }
     if (d->aniso > 1) {
@@ -2871,10 +2902,11 @@ void vk_sampler_register(const dpool_ref *pool, int id, const samp_par *s) {
 }
 
 // Caller holds the lock.
-static VkSampler sampler_for_stage(VkCtx *c, const samp_par *s, int stage_post) {
-    samp_par k;
+static VkSampler sampler_for_biased(VkCtx *c, const samp_par *s, int want_upscale_bias) {
+    SampKey k;
     memset(&k, 0, sizeof k);
-    k = *s;
+    k.p = *s;
+    k.want_upscale_bias = (uint8_t)(want_upscale_bias != 0);
     ParRef *r = nvn_hm_get(&samplers, &k);
     if (!r) {
         r = calloc(1, sizeof *r);
@@ -2882,54 +2914,55 @@ static VkSampler sampler_for_stage(VkCtx *c, const samp_par *s, int stage_post) 
         nvn_hm_put(&samplers, &k, r);
     }
     sampler_stood_in = 0;
-    // new, or a retirement since: the book answers again (a hit costs no Vulkan call)
-    if (stage_post) {
-        if (!r->s_post || r->gen_post != book.gen) {
-            VkSampler v = make_sampler(c, &k, 1);
-            if (sampler_stood_in) return v;
-            r->s_post = v, r->gen_post = book.gen;
-        }
-        return r->s_post;
-    }
-    if (!r->s || r->gen != book.gen) {
-        VkSampler v = make_sampler(c, &k, 0);
+    // new, a book retirement since, or (for biased entries) an upscale bias change since: ask the book again (a hit costs no Vulkan call)
+    if (!r->s || r->gen != book.gen || (k.want_upscale_bias && r->bias_gen != bias_gen)) {
+        VkSampler v = make_sampler(c, &k.p, k.want_upscale_bias);
         if (sampler_stood_in) return v;   // another state's sampler: not kept, asked for again next time
-        r->s = v, r->gen = book.gen;
+        r->s = v, r->gen = book.gen, r->bias_gen = bias_gen;
     }
     return r->s;
 }
 
 static VkSampler sampler_for(VkCtx *c, const samp_par *s) {
-    return sampler_for_stage(c, s, 0);
+    return sampler_for_biased(c, s, 1);
 }
 
 VkSampler vk_sampler_for(const samp_par *s) {
     VkCtx *c = vk_ctx();
     if (!c || !s) return VK_NULL_HANDLE;
     lock();
+    vk_sampler_bias_sync();
     VkSampler v = sampler_for(c, s);
     if (!sampler_stood_in) sb_pin(&book, (uint64_t)(uintptr_t)v);   // the caller keeps the handle (the draw stand-ins)
     unlock();
     return v;
 }
 
-// A slot keeps the sampler its parameters map to until it is registered again or the book retires a sampler
-// (book_gen).
+// A slot keeps the sampler its parameters map to until it is registered again, the book retires a sampler
+// (book_gen), or the upscale bias changes (bias_gen).
 VkSampler vk_sampler_by_id_stage_locked(const dpool_ref *pool, int id, int stage) {
     VkCtx *c = vk_ctx();
     if (!c) return VK_NULL_HANDLE;
+    vk_sampler_bias_sync();
     VkSampler v = VK_NULL_HANDLE;
     DescSlot *d = descriptor_slot(pool, id, 1u << 12, 0);
     if (d && d->kind == DESC_SAMPLER) {
         SampSlot *s = &d->u.sampler;
-        if (s->book_gen != book.gen) s->s = s->s_post = s->sp = VK_NULL_HANDLE, s->book_gen = book.gen;
+        if (s->book_gen != book.gen) {
+            s->s = s->s_nobias = s->sp = VK_NULL_HANDLE;
+            s->book_gen = book.gen;
+            s->bias_gen = bias_gen;
+        } else if (s->bias_gen != bias_gen) {
+            s->s = VK_NULL_HANDLE;
+            s->bias_gen = bias_gen;
+        }
         int post = vk_pre_tonemap_active() && stage != VK_UPSCALE_STAGE_PRE;
         if (post) {
-            if (s->s_post) v = s->s_post;
-            else if ((v = sampler_for_stage(c, &s->p, 1)) && !sampler_stood_in) s->s_post = v;
+            if (s->s_nobias) v = s->s_nobias;
+            else if ((v = sampler_for_biased(c, &s->p, 0)) && !sampler_stood_in) s->s_nobias = v;
         } else {
             if (s->s) v = s->s;
-            else if ((v = sampler_for_stage(c, &s->p, 0)) && !sampler_stood_in) s->s = v;
+            else if ((v = sampler_for_biased(c, &s->p, 1)) && !sampler_stood_in) s->s = v;
         }
     }
     return v;
@@ -2943,15 +2976,23 @@ VkSampler vk_sampler_point_by_id_locked(const dpool_ref *pool, int id) {
     VkCtx *c = vk_ctx();
     DescSlot *d = descriptor_slot(pool, id, 1u << 12, 0);
     if (!c || !d || d->kind != DESC_SAMPLER) return VK_NULL_HANDLE;
+    vk_sampler_bias_sync();
     SampSlot *s = &d->u.sampler;
-    if (s->book_gen != book.gen) s->s = s->s_post = s->sp = VK_NULL_HANDLE, s->book_gen = book.gen;
+    if (s->book_gen != book.gen) {
+        s->s = s->s_nobias = s->sp = VK_NULL_HANDLE;
+        s->book_gen = book.gen;
+        s->bias_gen = bias_gen;
+    } else if (s->bias_gen != bias_gen) {
+        s->s = VK_NULL_HANDLE;
+        s->bias_gen = bias_gen;
+    }
     if (!s->sp) {
         samp_par k = s->p;
         k.magf = NVN_MAG_FILTER_NEAREST;
         k.minf = k.minf == NVN_MIN_FILTER_LINEAR ? NVN_MIN_FILTER_NEAREST :
                  k.minf > NVN_MIN_FILTER_LINEAR ? NVN_MIN_FILTER_NEAREST_MIPMAP_NEAREST : k.minf;
         k.aniso = 1;
-        VkSampler v = sampler_for(c, &k);
+        VkSampler v = sampler_for_biased(c, &k, 0);
         if (sampler_stood_in) return v;   // a stand-in is not kept in the slot
         s->sp = v;
     }
@@ -3047,6 +3088,20 @@ void vk_texture_census(VkTexCensus *s) {
     unlock();
 }
 
+int vk_texture_live_at(uint64_t addr, VkImage image, uint32_t guest_gen) {
+    if (!addr || image == VK_NULL_HANDLE) return 0;
+    lock();
+    int live = 0;
+    for (Tex *p = nvn_hm_get(&by_addr, &addr); p; p = p->next_at) {
+        if (p->pub.image == image && !p->released && vk_tex_guest_gen(&p->pub) == guest_gen) {
+            live = 1;
+            break;
+        }
+    }
+    unlock();
+    return live;
+}
+
 void vk_texture_shutdown(void) {
     VkCtx *c = vk_ctx();
     lock();
@@ -3064,7 +3119,12 @@ void vk_texture_shutdown(void) {
     free(by_key.keys), free(by_key.vals), free(by_addr.keys), free(by_addr.vals), free(samplers.keys), free(samplers.vals);
     by_key = (nvn_hmap){.klen = sizeof(TexKey)};
     by_addr = (nvn_hmap){.klen = 8};
-    samplers = (nvn_hmap){.klen = sizeof(samp_par)};
+    samplers = (nvn_hmap){.klen = sizeof(SampKey)};
+    cur_upscale_bias = 0.0f;
+    bias_cfg_ver = ~0u;
+    bias_pre_tm = -1;
+    bias_temporal = -1;
+    bias_logged_valid = 0;
     for (uint32_t i = 0; i < descriptors.cap; i++) free(descriptors.vals[i]);
     free(descriptors.keys), free(descriptors.vals);
     descriptors = (nvn_hmap){.klen = sizeof(VkDescKey)};

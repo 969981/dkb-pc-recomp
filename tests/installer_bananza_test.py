@@ -53,7 +53,7 @@ class InstallerTest(unittest.TestCase):
         roomy = patch.object(b.shutil, 'disk_usage', return_value=SimpleNamespace(free=1 << 50))
         roomy.start()
         self.addCleanup(roomy.stop)
-        # The RenHDrum step fetches on every Windows setup; no test may reach the network, so the download is a
+        # The RenHDrum step fetches on every setup of its platforms; no test may reach the network, so the download is a
         # stand-in that writes one byte per file.
         def renhdrum_fetch(folder, progress=None):
             for _, name, _, _ in b.renhdrum.FILES:
@@ -677,15 +677,16 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
             self.assertFalse(b.statefile.load(self.dest, b.STATE)['steps']['dkb_fsr4']['files'])
 
     def test_renhdrum_fetched_without_asking(self):
-        # No option: on Windows every setup fetches renhdrum.dll once and keeps it; a failed fetch warns, setup still
-        # succeeds and the next setup tries again; elsewhere nothing is fetched.
+        # No option: on its platforms every setup fetches the library once and keeps it; a failed fetch warns, setup
+        # still succeeds and the next setup tries again; elsewhere nothing is fetched.
         fetched = []
+        lib = b.renhdrum.FILES[0][1]
         def fetch(folder, progress=None):
             fetched.append(Path(folder))
             for _, name, _, _ in b.renhdrum.FILES:
                 (Path(folder) / name).write_bytes(b'x')
         files = tuple((url, name, 1, sha) for url, name, _, sha in b.renhdrum.FILES)
-        platform = patch.object(b, 'fsr4_platform', return_value=True)
+        platform = patch.object(b, 'renhdrum_platform', return_value=True)
         platform.start()
         self.addCleanup(platform.stop)
         with patch.object(b.renhdrum, 'fetch', side_effect=fetch), patch.object(b.renhdrum, 'FILES', files):
@@ -694,11 +695,11 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
             self.assertTrue(b.statefile.load(self.dest, b.STATE)['steps']['dkb_renhdrum']['files'])
             self.assertEqual(self.run_install()[0], 0)
             self.assertEqual(fetched, [self.dest])   # recorded: nothing fetched again
-            (self.dest / 'renhdrum.dll').unlink()
+            (self.dest / lib).unlink()
             self.assertEqual(self.run_install()[0], 0)
             self.assertEqual(len(fetched), 2)
-        (self.dest / 'renhdrum.dll').unlink()
-        offline = b.renhdrum.FetchError('renhdrum.dll', 'offline')
+        (self.dest / lib).unlink()
+        offline = b.renhdrum.FetchError(lib, 'offline')
         with patch.object(b.renhdrum, 'fetch', side_effect=offline):
             code, events = self.run_install()
         self.assertEqual(code, 0, events)
@@ -707,24 +708,30 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
 
     def test_renhdrum_off_fetches_nothing_and_keeps_files(self):
         # --renhdrum off is recorded (a later setup without the flag keeps it), fetches nothing and leaves a
-        # renhdrum.dll already in the folder byte for byte; on turns the download back on.
+        # library already in the folder byte for byte; on turns the download back on.
         fetched = []
-        platform = patch.object(b, 'fsr4_platform', return_value=True)
+        lib = b.renhdrum.FILES[0][1]
+        platform = patch.object(b, 'renhdrum_platform', return_value=True)
         platform.start()
         self.addCleanup(platform.stop)
         with patch.object(b.renhdrum, 'fetch', side_effect=lambda *a, **k: fetched.append(a)):
             self.options.renhdrum = 'off'
             self.assertEqual(self.run_install()[0], 0)
-            (self.dest / 'renhdrum.dll').write_bytes(b'user managed')
+            (self.dest / lib).write_bytes(b'user managed')
             self.options.renhdrum = None
             self.assertEqual(self.run_install()[0], 0)
             self.assertEqual(fetched, [])
             self.assertEqual(b.statefile.load(self.dest, b.STATE)['renhdrum'], 'off')
-            self.assertEqual((self.dest / 'renhdrum.dll').read_bytes(), b'user managed')
+            self.assertEqual((self.dest / lib).read_bytes(), b'user managed')
             self.options.renhdrum = 'on'
             self.assertEqual(self.run_install()[0], 0)
             self.assertEqual(len(fetched), 1)
             self.assertNotIn('renhdrum', b.statefile.load(self.dest, b.STATE))
+
+    def test_renhdrum_platforms(self):
+        for os_name, platform, wanted in (('nt', 'win32', True), ('posix', 'linux', True), ('posix', 'darwin', False)):
+            with patch.object(b.os, 'name', os_name), patch.object(b.sys, 'platform', platform):
+                self.assertEqual(b.renhdrum_platform(), wanted, platform)
 
     def test_dlss_only_after_accept(self):
         # Without --dlss nothing is fetched; accept fetches into the install folder and records the release, which a

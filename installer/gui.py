@@ -425,6 +425,7 @@ class App:
             self.dlss_box = ttk.Checkbutton(f, variable=self.dlss_var, command=self.toggle_dlss)
             self.bind_text(self.dlss_box, 'text', 'dkb.ui.dlss')
             self.dlss_box.pack(anchor='w', pady=(8, 0))
+        if self.game == 'bananza' and bananza.renhdrum_platform():
             self.renhdrum_box = ttk.Checkbutton(f, variable=self.renhdrum_var,
                                                 command=lambda: setattr(self, 'renhdrum_touched', True))
             self.bind_text(self.renhdrum_box, 'text', 'dkb.ui.renhdrum')
@@ -1026,7 +1027,7 @@ class App:
         return 'off' if self.dlss_recorded() else ''
 
     def renhdrum_choice(self):
-        if self.game != 'bananza' or os.name != 'nt':
+        if self.game != 'bananza' or not bananza.renhdrum_platform():
             return ''
         return 'on' if self.renhdrum_var.get() else 'off'
 

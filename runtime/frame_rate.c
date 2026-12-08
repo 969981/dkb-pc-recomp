@@ -55,7 +55,7 @@
 
 static _Atomic uint64_t *step_word;   // patch page +0: ratio (low float), seconds (high float)
 static double step_now = STEP_FIRST_S;   // the step the patch page holds: what the game steps each frame
-static float step_min;   // Bananza's configured minimum dynamic step; zero with the ceiling off
+static float step_min;   // Bananza's configured minimum dynamic step; zero without the ceiling (not Bananza, or the fixed step)
 static double min_period_s, step_advance;   // the same period rounded to pacer ns; extra game time to repay
 static _Atomic uint32_t *step_interval;   // patch page +8: seconds * 60 (patches-v143.txt realtime)
 static _Atomic uint32_t *dkb_rate;   // Bananza controller: integer simulation frames per second
@@ -282,8 +282,10 @@ static unsigned limit_seen;
 static int limit_read;
 static int limit_hz = -1;   // 0: display; LIMIT_NONE: unlimited; -1 before the first read
 // Bananza with the real-time step: the highest frame rate the pacer allows, whatever the limit (DKB_REALTIME_MAX_FPS,
-// default 120, 0 for none). Issue #411 reports a 3.2.0 Emerald Rush draw-record merge crash above 120 fps and
-// successful runs at 120 fps or with a fixed 1/60 s step. The cause of the crash is still unknown.
+// default 120, 30 to 240). The ceiling cannot be lifted: issue #411's reporter played the 3.2.0 Emerald Rush challenge
+// through at every ceiling from 120 to 240 and crashed in the draw-record merge only without one, where very short
+// frames (a level transition) hand the game steps of 1 to 4 ms. So 0 or a value above 240 means 240.
+#define REALTIME_MAX_HZ 240
 static int rt_max_hz;
 
 static int limit_parse(void) {
@@ -304,8 +306,10 @@ static void frame_limit_live(void) {
     limit_read = 1;
     limit_seen = v;
     const char *mx = cfg_get("DKB_REALTIME_MAX_FPS");
-    int max_hz = !step_word || rt_game_version ? 0 : mx && *mx ? atoi(mx) : 120;
-    if (max_hz && max_hz < LIMIT_MIN_HZ) max_hz = LIMIT_MIN_HZ;
+    int asked = mx && *mx ? atoi(mx) : 120, max_hz = asked;
+    if (asked <= 0 || asked > REALTIME_MAX_HZ) max_hz = REALTIME_MAX_HZ;
+    else if (asked < LIMIT_MIN_HZ) max_hz = LIMIT_MIN_HZ;
+    if (!step_word || rt_game_version) max_hz = 0;   // not Bananza with the real-time step: no ceiling to hold
     int hz = limit_parse();
     if (hz == limit_hz && max_hz == rt_max_hz) return;
     if (max_hz != rt_max_hz) {
@@ -315,8 +319,11 @@ static void frame_limit_live(void) {
         // A newly enabled ceiling applies even on the first present or through a loading gap that keeps the old step.
         if (step_now < step_min) step_store(step_min);
         sample_count = sample_next = 0;
-        rt_log("frame rate: real-time step held to %d fps at most%s", max_hz,
-               max_hz ? " (DKB_REALTIME_MAX_FPS; 0 lifts it, #411)" : ", no ceiling (DKB_REALTIME_MAX_FPS=0)");
+        if (max_hz && (asked <= 0 || asked > REALTIME_MAX_HZ))
+            rt_log("frame rate: DKB_REALTIME_MAX_FPS=%d no longer lifts the ceiling; %d fps at most (#411: without a "
+                   "minimum step the 3.2.0 Emerald Rush record merge crashes)", asked, max_hz);
+        else if (max_hz) rt_log("frame rate: real-time step held to %d fps at most (DKB_REALTIME_MAX_FPS)", max_hz);
+        else rt_log("frame rate: no real-time step ceiling (not Bananza with the real-time step)");
     }
     rt_max_hz = max_hz;
     limit_hz = hz;

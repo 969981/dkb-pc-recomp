@@ -7,6 +7,9 @@
    (4 motors + Direct mode), and Steam Controller 2026 grips (experimental).
    Loaded dynamically at run time (no import library needed).
    MIT OR Apache-2.0 / GPL-3.0 compatibility */
+#if defined(__linux__) && !defined(_GNU_SOURCE)
+#define _GNU_SOURCE
+#endif
 #ifndef _CRT_SECURE_NO_WARNINGS
 #define _CRT_SECURE_NO_WARNINGS
 #endif
@@ -25,8 +28,24 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+typedef WCHAR rh_path_char;
+#define RH_PATH_(s) L##s
+#define RH_PATH(s) RH_PATH_(s)
+#define RH_LIB_NAME "renhdrum.dll"
+#define rh_path_len wcslen
+#define rh_path_fopen _wfopen
+#else
+#include <unistd.h>
+#include "renhdrum_posix.h"
+typedef char rh_path_char;
+#define RH_PATH(s) s
+#define RH_LIB_NAME "librenhdrum.so"
+#define rh_path_len strlen
+#define rh_path_fopen fopen
+#endif
 
 #define RH_STALE_US 250000LL
 #define RH_RESEND_US 40000LL
@@ -82,7 +101,7 @@ static int rh_env_bt_level(void) {
 /* ---- RenHDrum DLL function table ---- */
 static SRWLOCK rh_init_lock = SRWLOCK_INIT;
 static volatile LONG rh_switch_gen = 2; /* 1 = Switch 1, 2 = Switch 2 (default) */
-static WCHAR rh_exe_dir[MAX_PATH];
+static rh_path_char rh_exe_dir[MAX_PATH];
 static int rh_has_exe_dir = 0;
 static char rh_load_err[256];
 
@@ -242,8 +261,14 @@ static struct {
 
 static void init_sdl(void) {
     if (sdl.tried) return;
+#ifdef _WIN32
     HMODULE m = GetModuleHandleA("SDL3.dll");
     if (!m) m = GetModuleHandleA("SDL2.dll");
+#else
+    HMODULE m = dlopen("libSDL3.so.0", RTLD_NOW | RTLD_NOLOAD);
+    static int logged;
+    if (!m && !logged) { logged = 1; hos_log("renhdrum: libSDL3.so.0 not loaded, no pad is claimed"); }
+#endif
     if (!m) return;
     sdl.tried = 1;
     if (GetProcAddress(m, "SDL_GetGamepadVendor") != NULL) {
@@ -408,21 +433,21 @@ static char *rh_trim(char *s) {
     return s;
 }
 
-static int rh_build_exe_sibling_path(const WCHAR *filename, WCHAR *out_path, size_t out_cap) {
+static int rh_build_exe_sibling_path(const rh_path_char *filename, rh_path_char *out_path, size_t out_cap) {
     if (!rh_has_exe_dir) return 0;
-    size_t dlen = wcslen(rh_exe_dir);
-    size_t flen = wcslen(filename) + 1;
+    size_t dlen = rh_path_len(rh_exe_dir);
+    size_t flen = rh_path_len(filename) + 1;
     if (dlen + flen > out_cap) return 0;
-    memcpy(out_path, rh_exe_dir, dlen * sizeof(WCHAR));
-    memcpy(out_path + dlen, filename, flen * sizeof(WCHAR));
+    memcpy(out_path, rh_exe_dir, dlen * sizeof(rh_path_char));
+    memcpy(out_path + dlen, filename, flen * sizeof(rh_path_char));
     return 1;
 }
 
 static void rh_ini_load_locked(void) {
     if (!rh_store || !rh.store_set) return;
-    WCHAR ini_path[MAX_PATH];
-    if (!rh_build_exe_sibling_path(L"renhdrum.ini", ini_path, MAX_PATH)) return;
-    FILE *fp = _wfopen(ini_path, L"r");
+    rh_path_char ini_path[MAX_PATH];
+    if (!rh_build_exe_sibling_path(RH_PATH("renhdrum.ini"), ini_path, MAX_PATH)) return;
+    FILE *fp = rh_path_fopen(ini_path, RH_PATH("r"));
     if (!fp) return;
     char line[512];
     while (fgets(line, sizeof(line), fp)) {
@@ -444,8 +469,8 @@ static void rh_ini_load_locked(void) {
 }
 
 static void rh_ini_save(void) {
-    WCHAR ini_path[MAX_PATH];
-    if (!rh_build_exe_sibling_path(L"renhdrum.ini", ini_path, MAX_PATH)) return;
+    rh_path_char ini_path[MAX_PATH];
+    if (!rh_build_exe_sibling_path(RH_PATH("renhdrum.ini"), ini_path, MAX_PATH)) return;
 
     int32_t count = 0;
     int *vals = NULL;
@@ -477,7 +502,7 @@ static void rh_ini_save(void) {
     ReleaseSRWLockShared(&rh_store_lock);
 
     if (count <= 0) return;
-    FILE *fp = _wfopen(ini_path, L"w");
+    FILE *fp = rh_path_fopen(ini_path, RH_PATH("w"));
     if (fp) {
         fputs("# RenHDrum settings\n[RenHDrum]\n", fp);
         for (int32_t i = 0; i < count; i++) {
@@ -1149,7 +1174,9 @@ static void rh_ds_try_open_audio(int slot_idx) {
 
     if (sdl.is_sdl3) {
         if (!sdl.get_playback_devs || !sdl.get_dev_name || !sdl.get_dev_format || !sdl.open_audio_stream) return;
+#ifdef _WIN32
         if (sdl.pump_events) sdl.pump_events();
+#endif
         int count = 0;
         uint32_t *devs = sdl.get_playback_devs(&count);
         if (!devs) return;
@@ -2178,7 +2205,9 @@ static DWORD WINAPI rh_worker(void *arg) {
                 rh_ds_try_open_audio(i);
             }
             if (check_stream && check_audio_dev != 0 && sdl.get_playback_devs) {
+#ifdef _WIN32
                 if (sdl.pump_events) sdl.pump_events();
+#endif
                 int count = 0;
                 uint32_t *devs = sdl.get_playback_devs(&count);
                 if (devs != NULL) {
@@ -2523,22 +2552,27 @@ int rh_load(void) {
         return 0;
     }
 
-    WCHAR exe_path[MAX_PATH];
+    rh_path_char exe_path[MAX_PATH];
+#ifdef _WIN32
     DWORD exe_len = GetModuleFileNameW(NULL, exe_path, MAX_PATH);
+#else
+    ssize_t link_len = readlink("/proc/self/exe", exe_path, MAX_PATH);
+    DWORD exe_len = link_len > 0 ? (DWORD)link_len : 0;
+#endif
     if (exe_len == 0 || exe_len >= MAX_PATH) {
         hos_log("renhdrum: off (cannot resolve exe path)");
-        snprintf(rh_load_err, sizeof(rh_load_err), "Cannot locate renhdrum.dll: normal rumble");
+        snprintf(rh_load_err, sizeof(rh_load_err), "Cannot locate " RH_LIB_NAME ": normal rumble");
         InterlockedExchange(&rh_load_tried_fast, 1);
         ReleaseSRWLockExclusive(&rh_init_lock);
         return 0;
     }
-    const WCHAR *slash = NULL;
+    const rh_path_char *slash = NULL;
     for (DWORD i = 0; i < exe_len; i++) {
-        if (exe_path[i] == L'\\' || exe_path[i] == L'/') slash = &exe_path[i];
+        if (exe_path[i] == RH_PATH('\\') || exe_path[i] == RH_PATH('/')) slash = &exe_path[i];
     }
     if (!slash) {
         hos_log("renhdrum: off (cannot resolve exe directory)");
-        snprintf(rh_load_err, sizeof(rh_load_err), "Cannot locate renhdrum.dll: normal rumble");
+        snprintf(rh_load_err, sizeof(rh_load_err), "Cannot locate " RH_LIB_NAME ": normal rumble");
         InterlockedExchange(&rh_load_tried_fast, 1);
         ReleaseSRWLockExclusive(&rh_init_lock);
         return 0;
@@ -2546,18 +2580,29 @@ int rh_load(void) {
     size_t dir_len = (size_t)(slash - exe_path) + 1;
     if (dir_len + 16 > MAX_PATH) {
         hos_log("renhdrum: off (dll path too long)");
-        snprintf(rh_load_err, sizeof(rh_load_err), "renhdrum.dll path too long: normal rumble");
+        snprintf(rh_load_err, sizeof(rh_load_err), RH_LIB_NAME " path too long: normal rumble");
         InterlockedExchange(&rh_load_tried_fast, 1);
         ReleaseSRWLockExclusive(&rh_init_lock);
         return 0;
     }
-    memcpy(rh_exe_dir, exe_path, dir_len * sizeof(WCHAR));
-    rh_exe_dir[dir_len] = L'\0';
+    memcpy(rh_exe_dir, exe_path, dir_len * sizeof(rh_path_char));
+    rh_exe_dir[dir_len] = RH_PATH('\0');
     rh_has_exe_dir = 1;
 
-    WCHAR dll_path[MAX_PATH];
-    rh_build_exe_sibling_path(L"renhdrum.dll", dll_path, MAX_PATH);
+    rh_path_char dll_path[MAX_PATH];
+    rh_build_exe_sibling_path(RH_PATH(RH_LIB_NAME), dll_path, MAX_PATH);
 
+#ifndef _WIN32
+    rh.dll = dlopen(dll_path, RTLD_NOW | RTLD_LOCAL);
+    if (!rh.dll) {
+        const char *err = dlerror();
+        hos_log("renhdrum: off (%s)", err ? err : RH_LIB_NAME " not found beside exe");
+        snprintf(rh_load_err, sizeof(rh_load_err), RH_LIB_NAME " not loaded: normal rumble");
+        InterlockedExchange(&rh_load_tried_fast, 1);
+        ReleaseSRWLockExclusive(&rh_init_lock);
+        return 0;
+    }
+#else
 #ifndef LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR
 #define LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR 0x00000100
 #endif
@@ -2572,6 +2617,7 @@ int rh_load(void) {
         ReleaseSRWLockExclusive(&rh_init_lock);
         return 0;
     }
+#endif
 
     const char *why = NULL;
 #define RH_REQ(field, name) do { rh_load_proc(&rh.field, rh.dll, name); if (!rh.field && !why) why = name; } while (0)
@@ -2587,7 +2633,7 @@ int rh_load(void) {
 
     if (why) {
         hos_log("renhdrum: off (%s missing)", why);
-        snprintf(rh_load_err, sizeof(rh_load_err), "renhdrum.dll missing %s: normal rumble", why);
+        snprintf(rh_load_err, sizeof(rh_load_err), RH_LIB_NAME " missing %s: normal rumble", why);
         FreeLibrary(rh.dll);
         memset(&rh, 0, sizeof(rh));
         rh.tried = 1;
@@ -2598,10 +2644,10 @@ int rh_load(void) {
 
     uint32_t ver = rh.version();
     if (!RENHDRUM_ABI_COMPATIBLE(ver)) {
-        hos_log("renhdrum: off (incompatible renhdrum.dll version 0x%06x, expected >= 0x%06x)",
+        hos_log("renhdrum: off (incompatible " RH_LIB_NAME " version 0x%06x, expected >= 0x%06x)",
                 (unsigned)ver, (unsigned)RENHDRUM_VERSION);
         snprintf(rh_load_err, sizeof(rh_load_err),
-                 "Incompatible renhdrum.dll (0x%06x, need >= 0x%06x): normal rumble",
+                 "Incompatible " RH_LIB_NAME " (0x%06x, need >= 0x%06x): normal rumble",
                  (unsigned)ver, (unsigned)RENHDRUM_VERSION);
         FreeLibrary(rh.dll);
         memset(&rh, 0, sizeof(rh));
@@ -2768,6 +2814,19 @@ void rh_attach(void *pad) {
         }
         return;
     }
+#ifndef _WIN32
+    {   /* DualSense, Switch Pro or Steam Controller without hidraw access */
+        static int hint_logged;
+        const char *path = sdl.get_gamepad_path ? sdl.get_gamepad_path(pad) : NULL;
+        int uses_hidraw = vid == 0x054C || (vid == 0x057E && pid == 0x2009) ||
+                          (vid == 0x28DE && (pid == 0x1302 || pid == 0x1303 || pid == 0x1304));
+        if (uses_hidraw && !is_virtual && !hint_logged && (!path || strncmp(path, "/dev/hidraw", 11) != 0)) {
+            hint_logged = 1;
+            hos_log("renhdrum: pad %04x:%04x not opened through hidraw (%s); install steam-devices for its udev rules",
+                    vid, pid, path ? path : "no path");
+        }
+    }
+#endif
 
     int bt = 0;
     if (sdl.is_sdl3 && sdl.get_conn) {
@@ -2843,7 +2902,7 @@ void rh_attach(void *pad) {
     if (vid == 0x057E && pid == 0x2069) {
         if (!rh_load()) return;
         if (!rh.pro2_create || !rh.pro2_destroy || !rh.pro2_push || !rh.pro2_build || !rh.pro2_silent) {
-            hos_log("renhdrum: Switch 2 Pro Controller functions missing in renhdrum.dll, using normal rumble");
+            hos_log("renhdrum: Switch 2 Pro Controller functions missing in " RH_LIB_NAME ", using normal rumble");
             return;
         }
         if (!sdl.send_effect) {
@@ -2896,7 +2955,7 @@ void rh_attach(void *pad) {
         RhUserOpts u = rh_read_opts();
         if (!u.dualsense_haptics) return;
         if (!rh.ds_create || !rh.ds_fill_f32) {
-            hos_log("renhdrum: off (dualsense dsp functions missing in renhdrum.dll)");
+            hos_log("renhdrum: off (dualsense dsp functions missing in " RH_LIB_NAME ")");
             return;
         }
 
@@ -2917,7 +2976,7 @@ void rh_attach(void *pad) {
 
         if (bt) {
             if (!rh.ds_build_bt_report && !rh.ds_build_bt36_report) {
-                hos_log("renhdrum: off (dualsense bt report function missing in renhdrum.dll)");
+                hos_log("renhdrum: off (dualsense bt report function missing in " RH_LIB_NAME ")");
                 return;
             }
             const char *path = rh_pad_hid_path(pad);
@@ -3063,7 +3122,7 @@ void rh_attach(void *pad) {
         }
         if (!rh_load()) return;
         if ((!rh.sv_create_ex && !rh.sv_create) || !rh.sv_build || !rh.ds_set_half_target || !rh.ds_destroy) {
-            hos_log("renhdrum: steam controller: valve grip functions missing in renhdrum.dll, using standard rumble");
+            hos_log("renhdrum: steam controller: valve grip functions missing in " RH_LIB_NAME ", using standard rumble");
             return;
         }
         if (!sdl.hid_open_path || !sdl.hid_write) return;
@@ -3134,7 +3193,7 @@ void rh_attach(void *pad) {
         RhUserOpts u = rh_read_opts();
         if (!u.xbox_enabled) return;
         if (!rh.xb_create || !rh.xb_destroy || !rh.xb_push || !rh.xb_tick) {
-            hos_log("renhdrum: xbox: rumble functions missing in renhdrum.dll, using standard rumble");
+            hos_log("renhdrum: xbox: rumble functions missing in " RH_LIB_NAME ", using standard rumble");
             return;
         }
         if (!sdl.rumble_joy) {

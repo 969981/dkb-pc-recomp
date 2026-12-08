@@ -366,6 +366,38 @@ class CancelTest(unittest.TestCase):
             p.kill()
 
 
+class RenhdrumBoxTest(unittest.TestCase):
+    """The setup window's Download RenHDrum box where setup fetches RenHDrum."""
+
+    def setUp(self):
+        try:
+            import tkinter as tk
+            self.root = tk.Tk()
+        except Exception as e:   # no tkinter, or no display
+            self.skipTest(f'no Tk: {e}')
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+
+    def test_cleared_box_turns_the_download_off(self):
+        from unittest.mock import patch
+        from installer import gui
+        with patch.object(gui.bananza, 'renhdrum_platform', return_value=True):
+            app = gui.App(self.root, 'en', layouts.find(None), game='bananza')
+            self.assertTrue(hasattr(app, 'renhdrum_box'))
+            app.renhdrum_var.set(False)
+            self.assertEqual(app.renhdrum_choice(), 'off')
+            app.renhdrum_var.set(True)
+            self.assertEqual(app.renhdrum_choice(), 'on')
+
+    def test_no_box_elsewhere(self):
+        from unittest.mock import patch
+        from installer import gui
+        with patch.object(gui.bananza, 'renhdrum_platform', return_value=False):
+            app = gui.App(self.root, 'en', layouts.find(None), game='bananza')
+            self.assertFalse(hasattr(app, 'renhdrum_box'))
+            self.assertEqual(app.renhdrum_choice(), '')
+
+
 class LauncherWindowTest(unittest.TestCase):
     """The launcher's window (installer/gui.py App with a Launcher): closing it during an update, and its worker
     reaching a window that is gone."""

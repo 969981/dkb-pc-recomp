@@ -180,7 +180,19 @@ int main(int argc, char **argv) {
         for (int i = 1; i <= 12; i++) {
             uint64_t scheduled = start + i * period;
             present(scheduled + (i == 6 ? 1500000 : 0));
-            if (i == 11) CHECK(fabs(guest_float(4) - (period - 300000) * 1e-9) < 1e-8);
+            // TotK follows the display average. Bananza has the 240 ceiling's minimum step, so the catch-up average
+            // below it is held at the minimum (#411).
+            if (i == 11) CHECK(fabs(guest_float(4) - (period - (TEST_TITLE ? 300000 : 0)) * 1e-9) < 1e-8);
+        }
+        if (!strcmp(mode, "off")) {
+            // 0 and anything above 240 both give the 240 ceiling (#411), so an unlimited limit still paces at 240.
+            limit = "unlimited";
+            for (const char *asked = "0"; ; asked = "500") {
+                ceiling = asked;
+                revision++;
+                CHECK(frame_step_cap_ns() == 4166667);
+                if (asked[0] == '5') break;
+            }
         }
         if (!strcmp(mode, "live")) {
             ceiling = "120";

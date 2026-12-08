@@ -145,6 +145,9 @@ void vk_exec_resolve_targets(VkExec *ex);
 
 typedef struct {
     int active;
+    uint64_t frame;
+    uint32_t teardown_gen;
+    uint32_t scene_gen;
     uint64_t scene_addr;
     uint64_t post_epoch;
     VkImage scene_image;
@@ -160,6 +163,8 @@ typedef struct {
 } VkPreTonemapInfo;
 const VkPreTonemapInfo *vk_exec_pre_tonemap(const VkExec *ex);
 int vk_exec_pre_tonemap_armed(void);
+void vk_exec_pre_tonemap_note_ui(void);
+void vk_exec_pre_tonemap_exit_log(void);
 void vk_exec_draw_reset_dof2(void);
 void vk_exec_draw_replay_dof2(VkExec *ex);
 void vk_exec_draw_fallback_dof2(VkExec *ex);

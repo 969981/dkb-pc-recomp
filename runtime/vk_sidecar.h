@@ -51,15 +51,21 @@ VkImageView vk_sidecar_view_swz(VkImage sidecar_image, VkImageViewType view_type
 // Advance and return the monotonic epoch identifying sidecars written during the current frame's STAGE_POST_UPSCALE.
 uint64_t vk_sidecar_begin_post_epoch(void);
 
-// Mark a sidecar image as written during post_epoch so downstream STAGE_POST_UPSCALE reads resolve to it.
-void vk_sidecar_mark_post(VkImage sidecar_image, uint64_t post_epoch);
+// Mark a sidecar image as written during post_epoch for guest_gen so downstream STAGE_POST_UPSCALE reads resolve to it.
+void vk_sidecar_mark_post(VkImage sidecar_image, uint64_t post_epoch, uint32_t guest_gen);
 
-// Find a sidecar written during post_epoch matching guest_tex's handle/addr/format/size and scaled to (scene->out).
+// Find a sidecar written during post_epoch matching guest_tex's handle/addr/format/size/guest_gen and scaled to (scene->out).
 int vk_sidecar_find_post(const struct VkTexImage *guest_tex, uint64_t post_epoch, uint32_t scene_w, uint32_t scene_h,
                          uint32_t out_w, uint32_t out_h, struct VkTexImage *out_tex);
 
 // Monotonic generation bumped on sidecar invalidation and post-stage transitions so descriptor memos drop stale entries.
 uint32_t vk_sidecar_gen(void);
+
+// Monotonic generation bumped on swapchain/device teardown or active scene image destruction.
+uint32_t vk_sidecar_teardown_gen(void);
+
+// Record the active scene VkImage for invalidation on destruction and return the current teardown generation.
+uint32_t vk_sidecar_set_active_scene(VkImage scene_image);
 
 // Transition a newly created sidecar from VK_IMAGE_LAYOUT_UNDEFINED to VK_IMAGE_LAYOUT_GENERAL once before first use.
 void vk_sidecar_ensure_general(VkCommandBuffer cb, VkImage sidecar_image);

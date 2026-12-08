@@ -123,8 +123,8 @@ int input_rumble_stream(const float v[2][4]);
 uint16_t rumble_motor(float a, float curve, float strength);
 // DKB_RUMBLE_TRIGGERS=1: input_rumble also drives the impulse triggers (Xbox) with the high motor's value.
 int input_rumble_triggers_enabled(void);
-// RenHDrum (third_party/renhdrum, Windows, renhdrum.dll beside the exe; DKB_RENHDRUM=off never loads it): the game's raw
-// vibration value of player 1's side 0 (left) or 1 (right), the permit switch and the master rumble switch go to it for
+// RenHDrum (third_party/renhdrum, Windows and Linux, its library beside the exe; DKB_RENHDRUM=off never loads it):
+// the game's raw vibration value of player 1's side 0 (left) or 1 (right), the permit switch and the master rumble switch go to it for
 // the pads it claims, and input_rumble, input_rumble_hd and input_rumble_stream then leave those pads alone. All no-ops
 // (0) when it is not loaded. Callable from any thread.
 int input_hd_vibration(int side, float al, float fl, float ah, float fh);

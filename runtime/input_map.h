@@ -88,6 +88,8 @@ int input_map_bind(const char *button, const char *list);
 // builds the tables for the 3D map screen: the same, with each DKB_BIND_MAP_<action> line rebound (same syntax). An action
 // without one keeps its normal binding there, except for a key or pad a map line gave to another action.
 void input_map_configure(void);
+// The key the map screen adds to the action's play binding when it has no DKB_BIND_MAP_ line, or KEY_NONE.
+int input_map_map_default(int action);
 // Marks the 3D map screen open (nonzero) or closed (0): the three mapping functions below then read the map tables (runtime/
 // dkb_map.c). Any thread. Returns the previous state.
 int input_map_screen_set(int open);

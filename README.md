@@ -101,34 +101,29 @@ New in 0.5.0:
 
 The full list, with credits, is in the release notes. What still fails:
 
-- GPU hangs under RADV on Linux (#99, #122, #198, #204), and a driver fault on Intel Arc (#3).
-- Guest crashes without a reproduction here (#126, #148), and a device loss on an RTX 5080 at B1000 (#336).
-- Hitches in the Resort and Tempest layers on 4 GB cards (#437; `preset = 1` or `astc_bc = 1`).
-- Heavy scenes stay around 40 to 45 fps on CPUs with 4 to 6 threads ([docs/dkb-lowend.md](docs/dkb-lowend.md)).
-- Text is soft above 1080p unless `scene_res = full` (#214).
+- Guest crashes without a reproduction here: #126 (Lagoon to Hilltop tunnel), #411 (an Emerald Rush challenge, only
+  with the 120 fps ceiling lifted) and #642. An input recording from F1 is the fastest way to send one.
+- Stray particles (sparks, orange droplets) in some places on AMD (#524, #571).
+- Heavy scenes stay around 40 to 45 fps on CPUs with 4 to 6 threads (#141, [docs/dkb-lowend.md](docs/dkb-lowend.md)).
+- Some NVN 2 command buffer calls are accepted but not recorded (#6).
 
 Earlier releases: 0.4.0 fixed the Snow World and Glacier device loss on NVIDIA and the AMD Windows device loss.
 0.4.1 added the FSR 3.1 and FSR 4 upscalers, frame generation, CRT and window filters, and Polish. 0.4.2 cut
 stalls in heavy scenes, on first runs and on CPUs with few threads.
 
-**Next: 0.6.0.** The next large release is about four things:
-- Handhelds: device profiles for the Steam Deck, ROG Ally and Ally X, Legion Go and Go S, MSI Claw and similar
-  machines, picked automatically, with settings and a menu that fit a small screen.
-- Mods: a mod manager in F1 (enable, disable and order mods, see conflicts), mods in the layout Switch emulators use
-  (`romfs/`, `exefs/`, zip), and code patches (`.pchtxt`, IPS) applied when setup builds the game.
-- Debugging and testing: a one-click bug report zip, recording a whole repro (input, waits and save), a debug page in
-  F1, and batches of scripted runs that compare builds.
-- The open crashes and slowdowns, alongside.
-
-Already in the `bananza` branch for it: the handheld profiles and the bug report zip, the mod manager with Switch-layout
-mods, zips and code patches, input recordings that replay as a whole scenario, the F1 Debug tab, keyboard button
-prompts (#637), a native Metal back end for Apple Silicon (`DKB_GPU=metal`, #628), the fullscreen setting applied
-again at start (#644) and `audio_period` for devices that crackle (#576).
+**Next: 0.7.0.** The next release is about:
+- The open crashes (#126, #411, #642), with the input recordings and scenarios 0.6.0 added to reproduce them.
+- AMD image problems: the stray particles (#524, #571).
+- CPU-bound scenes on 4 to 6 thread CPUs (#141) and the handheld numbers testers send (#671).
+- macOS: the next steps of the native Metal back end (#151) beside MoltenVK.
+Already on `bananza` for it: the real-time step ceiling stops at 240 fps (#411), built-in mouse and wheel keys on the map
+screen (#637), the macOS setup fix for the shader translator (#695), RenHDrum haptics on Linux (#699), fewer render
+passes for the MoltenVK terrain (#697) and the pre-tonemap DLSS follow-ups (#693, #694).
 
 Progress: [roadmap #10](https://github.com/Lucas-blip-png/dkb-pc-recomp/issues/10). If you own a handheld, the
 [tester guide](docs/tester-guide.md) says what to measure.
 
-RecompLauncher on Linux and macOS: [docs/recomp-launcher.md](docs/recomp-launcher.md). Progress, day by day: [docs/devlog.md](docs/devlog.md). Last updated: 3 December 2026.
+RecompLauncher on Linux and macOS: [docs/recomp-launcher.md](docs/recomp-launcher.md). Progress, day by day: [docs/devlog.md](docs/devlog.md). Last updated: 7 December 2026.
 
 | Phase | | State |
 | --- | --- | --- |
@@ -137,7 +132,7 @@ RecompLauncher on Linux and macOS: [docs/recomp-launcher.md](docs/recomp-launche
 | F2 NVN 2 | ✅ | 700 NVN 2 entry points answered; the game loop runs. 51 new command buffer calls (mesh shaders, VRS, DLSS, push constants…) are accepted but not recorded yet. |
 | F3 Shaders | ✅ | All 4,820 Ampere shader stages of the first 3D scene go through Eglantine's Ampere-to-Maxwell lowering and TotK Recomp's translator to SPIR-V. |
 | F4 Vulkan | ✅ | The title screen and the tutorial's 3D scene render. |
-| F5 Playable | ✅ | Controller, guide movies (VP9), push constants, installer and releases 0.1.0 to 0.4.0. |
+| F5 Playable | ✅ | Controller, guide movies (VP9), push constants, installer and releases 0.1.0 to 0.6.0. |
 | F6 Stability | 🚧 | Device lost on NVIDIA and AMD, RADV hangs and guest crashes in later areas. |
 | F7 Performance | 🚧 | A heavy scene runs at about 58 fps on `bananza`, with a stall of about 0.45 s on area loads. |
 | F8 Image | 🚧 | Missing effects, some textures and terrain details. |
@@ -260,7 +255,8 @@ and NVIDIA GPUs ([docs/installer.md](docs/installer.md), "Bananza Linux and macO
 
 **macOS?** Preview. `DKB-Setup-<version>-macos-arm64.zip` is the same kind of package. It builds and boots on Apple
 Silicon with MoltenVK: the game reaches the mode select ([docs/building.md](docs/building.md), "macOS"). It is not
-verified beyond that, and the destructible terrain is missing until the geometry stages have a vertex-stage replacement.
+verified much beyond that. Since 0.6.0 a compute pass stands in for the geometry stage Metal lacks, so the
+destructible terrain draws (#681), and a native Metal back end is in progress (`DKB_GPU=metal`, macOS 26, #151).
 
 **Why GPL?** The shader lowering comes from Eglantine (Eden Emulator Project), which is GPL. Files that came from TotK
 Recomp keep their MIT terms.

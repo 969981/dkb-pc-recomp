@@ -23,7 +23,6 @@
 // version over nvn_hmap.h with the same numbers (a reserve of 64 or a quarter of a small limit, retirement from three
 // quarters of the room).
 #pragma once
-#include <math.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -177,15 +176,4 @@ static inline uint64_t sb_admit(SamplerBook *b, const SbKey *key, uint64_t done,
     h = sb_newest(b);
     *stood_in = h != 0;
     return h;
-}
-
-// Stage-scoped mip LOD bias for pre-tonemap upscaling:
-// In VK_UPSCALE_STAGE_PRE, computes clamp(log2(W_in / W_out) - 1.0, -3.0, 0.0) (with ratio = W_out / W_in).
-// In VK_UPSCALE_STAGE_POST and VK_UPSCALE_STAGE_UI, zeroes the upscale mip bias (0.0).
-static inline float sb_pre_tonemap_mip_bias(int stage, float ratio) {
-    if (stage != 0 || !(ratio > 0.0f)) return 0.0f;
-    float bias = log2f(1.0f / ratio) - 1.0f;
-    if (bias < -3.0f) bias = -3.0f;
-    if (bias > 0.0f) bias = 0.0f;
-    return bias;
 }

@@ -294,7 +294,12 @@ void vk_exec_frame_written(const tex_t *t) {
     fw[nfw++].n = 1;
 }
 
+static void pre_dlss_reset(void);
+static void pre_dlss_frame_log(uint64_t frame, char *extra, size_t extra_sz);
+
 void vk_exec_frame_log(const tex_t *p, uint64_t frame) {
+    char pre_buf[128] = "";
+    pre_dlss_frame_log(frame, pre_buf, sizeof pre_buf);
     if (!(rt_trace & RT_TRACE_GFX)) return;
     VkExecFrame *f = &vk_exec_frame;
     int hit = 0;
@@ -307,14 +312,14 @@ void vk_exec_frame_log(const tex_t *p, uint64_t frame) {
                                   fw[i].h, fw[i].fmt, fw[i].n);
     }
     rt_log("frame %llu: submits %llu passes %llu draws %llu/%llu clears %llu copies %llu dispatches %llu; present %p "
-           "%ux%u/%#x written %d; feedback draws %llu barriers %llu restarts %llu layouts %llu twin restarts %llu sliced %llu; compute barriers %llu; targets%s",
+           "%ux%u/%#x written %d; feedback draws %llu barriers %llu restarts %llu layouts %llu twin restarts %llu sliced %llu; compute barriers %llu%s; targets%s",
            (unsigned long long)frame, (unsigned long long)f->submits,
            (unsigned long long)f->passes, (unsigned long long)f->draws, (unsigned long long)f->draws_seen,
            (unsigned long long)f->clears, (unsigned long long)f->copies, (unsigned long long)f->dispatches,
            p ? (const void *)p->mem : NULL, p ? p->d.width : 0, p ? p->d.height : 0, p ? (uint32_t)p->d.format : 0,
            hit, (unsigned long long)f->fb_draws, (unsigned long long)f->fb_barriers, (unsigned long long)f->fb_restarts,
            (unsigned long long)f->fb_layouts, (unsigned long long)f->twin_restarts, (unsigned long long)f->twin_sliced,
-           (unsigned long long)f->cs_barriers, list);
+           (unsigned long long)f->cs_barriers, pre_buf, list);
     memset(f, 0, sizeof *f);
     nfw = 0;
 }
@@ -355,6 +360,7 @@ static void warn_once(int key, const char *fmt, ...) {
 
 // NVN defaults of the replay state (nvn_mtl.m).
 static void state_reset(VkExec *ex) {
+    pre_dlss_reset();
     memset(ex, 0, sizeof *ex);
     ex->draw = vk_exec_draw_main();
     ex->st_vmask[0] = ex->st_vmask[1] = ex->st_wmask[0] = ex->st_wmask[1] = 0xff;
@@ -618,45 +624,49 @@ static void resolve_target(VkExec *ex, const tex_t *t, const view_t *v, int has_
     o->nvn_format = nvn_fmt;
     if (!o->aspect) { o->image = VK_NULL_HANDLE; return; }
 
-    const VkPreTonemapInfo *pre = vk_exec_pre_tonemap(ex);
-    if (ex->upscale_stage == VK_UPSCALE_STAGE_POST && pre->active && vk_pre_tonemap_active() &&
+    if (ex->upscale_stage == VK_UPSCALE_STAGE_POST && vk_pre_tonemap_active() &&
         !blocks && !is3d && img->type == VK_IMAGE_TYPE_2D && img->samples <= 1) {
-        if (vk_pre_tonemap_dof_post() && !depth_slot && level == 0 && pre->hdr_out.image &&
-            img->image == pre->scene_image && img->addr == pre->scene_addr && img->format == pre->scene_format &&
-            img->width == pre->in_w && img->height == pre->in_h) {
-            vk_sidecar_ensure_general(ex->cb, pre->hdr_out.image);
-            vk_sidecar_mark_post(pre->hdr_out.image, pre->post_epoch);
-            o->image = pre->hdr_out.image;
-            o->format = pre->hdr_out.format;
-            o->nvn_format = NVN_FORMAT_RGBA16F;
-            o->is_sidecar = 1;
-            o->width = level_extent(pre->out_w, level);
-            o->height = level_extent(pre->out_h, level);
-        } else if (img->width <= pre->in_w && img->height <= pre->in_h) {
-            uint32_t out_w = vk_sidecar_scale_dim(img->width, pre->in_w, pre->out_w);
-            uint32_t out_h = vk_sidecar_scale_dim(img->height, pre->in_h, pre->out_h);
-            uint32_t out_levels = vk_sidecar_mip_levels(img->levels, img->width, img->height, out_w, out_h);
-            VkSidecarKey sk = {
-                .guest_image = img->image,
-                .addr = img->addr,
-                .format = img->format,
-                .in_w = img->width,
-                .in_h = img->height,
-                .out_w = out_w,
-                .out_h = out_h,
-                .levels = out_levels,
-                .layers = img->layers,
-                .aspect = o->aspect,
-                .want_storage = 0,
-            };
-            VkTexImage sc_tex;
-            if (vk_sidecar_acquire(&sk, &sc_tex)) {
-                vk_sidecar_ensure_general(ex->cb, sc_tex.image);
-                vk_sidecar_mark_post(sc_tex.image, pre->post_epoch);
-                o->image = sc_tex.image;
+        const VkPreTonemapInfo *pre = vk_exec_pre_tonemap(ex);
+        if (pre->active) {
+            uint32_t img_gen = vk_tex_guest_gen(img);
+            if (vk_pre_tonemap_dof_post() && !depth_slot && level == 0 && pre->hdr_out.image &&
+                img->image == pre->scene_image && img->addr == pre->scene_addr && img->format == pre->scene_format &&
+                img_gen == pre->scene_gen &&
+                img->width == pre->in_w && img->height == pre->in_h) {
+                vk_sidecar_ensure_general(ex->cb, pre->hdr_out.image);
+                vk_sidecar_mark_post(pre->hdr_out.image, pre->post_epoch, 0);
+                o->image = pre->hdr_out.image;
+                o->format = pre->hdr_out.format;
+                o->nvn_format = NVN_FORMAT_RGBA16F;
                 o->is_sidecar = 1;
-                o->width = level_extent(out_w, level);
-                o->height = level_extent(out_h, level);
+                o->width = level_extent(pre->out_w, level);
+                o->height = level_extent(pre->out_h, level);
+            } else if (img->width <= pre->in_w && img->height <= pre->in_h) {
+                uint32_t out_w = vk_sidecar_scale_dim(img->width, pre->in_w, pre->out_w);
+                uint32_t out_h = vk_sidecar_scale_dim(img->height, pre->in_h, pre->out_h);
+                uint32_t out_levels = vk_sidecar_mip_levels(img->levels, img->width, img->height, out_w, out_h);
+                VkSidecarKey sk = {
+                    .guest_image = img->image,
+                    .addr = img->addr,
+                    .format = img->format,
+                    .in_w = img->width,
+                    .in_h = img->height,
+                    .out_w = out_w,
+                    .out_h = out_h,
+                    .levels = out_levels,
+                    .layers = img->layers,
+                    .aspect = o->aspect,
+                    .want_storage = 0,
+                };
+                VkTexImage sc_tex;
+                if (vk_sidecar_acquire(&sk, &sc_tex)) {
+                    vk_sidecar_ensure_general(ex->cb, sc_tex.image);
+                    vk_sidecar_mark_post(sc_tex.image, pre->post_epoch, img_gen);
+                    o->image = sc_tex.image;
+                    o->is_sidecar = 1;
+                    o->width = level_extent(out_w, level);
+                    o->height = level_extent(out_h, level);
+                }
             }
         }
     }
@@ -1348,14 +1358,38 @@ static struct {
     uint64_t scene_addr;
     uint32_t in_w, in_h, out_w, out_h;
 } pre_pt_plan;
+static struct {
+    int has_frame;
+    int multi_noted;
+    int logged_first_active;
+    int logged_first_multi;
+    uint64_t frame;
+    uint64_t frame_submits;
+    uint64_t total_frames;
+    uint64_t multi_submit_frames;
+    uint64_t max_submits;
+    uint64_t post_continuations;
+    uint64_t ui_continuations;
+    uint64_t ui_transitions;
+    uint64_t resets_frame;
+    uint64_t resets_scene;
+    uint64_t resets_stale;
+    uint64_t resets_teardown;
+} pre_pt_stats;
 
 const VkPreTonemapInfo *vk_exec_pre_tonemap(const VkExec *ex) {
     (void)ex;
-    return pre_pt.active ? &pre_pt : &pre_pt_empty;
+    if (!pre_pt.active) return &pre_pt_empty;
+    if (pre_pt.teardown_gen != vk_sidecar_teardown_gen()) return &pre_pt_empty;
+    return &pre_pt;
 }
 
 int vk_exec_pre_tonemap_armed(void) {
     return __atomic_load_n(&pre_pt_plan.armed, __ATOMIC_RELAXED);
+}
+
+void vk_exec_pre_tonemap_note_ui(void) {
+    pre_pt_stats.ui_transitions++;
 }
 
 static void pre_dlss_reset(void) {
@@ -1363,6 +1397,92 @@ static void pre_dlss_reset(void) {
     memset(&pre_pt, 0, sizeof pre_pt);
     memset(&pre_pt_plan, 0, sizeof pre_pt_plan);
     vk_exec_draw_reset_dof2();
+}
+
+static void pre_dlss_frame_log(uint64_t frame, char *extra, size_t extra_sz) {
+    if (!vk_pre_tonemap_active()) {
+        if (extra && extra_sz) extra[0] = '\0';
+        return;
+    }
+    if (extra && extra_sz) {
+        snprintf(extra, extra_sz, "; pre_pt active=%d stage=%u guest_submits=%llu",
+                 pre_pt.active, (unsigned)X.upscale_stage,
+                 (unsigned long long)pre_pt_stats.frame_submits);
+    }
+    if (pre_pt_stats.total_frames && (frame % 1800 == 0 || !pre_pt_stats.logged_first_active)) {
+        pre_pt_stats.logged_first_active = 1;
+        rt_log("dlss: pre-tonemap frame %llu: %llu active frames, %llu multi-submit (max %llu submits/frame), "
+               "continuations post %llu ui %llu, ui transitions %llu, resets frame %llu scene %llu stale %llu teardown %llu",
+               (unsigned long long)frame, (unsigned long long)pre_pt_stats.total_frames,
+               (unsigned long long)pre_pt_stats.multi_submit_frames,
+               (unsigned long long)pre_pt_stats.max_submits,
+               (unsigned long long)pre_pt_stats.post_continuations,
+               (unsigned long long)pre_pt_stats.ui_continuations,
+               (unsigned long long)pre_pt_stats.ui_transitions,
+               (unsigned long long)pre_pt_stats.resets_frame,
+               (unsigned long long)pre_pt_stats.resets_scene,
+               (unsigned long long)pre_pt_stats.resets_stale,
+               (unsigned long long)pre_pt_stats.resets_teardown);
+    }
+}
+
+void vk_exec_pre_tonemap_exit_log(void) {
+    if (!vk_pre_tonemap_active() || !pre_pt_stats.total_frames) return;
+    rt_log("dlss: pre-tonemap total: %llu active frames, %llu multi-submit (max %llu submits/frame), "
+           "continuations post %llu ui %llu, ui transitions %llu, resets frame %llu scene %llu stale %llu teardown %llu",
+           (unsigned long long)pre_pt_stats.total_frames,
+           (unsigned long long)pre_pt_stats.multi_submit_frames,
+           (unsigned long long)pre_pt_stats.max_submits,
+           (unsigned long long)pre_pt_stats.post_continuations,
+           (unsigned long long)pre_pt_stats.ui_continuations,
+           (unsigned long long)pre_pt_stats.ui_transitions,
+           (unsigned long long)pre_pt_stats.resets_frame,
+           (unsigned long long)pre_pt_stats.resets_scene,
+           (unsigned long long)pre_pt_stats.resets_stale,
+           (unsigned long long)pre_pt_stats.resets_teardown);
+}
+
+static int pre_dlss_stale(uint32_t *why_out) {
+    if (!pre_pt.active) return 0;
+    if (!vk_pre_tonemap_active() || pre_pt.teardown_gen != vk_sidecar_teardown_gen()) {
+        if (why_out) *why_out = 1;
+        return 1;
+    }
+    uint64_t cur_frame = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);
+    if (pre_pt.frame != cur_frame) {
+        if (why_out) *why_out = 2;
+        return 1;
+    }
+    if (!vk_texture_live_at(pre_pt.scene_addr, pre_pt.scene_image, pre_pt.scene_gen)) {
+        if (why_out) *why_out = 3;
+        return 1;
+    }
+    return 0;
+}
+
+static void pre_dlss_note_reset_reason(uint32_t why) {
+    if (why == 1) pre_pt_stats.resets_teardown++;
+    else if (why == 2) pre_pt_stats.resets_frame++;
+    else if (why == 3) pre_pt_stats.resets_stale++;
+}
+
+static void pre_dlss_note_continuation(const VkExec *ex, uint64_t cur_frame) {
+    if (pre_pt_stats.frame_submits >= 2) {
+        if (!pre_pt_stats.multi_noted) {
+            pre_pt_stats.multi_noted = 1;
+            pre_pt_stats.multi_submit_frames++;
+        }
+        if (pre_pt_stats.frame_submits > pre_pt_stats.max_submits)
+            pre_pt_stats.max_submits = pre_pt_stats.frame_submits;
+    }
+    if (ex->upscale_stage == VK_UPSCALE_STAGE_POST) pre_pt_stats.post_continuations++;
+    else if (ex->upscale_stage == VK_UPSCALE_STAGE_UI) pre_pt_stats.ui_continuations++;
+    if (!pre_pt_stats.logged_first_multi) {
+        pre_pt_stats.logged_first_multi = 1;
+        rt_log("dlss: pre-tonemap split submit preserved on frame %llu (submit #%llu, stage=%u, post_epoch=%llu)",
+               (unsigned long long)cur_frame, (unsigned long long)pre_pt_stats.frame_submits,
+               (unsigned)ex->upscale_stage, (unsigned long long)pre_pt.post_epoch);
+    }
 }
 
 static const VkTexImage *scan_peek_tex(const dpool_ref *pool, uint64_t h) {
@@ -1376,21 +1496,53 @@ static const VkTexImage *scan_peek_tex(const dpool_ref *pool, uint64_t h) {
     return img;
 }
 
-static void pre_dlss_scan(const VkExec *ex, const uint64_t *handles, int n) {
-    pre_dlss_reset();
-    if (!n || strcmp(rt_game_target, "dkb458752") || !vk_pre_tonemap_active()) return;
+static void pre_dlss_scan(const VkExec *ex_c, const uint64_t *handles, int n) {
+    VkExec *ex = (VkExec *)ex_c;
+    int is_resume = n < 0;
+    int count = is_resume ? -n : n;
 
-    // Seed from ex->rt / ex->tex_pool so deduplication matches set_rt() across submissions.
+    __atomic_store_n(&pre_pt_plan.armed, 0, __ATOMIC_RELAXED);
+    memset(&pre_pt_plan, 0, sizeof pre_pt_plan);
+
+    uint64_t cur_frame = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);
+    if (!pre_pt_stats.has_frame || pre_pt_stats.frame != cur_frame) {
+        pre_pt_stats.has_frame = 1;
+        pre_pt_stats.frame = cur_frame;
+        pre_pt_stats.frame_submits = 0;
+        pre_pt_stats.multi_noted = 0;
+    }
+
+    uint32_t why = 0;
+    if (pre_dlss_stale(&why)) {
+        pre_dlss_note_reset_reason(why);
+        pre_dlss_reset();
+        ex->upscale_stage = VK_UPSCALE_STAGE_PRE;
+    } else if (!pre_pt.active) {
+        ex->upscale_stage = VK_UPSCALE_STAGE_PRE;
+    }
+
+    if (count > 0 && vk_pre_tonemap_active()) pre_pt_stats.frame_submits++;
+    if (is_resume) {
+        if (pre_pt.active && vk_pre_tonemap_active()) pre_dlss_note_continuation(ex, cur_frame);
+        return;
+    }
+    if (!count || strcmp(rt_game_target, "dkb458752") || !vk_pre_tonemap_active()) return;
+
+    // Seed from ex->rt / ex->tex_pool / ex->pipe.ds so deduplication and depth-test state match across submissions.
     p_set_rt cur_rt = ex->rt;
     dpool_ref tex_pool = ex->tex_pool;
-    uint64_t cs_tex0 = 0, cs_img1 = 0;
+    ds_st ds = ex->pipe.ds;
+    uint64_t cs_tex0 = ex->tex[GFX_STAGE_CS][0], cs_img1 = ex->img[GFX_STAGE_CS][1];
     uint64_t scene_addr = 0;
     uint32_t scene_w = 0, scene_h = 0;
     uint32_t rt_seq = 0, last_scene_rt_seq = 0;
+    int found = 0;
+    uint32_t found_target_rt_seq = 0, found_in_w = 0, found_in_h = 0, found_out_w = 0, found_out_h = 0;
+    uint64_t found_scene_addr = 0;
 
     const op_hdr *ret[CALL_DEPTH];
     uint32_t steps = 0;
-    for (int hi = 0; hi < n && !pre_pt_plan.armed; hi++) {
+    for (int hi = 0; hi < count && !found; hi++) {
         if (!handles[hi]) continue;
         const op_hdr *h = nvn_op_first(handles[hi]);
         int depth = 0;
@@ -1424,6 +1576,11 @@ static void pre_dlss_scan(const VkExec *ex, const uint64_t *handles, int n) {
             case OP_SET_TEX_POOL:
                 tex_pool = ((const p_set_pool *)a)->pool;
                 break;
+            case OP_BIND_STATE: {
+                const p_bind_state *b = a;
+                if (b->kind == 5) memcpy(&ds, b->bytes, sizeof ds);
+                break;
+            }
             case OP_BIND_TEX: {
                 const p_bind_handles *b = a;
                 if (b->stage == GFX_STAGE_CS && b->first <= 0 && b->first + b->n > 0 && b->n <= 32)
@@ -1445,7 +1602,8 @@ static void pre_dlss_scan(const VkExec *ex, const uint64_t *handles, int n) {
                 const tex_t *dz = cur_rt.depth;
                 if (c0 && c0->d.format == NVN_FORMAT_R11G11B10F && c0->d.width >= 256 && c0->d.height >= 256) {
                     uint64_t c0_addr = (uint64_t)(uintptr_t)c0->mem;
-                    if (!scene_addr && dz &&
+                    // Require depth testing when latching the scene pass so post-FX passes (e.g. tonemap with a leftover depth target) do not re-arm.
+                    if (!scene_addr && dz && ds.dt &&
                         (dz->d.format == NVN_FORMAT_DEPTH32F || dz->d.format == NVN_FORMAT_DEPTH32F_STENCIL8) &&
                         dz->d.width == c0->d.width && dz->d.height == c0->d.height) {
                         scene_addr = c0_addr;
@@ -1471,13 +1629,13 @@ static void pre_dlss_scan(const VkExec *ex, const uint64_t *handles, int n) {
                                    dkb_native_aa_issued_by(dp->caller);
                         if ((same || (tb->width > ta->width && tb->height > ta->height)) && aspect >= -0.02 &&
                             aspect <= 0.02) {
-                            pre_pt_plan.target_rt_seq = last_scene_rt_seq + 1;
-                            pre_pt_plan.scene_addr = scene_addr;
-                            pre_pt_plan.in_w = ta->width;
-                            pre_pt_plan.in_h = ta->height;
-                            pre_pt_plan.out_w = tb->width;
-                            pre_pt_plan.out_h = tb->height;
-                            __atomic_store_n(&pre_pt_plan.armed, 1, __ATOMIC_RELEASE);
+                            found_target_rt_seq = last_scene_rt_seq + 1;
+                            found_scene_addr = scene_addr;
+                            found_in_w = ta->width;
+                            found_in_h = ta->height;
+                            found_out_w = tb->width;
+                            found_out_h = tb->height;
+                            found = 1;
                             h = NULL;
                             continue;
                         }
@@ -1490,6 +1648,23 @@ static void pre_dlss_scan(const VkExec *ex, const uint64_t *handles, int n) {
             }
             h = nvn_op_next(h);
         }
+    }
+
+    if (found) {
+        if (pre_pt.active) {
+            pre_pt_stats.resets_scene++;
+            pre_dlss_reset();
+        }
+        ex->upscale_stage = VK_UPSCALE_STAGE_PRE;
+        pre_pt_plan.target_rt_seq = found_target_rt_seq;
+        pre_pt_plan.scene_addr = found_scene_addr;
+        pre_pt_plan.in_w = found_in_w;
+        pre_pt_plan.in_h = found_in_h;
+        pre_pt_plan.out_w = found_out_w;
+        pre_pt_plan.out_h = found_out_h;
+        __atomic_store_n(&pre_pt_plan.armed, 1, __ATOMIC_RELEASE);
+    } else if (pre_pt.active) {
+        pre_dlss_note_continuation(ex, cur_frame);
     }
 }
 
@@ -1508,6 +1683,7 @@ static void pre_dlss_on_set_rt(VkExec *ex) {
     }
 
     VkTexImage in_tex = *c0->img;
+    uint32_t scene_gen = vk_tex_guest_gen(c0->img);
     in_tex.image = c0->image;
     in_tex.format = c0->format;
     in_tex.width = c0->width;
@@ -1545,6 +1721,9 @@ static void pre_dlss_on_set_rt(VkExec *ex) {
     if (dlss > 0) {
         ex->upscale_stage = VK_UPSCALE_STAGE_POST;
         pre_pt.active = 1;
+        pre_pt.frame = __atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED);
+        pre_pt.teardown_gen = vk_sidecar_set_active_scene(in_tex.image);
+        pre_pt.scene_gen = scene_gen;
         pre_pt.post_epoch = vk_sidecar_begin_post_epoch();
         pre_pt.scene_addr = pre_pt_plan.scene_addr;
         pre_pt.scene_image = in_tex.image;
@@ -1562,6 +1741,15 @@ static void pre_dlss_on_set_rt(VkExec *ex) {
         pre_pt.out_w = pre_pt_plan.out_w;
         pre_pt.out_h = pre_pt_plan.out_h;
         pre_pt.hdr_out = out_tex;
+        pre_pt_stats.total_frames++;
+        if (pre_pt_stats.frame_submits >= 2) {
+            if (!pre_pt_stats.multi_noted) {
+                pre_pt_stats.multi_noted = 1;
+                pre_pt_stats.multi_submit_frames++;
+            }
+            if (pre_pt_stats.frame_submits > pre_pt_stats.max_submits)
+                pre_pt_stats.max_submits = pre_pt_stats.frame_submits;
+        }
         vk_exec_draw_replay_dof2(ex);
     } else {
         vk_exec_draw_fallback_dof2(ex);
@@ -1574,6 +1762,12 @@ static void set_rt(VkExec *ex, const p_set_rt *r) {
     if (!memcmp(&ex->rt, r, sizeof *r)) return;   // the same targets again: the pass goes on
     vk_exec_pass_end(ex);
     if (ex == &X) {
+        uint32_t why = 0;
+        if (pre_pt.active && pre_dlss_stale(&why)) {
+            pre_dlss_note_reset_reason(why);
+            pre_dlss_reset();
+            ex->upscale_stage = VK_UPSCALE_STAGE_PRE;
+        }
         if (vk_pre_tonemap_active()) pre_dlss_on_set_rt(ex);
         else if (pre_pt_plan.armed) {
             __atomic_store_n(&pre_pt_plan.armed, 0, __ATOMIC_RELAXED);
@@ -3653,7 +3847,11 @@ void vk_exec_lookahead(VkExec *ex) {
 // A run of geometry fallback draws held for one end of the pass (vk_exec_draw.c gs_flush) ends before any op that does
 // work, a fallback draw excepted: an indexed draw that is not one ends it in prepare_draw, before it records anything.
 // Only the replay thread holds one.
-static void gs_run_end(VkExec *ex, uint32_t op) {
+// The end of a called command buffer (OP_END at depth > 0) leaves the run open: the caller goes on in the same pass,
+// and its next op that needs the held work ends the run in turn. Donkey Kong Bananza's terrain comes as called
+// command buffers of a few fallback draws each, so ending the run there ended the pass 30-40 times a frame.
+static void gs_run_end(VkExec *ex, uint32_t op, int depth) {
+    if (op == OP_END && depth > 0) return;
     switch (op) {
     case OP_DRAW: case OP_DRAW_IDX_IND: case OP_DISPATCH: case OP_DISPATCH_IND: case OP_SET_RT:
     case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_BARRIER: case OP_COPY_B2B: case OP_COPY_B2T: case OP_COPY_T2B:
@@ -3976,8 +4174,12 @@ static const op_hdr *par_collect_walk(VkExec *ex, const op_hdr *h, int d0, int *
                 dlss_done = (uint8_t)vk_dlss_scene_draw(ex);
             if (__builtin_expect(vk_objmv_on, 0)) {   // as in par_take
                 // The motion pass reads the draw's vertex attributes (vk_objmv.c geo_note, skin_note): the binds held
-                // back above are made now rather than at the slice's end, which leaves ex the same afterwards
-                if (vk_objmv_mode >= VK_OBJMV_MODE_VECTORS) {
+                // back above are made now rather than at the slice's end, which leaves ex the same afterwards. Only for
+                // a draw the store notes (vk_objmv_live: a temporal upscaler takes the vectors): it reads sub_live, the
+                // flag vk_objmv_draw tests just below, on this thread and with no vk_objmv_submit between the two
+                // (record_impl calls it before the collection), so both agree; otherwise nothing reads the held binds
+                // before the slice's end, as with objmv off.
+                if (vk_objmv_mode >= VK_OBJMV_MODE_VECTORS && vk_objmv_live()) {
                     if (last_vattr) apply_vattr_inline(ex->pipe.vattr, last_vattr), last_vattr = NULL;
                     if (last_vstream) apply_vstream_inline(ex->pipe.vstream, last_vstream), last_vstream = NULL;
                 }
@@ -4147,7 +4349,7 @@ static void walk(VkExec *ex, const op_hdr *h, int depth) {
                 }
             }
         }
-        gs_run_end(ex, h->op);
+        gs_run_end(ex, h->op, depth);
         if (ex == &X && !ex->in_pass)   // DKB_PASS_GPU: the GPU work of ops outside passes, by op
             switch (h->op) {
             case OP_CLEAR_COLOR: case OP_CLEAR_DS: case OP_DISPATCH: case OP_DISPATCH_IND: case OP_COPY_B2B: case OP_COPY_B2T:
@@ -4225,6 +4427,7 @@ static int record_impl(VkCommandBuffer cb, const uint64_t *handles, int n, uint6
                        VkExecWorkFn work, void *context, int resume) {
     VkExec *ex = &X;
     if (!x_ready) state_reset(ex), vk_dump_init(), vk_objmv_init(), x_ready = 1;
+    vk_sampler_bias_sync();
     ex->cb = cb;
     ex->fence = fence;
     ex->submitted_ticks = submitted_ticks;
@@ -4260,14 +4463,12 @@ static int record_impl(VkCommandBuffer cb, const uint64_t *handles, int n, uint6
         else vk_usnap_refence(fence);   // DKB_FENCE_EARLY: the first half's snapshot, as of the submit call
     }
     P.next = NULL;
-    ex->upscale_stage = VK_UPSCALE_STAGE_PRE;
     if (work) {
-        pre_dlss_reset();
         work(ex, context);
     } else {
-        pre_dlss_scan(ex, handles, n);
-        // Helper parts' SET_RTs are not counted, so an armed frame replays on one thread.
-        if (pre_pt_plan.armed) par = 0;
+        if (n > 0) pre_dlss_scan(ex, handles, resume ? -n : n);
+        // Helper parts' SET_RTs are not counted, so an armed or post-stage frame replays on one thread.
+        if (n > 0 && (pre_pt_plan.armed || ex->upscale_stage == VK_UPSCALE_STAGE_POST)) par = 0;
         if (vk_spec_on() && par_mode > 0) {
             static int told;
             if (!told++) rt_log("vk: passes are recorded on several threads (DKB_REPLAY_THREADS): the helper threads of DKB_REPLAY_PAR take no run");
@@ -4301,7 +4502,7 @@ static int record_impl(VkCommandBuffer cb, const uint64_t *handles, int n, uint6
     par_flush(ex);
     par_no_defer = 0;
     if (par_unmerged) vk_exec_draw_slices_end(par_nworkers + 1), par_unmerged = 0;   // no slice is recorded now
-    if (pre_pt_plan.armed) {
+    if (!work && n > 0 && pre_pt_plan.armed) {
         __atomic_store_n(&pre_pt_plan.armed, 0, __ATOMIC_RELAXED);
         vk_exec_draw_fallback_dof2(ex);
     }

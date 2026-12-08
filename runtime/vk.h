@@ -570,6 +570,7 @@ typedef struct VkTexImage {
     uint8_t fb_learned;            // a draw sampled it while it was a written attachment of the open pass: its passes
                                    // attach it in ATTACHMENT_FEEDBACK_LOOP_OPTIMAL_EXT (vk_exec.c vk_exec_pass_begin).
                                    // Read and set through vk_tex_fb_learned and vk_tex_fb_learn
+    uint32_t guest_gen;            // bumped when finalized (vk_texture_release) so sidecar/pre-tonemap state cannot alias a recreated texture
 } VkTexImage;
 // vk_astc_bc1.c: the ASTC textures kept as BC (DKB_ASTC_BC) and the format their images are in (astc_bc 1 = BC3,
 // 2 = BC1). kinds: whether an upload counts the kinds of the blocks it writes. scan: the count of them, stopping at
@@ -594,12 +595,15 @@ int vk_astc_bc3(VkTexImage *img, VkImageCreateFlags flags, VkImageUsageFlags usa
 // read it before the store is dropped: the store is followed by vk_spec_world_changed.
 static inline int vk_tex_fb_learned(const VkTexImage *img) { return __atomic_load_n(&img->fb_learned, __ATOMIC_ACQUIRE); }
 static inline void vk_tex_fb_learn(VkTexImage *img) { __atomic_store_n(&img->fb_learned, 1, __ATOMIC_RELEASE); }
+static inline uint32_t vk_tex_guest_gen(const VkTexImage *img) { return __atomic_load_n(&img->guest_gen, __ATOMIC_ACQUIRE); }
 // The walk with a pass end held back (vk_exec.c par_defer) waits here for the held slices before it changes something
 // they read outside the texture cache's own calls (a learned feedback target, a new mirror); a texture lock it holds
 // is let go for the wait (vk_texture.c hold_barrier). Any other thread, or no held slice left: returns at once.
 void vk_texture_hold_barrier(void);
 const VkTexImage *vk_texture_get(const tex_t *t);   // created and made current; NULL for BUFFER or unmapped formats
 const VkTexImage *vk_texture_get_target(const tex_t *t);   // vk_texture_get for a render target (resolve_target)
+// 1 while an un-released texture at addr still owns image at guest_gen (detects finalized/recreated scene targets).
+int vk_texture_live_at(uint64_t addr, VkImage image, uint32_t guest_gen);
 uint64_t vk_texture_takebacks(void);                // non-waiting takebacks so far (for vk_texture_view)
 void vk_texture_view(uint64_t upto);                // held slice: hide takebacks with live_seq >= upto; 0 sees all
 int vk_texture_view_active(void);                   // 1 on a held slice thread with a non-zero view cutoff
@@ -632,6 +636,7 @@ uint64_t vk_texture_slot_token(const dpool_ref *pool, int id);
 typedef struct { uint32_t serial, ridx, rgen, aidx, valid; } VkSlotStamp;
 uint64_t vk_texture_slot_token_stamped(const dpool_ref *pool, int id, VkSlotStamp *st);
 uint64_t vk_texture_slot_token_again(const VkSlotStamp *st);
+void vk_sampler_bias_sync(void);                    // once per submit: recomputes the upscale mip bias when settings change
 uint32_t vk_sampler_gen(void);                      // changes whenever a sampler slot is registered
 // Whether the registration with this serial (a token's high half) had its once-a-submission storage check in submission
 // epoch (vk_texture_epoch), so that vk_texture_by_id_locked has nothing left to do for it while its token holds.

@@ -294,7 +294,7 @@ static void row_action(int a, const InputMap &m, int layout, bool controller) {
     char key[40];
     bind_key(a, key, sizeof key);
     const char *note = g_note_action == a && plat_now_ns() < g_note_until ? g_note : nullptr;
-    if (!note && g_map && !map_has_line(a)) note = menu_text(UI_BINDS_SAME);
+    if (!note && g_map && !map_has_line(a) && input_map_map_default(a) == KEY_NONE) note = menu_text(UI_BINDS_SAME);
     const bool enabled[3] = {true, true, a < B_SL_LEFT};   // the sticks stay sticks
     int r = opt_bind_row(key, action_label(a), action_desc(a), cells, enabled, controller, note);
     if (g_cap.action >= 0 || r < 0) return;

@@ -38,6 +38,7 @@ typedef struct {
     VmaAllocation alloc;
     VkImageUsageFlags usage;
     uint8_t layout_general;
+    uint32_t post_guest_gen;
     uint64_t post_epoch;
     SidecarView *views;
     int nviews, cap_views;
@@ -48,6 +49,8 @@ static SidecarEntry **g_entries;
 static int g_nentries, g_cap_entries;
 static uint64_t g_post_epoch;
 static uint32_t g_sidecar_gen = 1;
+static uint32_t g_teardown_gen = 1;
+static VkImage g_active_scene_image;
 static struct {
     uint32_t ver;
     int pre_tonemap;
@@ -429,12 +432,13 @@ uint64_t vk_sidecar_begin_post_epoch(void) {
     return epoch;
 }
 
-void vk_sidecar_mark_post(VkImage sidecar_image, uint64_t post_epoch) {
+void vk_sidecar_mark_post(VkImage sidecar_image, uint64_t post_epoch, uint32_t guest_gen) {
     if (sidecar_image == VK_NULL_HANDLE || !post_epoch) return;
     plat_mutex_lock(&g_lock);
     SidecarEntry *e = find_by_image_locked(sidecar_image);
-    if (e && e->post_epoch != post_epoch) {
+    if (e && (e->post_epoch != post_epoch || e->post_guest_gen != guest_gen)) {
         e->post_epoch = post_epoch;
+        e->post_guest_gen = guest_gen;
         __atomic_add_fetch(&g_sidecar_gen, 1, __ATOMIC_RELEASE);
     }
     plat_mutex_unlock(&g_lock);
@@ -446,10 +450,12 @@ int vk_sidecar_find_post(const VkTexImage *guest_tex, uint64_t post_epoch, uint3
     uint32_t want_w = vk_sidecar_scale_dim(guest_tex->width, scene_w, out_w);
     uint32_t want_h = vk_sidecar_scale_dim(guest_tex->height, scene_h, out_h);
 
+    uint32_t guest_gen = vk_tex_guest_gen(guest_tex);
     plat_mutex_lock(&g_lock);
     for (int i = 0; i < g_nentries; i++) {
         const SidecarEntry *e = g_entries[i];
-        if (e->post_epoch == post_epoch && e->key.guest_image == guest_tex->image &&
+        if (e->post_epoch == post_epoch && e->post_guest_gen == guest_gen &&
+            e->key.guest_image == guest_tex->image &&
             e->key.addr == guest_tex->addr && e->key.format == guest_tex->format &&
             e->key.in_w == guest_tex->width && e->key.in_h == guest_tex->height &&
             e->key.out_w == want_w && e->key.out_h == want_h) {
@@ -471,6 +477,18 @@ uint32_t vk_sidecar_gen(void) {
     return __atomic_load_n(&g_sidecar_gen, __ATOMIC_ACQUIRE);
 }
 
+uint32_t vk_sidecar_teardown_gen(void) {
+    return __atomic_load_n(&g_teardown_gen, __ATOMIC_ACQUIRE);
+}
+
+uint32_t vk_sidecar_set_active_scene(VkImage scene_image) {
+    plat_mutex_lock(&g_lock);
+    g_active_scene_image = scene_image;
+    uint32_t gen = __atomic_load_n(&g_teardown_gen, __ATOMIC_RELAXED);
+    plat_mutex_unlock(&g_lock);
+    return gen;
+}
+
 void vk_sidecar_image_gone(VkImage guest_image) {
     if (guest_image == VK_NULL_HANDLE) return;
     plat_mutex_lock(&g_lock);
@@ -485,6 +503,10 @@ void vk_sidecar_image_gone(VkImage guest_image) {
         }
     }
     g_nentries = out;
+    if (g_active_scene_image == guest_image) {
+        g_active_scene_image = VK_NULL_HANDLE;
+        __atomic_add_fetch(&g_teardown_gen, 1, __ATOMIC_RELEASE);
+    }
     if (dropped) __atomic_add_fetch(&g_sidecar_gen, 1, __ATOMIC_RELEASE);
     plat_mutex_unlock(&g_lock);
 }
@@ -494,6 +516,8 @@ void vk_sidecar_invalidate(void) {
     int dropped = g_nentries > 0;
     for (int i = 0; i < g_nentries; i++) retire_entry_deferred(g_entries[i]);
     g_nentries = 0;
+    g_active_scene_image = VK_NULL_HANDLE;
+    __atomic_add_fetch(&g_teardown_gen, 1, __ATOMIC_RELEASE);
     if (dropped) __atomic_add_fetch(&g_sidecar_gen, 1, __ATOMIC_RELEASE);
     plat_mutex_unlock(&g_lock);
 }
@@ -507,5 +531,7 @@ void vk_sidecar_release(void) {
     free(g_entries);
     g_entries = NULL;
     g_nentries = g_cap_entries = 0;
+    g_active_scene_image = VK_NULL_HANDLE;
+    __atomic_add_fetch(&g_teardown_gen, 1, __ATOMIC_RELEASE);
     plat_mutex_unlock(&g_lock);
 }

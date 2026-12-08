@@ -1,11 +1,70 @@
 // Run the motion store on synthetic draws. No guest data, Vulkan loader or device is needed.
+// The program table's three test points (vk_objmv.c OBJMV_TEST_SEAM), where table_takeover puts a takeover
+static void objmv_seam(int point, void *e);
+#define OBJMV_TEST_SEAM(point, e) objmv_seam(point, e)
 #include "vk_objmv.c"
 #ifdef _WIN32
 #include <malloc.h>
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
 #endif
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
+#include <stdarg.h>
+
+static int failures;   // counted atomically: table_threads checks on several threads
+static void check_failed(int line, const char *what) {
+    fprintf(stderr, "line %d: %s\n", line, what);
+    __atomic_add_fetch(&failures, 1, __ATOMIC_RELAXED);
+}
+#define CHECK(c) do { if (!(c)) check_failed(__LINE__, #c); } while (0)
+
+// prog_lock (vk_objmv.c, the program table): one lock, which a thread that holds it never takes again (a PlatMutex is
+// not recursive, so that would hang: it is counted as a failure instead), and under which nothing logs or allocates
+// (rt_log and plat_aligned_alloc check it): assumption c of the table. lock_held counts the threads inside it.
+static _Thread_local int lock_depth;
+static int lock_held;
+#ifdef _WIN32
+static SRWLOCK test_lock = SRWLOCK_INIT;
+#else
+static pthread_mutex_t test_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+void plat_mutex_lock(PlatMutex *m) {
+    CHECK(m == &prog_lock && !lock_depth);
+    if (lock_depth++) return;
+#ifdef _WIN32
+    AcquireSRWLockExclusive(&test_lock);
+#else
+    pthread_mutex_lock(&test_lock);
+#endif
+    CHECK(__atomic_add_fetch(&lock_held, 1, __ATOMIC_RELAXED) == 1);
+}
+void plat_mutex_unlock(PlatMutex *m) {
+    CHECK(m == &prog_lock && lock_depth > 0);
+    if (lock_depth <= 0 || --lock_depth) return;
+    __atomic_sub_fetch(&lock_held, 1, __ATOMIC_RELAXED);
+#ifdef _WIN32
+    ReleaseSRWLockExclusive(&test_lock);
+#else
+    pthread_mutex_unlock(&test_lock);
+#endif
+}
 
 GfxStats gfx_counters;
-void rt_log(const char *fmt, ...) { (void)fmt; }
+// The log lines that count draws whose object matrix held a NaN or an infinity (stats_log), and the last of them
+static int nf_lines;
+static char nf_line[256];
+void rt_log(const char *fmt, ...) {
+    CHECK(!lock_depth);
+    char line[2048];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    if (strstr(line, "draws had an object matrix")) nf_lines++, snprintf(nf_line, sizeof nf_line, "%s", line);
+}
 uint64_t kern_now_ns(void) { return 1; }
 const char *cfg_value(const char *key) { (void)key; return "2"; }
 const char *cfg_get(const char *key) { (void)key; return NULL; }
@@ -21,6 +80,7 @@ const void *vk_usnap_bytes(uint64_t addr, uint64_t size) {
 const uint32_t *gfx_shader_spirv(const GfxShader *s, uint64_t *n) { (void)s; (void)n; abort(); }
 VkFormat vk_vertex_format(int fmt, int *type) { (void)fmt; (void)type; abort(); }
 void *plat_aligned_alloc(size_t size, size_t align) {
+    CHECK(!lock_depth);
 #ifdef _WIN32
     return _aligned_malloc(size, align);
 #else
@@ -34,9 +94,6 @@ void plat_aligned_free(void *p) {
     free(p);
 #endif
 }
-
-static int failures;
-#define CHECK(c) do { if (!(c)) { fprintf(stderr, "line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
 static VkExec ex;
 static float palette[NEAREST_MAX + 2][2 * BONE / sizeof(float)];
@@ -82,6 +139,206 @@ static void expect_at(int line, uint32_t id, int status, uint32_t partner) {
     }
 }
 #define expect(id, status, partner) expect_at(__LINE__, id, status, partner)
+
+// ---- the program table's writers under prog_lock (vk_objmv.c, the comment above PROGS: assumptions a to c)
+
+static const GfxShaderRes tres[3] = {{.slot = 3}, {.slot = 4}, {.slot = 5}};
+static const VkPipeBinding tbind[3] = {{.kind = GFX_RES_UBO, .stage = GFX_STAGE_VS, .res = &tres[0]},
+                                       {.kind = GFX_RES_UBO, .stage = GFX_STAGE_VS, .res = &tres[1]},
+                                       {.kind = GFX_RES_UBO, .stage = GFX_STAGE_VS, .res = &tres[2]}};
+static uint8_t vs_control[0x718];   // a vertex stage's control: stage 0 at 0x714, where stage_codes reads it
+static prog_t tprog[1024];          // program serial i + 1: its vertex stage code code_of, its uniform slots ubo_of
+
+static uint64_t code_of(uint64_t serial) { return 0x10000 + serial; }
+// The first 1, 2 or 3 bindings of tbind by serial: slot 3; slots 3 and 4; slots 3, 4 and 5
+static uint32_t nbind_of(uint64_t serial) { return 1 + (uint32_t)((serial - 1) % 3); }
+static uint32_t ubo_of(uint64_t serial) { return ((1u << nbind_of(serial)) - 1) << 3; }
+
+static void note_prog(uint64_t serial) {
+    vk_objmv_note_info(&tprog[serial - 1], &(VkPipeInfo){.n_bindings = nbind_of(serial), .bindings = tbind}, NULL);
+}
+
+static uint32_t window_of(uint64_t s) { return (uint32_t)mix(0, s) & progs_mask; }   // prog_ent's first probe
+static int in_window(uint64_t s, uint32_t i) { return ((i - window_of(s)) & progs_mask) < PROG_PROBE; }
+
+// Claims every free entry of serial's probe window except keep for other programs used in this frame, so that serial
+// can only take an entry PROG_STALE frames old there.
+static void fill_window(uint64_t serial, uint32_t keep) {
+    static uint64_t other = 1u << 20;
+    for (uint32_t k = 0, i = window_of(serial); k < PROG_PROBE; k++, i = (i + 1) & progs_mask)
+        if (!progs[i].serial && i != keep) progs[i].serial = other++, progs[i].used = prog_frame();
+}
+
+// A program with nb bindings whose probe window holds entry i but does not start there (so that the program owning i
+// keeps free entries past this window in its own)
+static uint64_t taker_for(uint32_t i, uint32_t nb) {
+    uint64_t t = 1;
+    while (t <= 1024 && !(nbind_of(t) == nb && in_window(t, i) && window_of(t) != i)) t++;
+    CHECK(t <= 1024);
+    return t <= 1024 ? t : 1;
+}
+
+static ProgEnt *entry_of(uint64_t serial) {
+    for (uint32_t i = 0; i <= progs_mask; i++)
+        if (progs[i].serial == serial) return &progs[i];
+    return NULL;
+}
+
+static void table_clear(void) {
+    memset(progs, 0, sizeof progs);
+    progs_mask = 255;   // DKB_OBJMV_PROGS's floor, so that the windows overlap
+}
+
+// OBJMV_TEST_SEAM: armed for one point once, it makes the entry look PROG_STALE frames old (as to a taker that read its
+// frame before this thread's touch) and lets program seam_taker take it there.
+static int seam_point;
+static uint64_t seam_taker;
+static ProgEnt *seam_entry;
+static int seam_codes_only;   // the taker stops after prog_ent: it has the entry and its codes, and no PE_INFO yet
+static void objmv_seam(int point, void *e) {
+    if (point != seam_point) return;
+    seam_point = 0;
+    seam_entry = e;
+    __atomic_store_n(&seam_entry->used, prog_frame() - PROG_STALE, __ATOMIC_RELAXED);
+    if (seam_codes_only) CHECK(prog_ent(&tprog[seam_taker - 1]) == seam_entry);
+    else note_prog(seam_taker);
+}
+
+// The takeovers the lock orders, driven by hand on this thread. Program s reads slots 3 and 4, t slot 3 only, so their
+// ubo and codes differ.
+static void table_takeover(void) {
+    for (uint32_t i = 0; i < 1024; i++)
+        tprog[i] = (prog_t){.nstage = 1, .sd = {{.data = code_of(i + 1), .control = vs_control}}, .serial = i + 1};
+    gfx_counters.frames += 2 * PROG_STALE;
+
+    // Case A, the late PE_INFO writer: s's entry, with its codes only, is taken for t between prog_ent's answer and the
+    // write of s's facts. The entry keeps t's facts, and s learns its own at its next draw in another entry.
+    table_clear();
+    uint64_t s = 2;
+    ProgEnt *e = prog_ent(&tprog[s - 1]);
+    CHECK(e && e->serial == s && e->state == PE_CODES && e->vs == code_of(s));
+    uint64_t t = taker_for((uint32_t)(e - progs), 1);
+    fill_window(t, UINT32_MAX);
+    uint64_t taken = progs_taken;
+    seam_point = 1, seam_taker = t;
+    note_prog(s);
+    CHECK(!seam_point && seam_entry == e && progs_taken == taken + 1);
+    CHECK(e->serial == t && e->ubo == ubo_of(t) && e->state == (PE_CODES | PE_INFO) && e->vs == code_of(t));
+    note_prog(s);
+    ProgEnt *f = entry_of(s);
+    CHECK(f && f != e && f->ubo == ubo_of(s) && f->state == (PE_CODES | PE_INFO) && f->vs == code_of(s));
+    CHECK(e->serial == t && e->ubo == ubo_of(t) && e->vs == code_of(t));
+
+    // Case A2, the same with a taker that has not published yet: t has the entry and its codes, and no PE_INFO, when
+    // s's slow path reaches the lock. Only the serial check under the lock stops s there (in case A the PE_INFO t had
+    // set would stop it too): the entry gets none of s's facts, and t's own at t's next draw.
+    table_clear();
+    e = prog_ent(&tprog[s - 1]);
+    CHECK(e && e->serial == s && e->state == PE_CODES);
+    t = taker_for((uint32_t)(e - progs), 1);
+    fill_window(t, UINT32_MAX);
+    taken = progs_taken;
+    seam_point = 1, seam_taker = t, seam_codes_only = 1;
+    note_prog(s);
+    seam_codes_only = 0;
+    CHECK(!seam_point && seam_entry == e && progs_taken == taken + 1);
+    CHECK(e->serial == t && e->state == PE_CODES && !e->ubo && e->vs == code_of(t));
+    note_prog(t);
+    CHECK(e->serial == t && e->state == (PE_CODES | PE_INFO) && e->ubo == ubo_of(t));
+    note_prog(s);
+    f = entry_of(s);
+    CHECK(f && f != e && f->ubo == ubo_of(s) && f->state == (PE_CODES | PE_INFO));
+
+    // Case B, the unfilled claim: the entry s has just claimed (its frame still the one before) is taken for t before
+    // s's codes are written. It keeps t's codes, the lookup for s gives no entry under another serial, and s learns its
+    // own at its next draw.
+    table_clear();
+    s = 5;
+    const uint32_t i0 = window_of(s);   // the first free entry of s's window: the one it claims
+    t = taker_for(i0, 1);
+    fill_window(t, i0);
+    taken = progs_taken;
+    seam_point = 2, seam_taker = t;
+    ProgEnt *got = prog_ent(&tprog[s - 1]);
+    CHECK(!seam_point && seam_entry == &progs[i0] && progs_taken == taken + 1);
+    CHECK(progs[i0].serial == t && progs[i0].vs == code_of(t) && progs[i0].ubo == ubo_of(t));
+    CHECK(!got || (got->serial == s && got->vs == code_of(s)));
+    note_prog(s);
+    f = entry_of(s);
+    CHECK(f && f != &progs[i0] && f->ubo == ubo_of(s) && f->state == (PE_CODES | PE_INFO) && f->vs == code_of(s));
+    CHECK(progs[i0].serial == t && progs[i0].vs == code_of(t) && progs[i0].ubo == ubo_of(t));
+
+    // Case C, two takers of one entry: u's probe found s's entry stale, and t takes it before u's lock. The takeover
+    // sets the entry's frame under the lock and u reads it again there, so u leaves t's entry alone (its window holds
+    // nothing else stale: u is not learnt this draw) instead of taking an entry given out in this same frame.
+    table_clear();
+    s = 8;
+    note_prog(s);
+    e = entry_of(s);
+    CHECK(e && e->state == (PE_CODES | PE_INFO));
+    t = taker_for((uint32_t)(e - progs), 1);
+    const uint64_t u = taker_for((uint32_t)(e - progs), 3);
+    fill_window(t, UINT32_MAX), fill_window(u, UINT32_MAX);
+    e->used = prog_frame() - PROG_STALE;
+    taken = progs_taken;
+    seam_point = 3, seam_taker = t;
+    note_prog(u);
+    CHECK(!seam_point && seam_entry == e && progs_taken == taken + 1);
+    CHECK(e->serial == t && e->ubo == ubo_of(t) && e->state == (PE_CODES | PE_INFO) && e->vs == code_of(t));
+    CHECK(e->used == prog_frame() && !entry_of(u));
+}
+
+// Threads that note 1,024 programs into a table of 256 entries, with the frame advanced so that entries go stale and
+// are taken again all the time. Afterwards every entry holds its own program's facts, none is left PROG_BUSY, and no
+// thread holds prog_lock. A guard: the races it can meet are rarer than the hand-driven cases above.
+#define TABLE_THREADS 4
+#define TABLE_ROUNDS 2000
+static void table_rounds(uint32_t seed) {
+    uint32_t x = seed * 0x9e3779b9u + 1;
+    for (int r = 0; r < TABLE_ROUNDS; r++) {
+        x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+        note_prog(1 + x % 1024);
+        if (r % 16 == 15) __atomic_add_fetch(&gfx_counters.frames, PROG_STALE, __ATOMIC_RELAXED);
+    }
+    CHECK(!lock_depth);
+}
+#ifdef _WIN32
+static DWORD WINAPI table_thread(LPVOID arg) {
+    table_rounds((uint32_t)(uintptr_t)arg);
+    return 0;
+}
+#else
+static void *table_thread(void *arg) {
+    table_rounds((uint32_t)(uintptr_t)arg);
+    return NULL;
+}
+#endif
+
+static void table_threads(void) {
+    table_clear();
+#ifdef _WIN32
+    HANDLE th[TABLE_THREADS];
+    for (uintptr_t k = 0; k < TABLE_THREADS; k++)
+        if (!(th[k] = CreateThread(NULL, 0, table_thread, (LPVOID)k, 0, NULL))) abort();
+    for (int k = 0; k < TABLE_THREADS; k++) {
+        WaitForSingleObject(th[k], INFINITE);
+        CloseHandle(th[k]);
+    }
+#else
+    pthread_t th[TABLE_THREADS];
+    for (uintptr_t k = 0; k < TABLE_THREADS; k++)
+        if (pthread_create(&th[k], NULL, table_thread, (void *)k)) abort();
+    for (int k = 0; k < TABLE_THREADS; k++) pthread_join(th[k], NULL);
+#endif
+    CHECK(!__atomic_load_n(&lock_held, __ATOMIC_RELAXED));
+    for (uint32_t i = 0; i <= progs_mask; i++) {
+        const ProgEnt *pe = &progs[i];
+        CHECK(pe->serial != PROG_BUSY);
+        if (pe->serial < 1 || pe->serial > 1024) continue;
+        if (pe->state & PE_INFO) CHECK(pe->ubo == ubo_of(pe->serial));
+        if (pe->state & PE_CODES) CHECK(pe->vs == code_of(pe->serial));
+    }
+}
 
 int main(void) {
     static const prog_t prog = {.serial = 1};
@@ -177,6 +434,43 @@ int main(void) {
     for (unsigned i = 1; i < NEAREST_MAX; i++) skin(10.0f * i);
     skin(0);
     expect(NEAREST_MAX, VK_OBJMV_NEW, VK_OBJMV_NONE);   // crowd beyond the search budget
+
+    // A block with a NaN or an infinity (lost 3) keeps the camera's motion as one the snapshot lacks (lost 1) does, and
+    // each is counted apart once its frame is (frame_for counts a frame at the first draw of the next one). The totals
+    // are the window's and the run's together, as a window may close between two rows.
+    static const struct { float bad; int missing; uint8_t lost; } nf[] = {
+        {0, 0, 0}, {NAN, 0, 3}, {INFINITY, 0, 3}, {0, 1, 1},
+    };
+    for (unsigned i = 0; i < sizeof nf / sizeof nf[0]; i++) {
+        one();
+        const uint64_t bad0 = win.nonfinite + run.nonfinite, snap0 = win.no_snap + run.no_snap;
+        palette[0][5] = nf[i].bad;
+        draw(0, BONE, nf[i].missing);
+        palette[0][5] = 0;
+        CHECK(rec_at(&fr[fi], 0)->lost == nf[i].lost);
+        if (nf[i].lost) expect(0, VK_OBJMV_NO_DATA, VK_OBJMV_NONE);
+        else expect(0, VK_OBJMV_PAIRED, 0);
+        frame(); skin(0);
+        CHECK(win.nonfinite + run.nonfinite - bad0 == (uint64_t)(nf[i].lost == 3));
+        CHECK(win.no_snap + run.no_snap - snap0 == (uint64_t)(nf[i].lost == 1));
+    }
+    // The summary prints the count only when it is not 0 (no line on a clean run), and the run's total at exit adds
+    // the window's to the closed windows'.
+    Stats st = {.frames = 1};
+    nf_lines = 0;
+    stats_log(&st, "test", 1);
+    CHECK(nf_lines == 0);
+    st.nonfinite = 2;
+    stats_log(&st, "test", 1);
+    CHECK(nf_lines == 1 && !strcmp(nf_line, "objmv: 2 draws had an object matrix with a NaN or an infinity and kept "
+                                            "the camera's motion"));
+    nf_lines = 0;
+    vk_objmv_exit_log();
+    CHECK(nf_lines == 1 && !strncmp(nf_line, "objmv: 2 draws had", 18));
+
+    // Last: these clear the program table and shrink it to 256 entries
+    table_takeover();
+    table_threads();
 
     if (!failures) puts("Object motion pairing checks passed");
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;

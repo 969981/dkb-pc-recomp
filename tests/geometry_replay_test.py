@@ -21,7 +21,7 @@ def source():
     replay = (ROOT / 'runtime/vk_exec.c').read_text()
     pipeline = (ROOT / 'runtime/vk_pipeline.c').read_text()
     base = descriptor.source().replace('int main(void)', 'static int descriptor_checks(void)', 1)
-    base = base.replace('#include "vk_exec.h"', '#include "vk_exec.h"\n#include "vk_spec.h"\n#include "nvn_hmap.h"\n#include "nvn_geometry_control.h"')
+    base = base.replace('#include "vk_exec.h"', '#include <math.h>\n#include "vk_exec.h"\n#include "vk_spec.h"\n#include "nvn_hmap.h"\n#include "nvn_geometry_control.h"')
     # The draw context's frame counters are vk_exec_frame, as draw_main's.
     base = base.replace('.SM.on=-1};', '.SM.on=-1,.frame=&vk_exec_frame};', 1)
     old_stage = function(base, 'int gfx_shader_stage(')

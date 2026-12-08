@@ -413,8 +413,9 @@
 # rumble_triggers = 0
 # HD rumble (Switch Pro Controller / Joy-Con): auto uses it on genuine pads, off (the default) sends plain rumble; several third-party Switch Pro pads broke with it (#363, #383).
 # rumble_hd = off
-# Detailed haptics through RenHDrum (DualSense, Switch Pro, Xbox pads) on Windows: auto uses renhdrum.dll when it sits next to dkb.exe (RenHDrum 0.7.0;
-# setup downloads it), off (the default) never loads it. Off by default because it reaches every pad, third-party ones too.
+# Detailed haptics through RenHDrum (DualSense, Switch Pro, Xbox pads) on Windows and Linux: auto uses its library
+# (renhdrum.dll, librenhdrum.so on Linux) when it sits next to the game (setup downloads RenHDrum 0.7.2), off (the
+# default) never loads it. Off by default because it reaches every pad, third-party ones too.
 # It sends HD packets to any 057E:2009 pad regardless of rumble_hd; a third-party Switch Pro pad that drops with rumble_hd = auto will do the same, set renhdrum = off.
 # renhdrum = off
 # Switch 2 controllers (Pro Controller 2, Joy-Con 2) over Bluetooth LE, with HD rumble: 1 on, 0 off, 2 on and logs
@@ -469,6 +470,10 @@
 # bind_B = pad:east, key:lshift
 # bind_X = pad:west, key:space
 # bind_Y = pad:north, key:mouse_l
+# On the 3D map screen: bind_map_<button> lines (same syntax) apply only while the map is open; a button without one keeps
+# its bind_ binding there. Built in on the map, added to the normal binding: A + mouse_l, X + mouse_m, ZL + wheel_down,
+# ZR + wheel_up. A bind_map_ line for that button replaces the built-in key (and the normal keys); add pad:default to keep
+# the pad buttons. Example: bind_map_A = key:mouse_l, pad:default
 
 [files]
 # Folder with RomFS mod files that replace or add game files (docs/dkb-testing.md, "Mods"). Default: the mods folder next

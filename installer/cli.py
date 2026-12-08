@@ -158,8 +158,8 @@ def main(argv=None):
                     help='Bananza: accept: fetch NVIDIA DLSS (nvngx_dlss.dll and nvngx_dlssg.dll, installer/dlss.py) next to dkb.exe, having '
                          f'read and accepted NVIDIA\'s license of that release, {dlss.PAGE}; off: stop fetching it')
     ap.add_argument('--renhdrum', choices=('on', 'off'),
-                    help='Bananza: off: do not fetch RenHDrum (renhdrum.dll, installer/renhdrum.py) and leave files already next to '
-                         'dkb.exe alone; on (the default): fetch it. A later setup keeps the choice')
+                    help='Bananza: off: do not fetch RenHDrum (its library, installer/renhdrum.py) and leave files already next '
+                         'to the game alone; on (the default): fetch it. A later setup keeps the choice')
     ap.add_argument('--wide-layouts', choices=('on', 'off'),
                     help='Bananza: off: skip generating the UltraWide and 16:10 RomFS layout folders without changing existing ones; '
                          'on (the default): generate them. A later setup keeps the choice')

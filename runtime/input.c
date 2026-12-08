@@ -30,6 +30,8 @@
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#endif
+#if defined(_WIN32) || defined(__linux__)
 #include "third_party/renhdrum/renhdrum_recomp_bridge.h"
 #endif
 
@@ -41,7 +43,7 @@ static int hidapi_libusb_on = 1;     // whether SDL_HINT_HIDAPI_LIBUSB was left 
 static int hidapi_libusb_logged;     // log the session's libusb decision once
 static int hd_sent, hd_failed;   // under lock: HD packets went out; a disconnect followed them (#363)
 static SDL_Gamepad *pad;
-static volatile int32_t hd_loaded;   // renhdrum.dll loaded and its version accepted (RenHDrum, Windows only)
+static volatile int32_t hd_loaded;   // RenHDrum library loaded and its version accepted
 static volatile int32_t hd_enabled = -1;   // last input_hd_set_enabled value, -1 before the first call
 static uint64_t next_scan;
 static unsigned pad_device_seen;
@@ -693,7 +695,7 @@ int input_pad_automatic(void) {
     return automatic;
 }
 
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
 // Host services the RenHDrum bridge calls (renhdrum_recomp_bridge.c).
 void hos_log(const char *fmt, ...) {
     char buf[1024];
@@ -981,7 +983,7 @@ static void start(void) {
     hidapi_libusb_configure();
     if (!SDL_Init(SDL_INIT_GAMEPAD)) { state = -1; rt_log("input: SDL gamepad init failed (%s), keyboard only", SDL_GetError()); }
     else state = 1;
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     if (state == 1) {   // before the first scan, so the pad found there is attached
         if (!strcmp(cfg_value("DKB_RENHDRUM"), "off")) rt_log("input: RenHDrum off (renhdrum = off)");
         else {
@@ -1438,7 +1440,7 @@ static int pad_s2(void) {
 }
 
 int input_hd_vibration(int side, float al, float fl, float ah, float fh) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     return hd_is_loaded() ? rh_vibration(side, al, fl, ah, fh) : 0;
 #else
     (void)side; (void)al; (void)fl; (void)ah; (void)fh;
@@ -1447,7 +1449,7 @@ int input_hd_vibration(int side, float al, float fl, float ah, float fh) {
 }
 
 void input_hd_permit(int on) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     if (hd_is_loaded()) rh_permit(on);
 #else
     (void)on;
@@ -1455,7 +1457,7 @@ void input_hd_permit(int on) {
 }
 
 void input_hd_set_enabled(int on) {
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     plat_xchg32(&hd_enabled, on);
     if (hd_is_loaded()) rh_set_enabled(on);
 #else
@@ -1465,7 +1467,7 @@ void input_hd_set_enabled(int on) {
 
 void input_shutdown(void) {
     rec_flush_all();   // plat_exit runs no atexit handler: close the recording and write its scenario folder here
-#ifdef _WIN32
+#if defined(_WIN32) || defined(__linux__)
     if (!hd_is_loaded()) return;
     plat_mutex_lock(&lock);   // not the crash path: it may stop pads the input thread is using
     rh_shutdown();

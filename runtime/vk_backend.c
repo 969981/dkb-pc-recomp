@@ -389,6 +389,7 @@ void gfx_exit_log(void) {
     if (!gfx_replay_async()) nowait_log(__atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED), 1);
     else if (r_started) replay_log(game_frames, 1);
     vk_objmv_exit_log();   // DKB_OBJMV's totals
+    vk_exec_pre_tonemap_exit_log();
 }
 
 static void vk_be_present(const tex_t *t, const int crop[4], uint64_t at_ns) {

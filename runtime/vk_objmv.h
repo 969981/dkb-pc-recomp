@@ -99,6 +99,10 @@ void vk_objmv_init(void);
 // pass's readbacks wait for it). Returns whether the store notes this submission's draws: only with a temporal
 // upscaler.
 int vk_objmv_submit(int ordered, uint64_t fence);
+// The thread that collects a submission's draws (vk_exec.c par_collect_walk), after vk_objmv_submit: 1 when the store
+// notes them (vk_objmv_submit's answer, the flag vk_objmv_draw tests), so that the vertex binds it holds back are
+// applied before a draw only when the motion pass reads them.
+int vk_objmv_live(void);
 // The replay thread, at a draw op (OP_DRAW, OP_DRAW_IDX, OP_DRAW_IDX_IND) in the submission's order, with ex as of that
 // draw: where vk_exec.c collects a sliced pass's draws and where vk_exec_draw.c op_draw_impl replays the others.
 // Returns the draw's id in its frame, or VK_OBJMV_NONE when it is not a scene draw.

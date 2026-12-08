@@ -311,7 +311,7 @@ RUNTIME = ROOT / 'runtime'   # --runtime: a copy of runtime/ lets a task build w
 
 
 def other_os(name):
-    """A runtime file for another OS: Win32 ones (*_win.*, platform/win32.c, dkb.rc, RenHDrum's bridge) off Windows, the SDL window's
+    """A runtime file for another OS: Win32 ones (*_win.*, platform/win32.c, dkb.rc) off Windows, the SDL window's
     (*_sdl.*), platform/linux.c and platform/darwin.c on Windows, platform/darwin.c on Linux. On Darwin
     platform/darwin.c replaces both win32.c and linux.c. Objective-C (*.m, the Metal back end) is Darwin's only."""
     stem, _, ext = name.rpartition('.')
@@ -321,7 +321,7 @@ def other_os(name):
         return stem.endswith('_sdl') or name in ('linux.c', 'darwin.c')
     if DARWIN:
         return stem.endswith('_win') or name in ('win32.c', 'dkb.rc', 'linux.c', 'renhdrum_recomp_bridge.c')
-    return stem.endswith('_win') or name in ('win32.c', 'dkb.rc', 'darwin.c', 'renhdrum_recomp_bridge.c')
+    return stem.endswith('_win') or name in ('win32.c', 'dkb.rc', 'darwin.c')
 
 
 def runtime_sources(skip=()):

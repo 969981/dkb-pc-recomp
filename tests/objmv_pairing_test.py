@@ -16,11 +16,12 @@ def main():
     args.out.mkdir(parents=True, exist_ok=True)
     exe = args.out / ('objmv_pairing.exe' if os.name == 'nt' else 'objmv_pairing')
     include = args.deps / 'include'
+    extra = [] if os.name == 'nt' else ['-pthread']   # the program table's thread case (table_threads)
     for opt in ('-O0', '-O2'):
         subprocess.run([args.cc, '-std=gnu11', opt, '-Wall', '-Wextra', '-Werror',
                         '-I', ROOT / 'runtime', '-I', ROOT / 'runtime/third_party',
                         '-I', include, '-I', include / 'vma', ROOT / 'tests/objmv_pairing.c',
-                        '-lm', '-o', exe], check=True, timeout=120)
+                        '-lm', *extra, '-o', exe], check=True, timeout=120)
         subprocess.run([exe.resolve()], check=True, timeout=30)
 
 

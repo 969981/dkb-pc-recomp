@@ -38,7 +38,8 @@ static void par_flush(VkExec *ex) { (void)ex; }
 // Pre-tonemap DLSS: never armed here, so record_impl takes the plain walk.
 static struct { int armed; } pre_pt_plan __attribute__((unused));
 void vk_exec_draw_fallback_dof2(VkExec *ex) { (void)ex; abort(); }
-static void pre_dlss_reset(void) {}
+__attribute__((unused)) static void pre_dlss_reset(void) {}
+void vk_sampler_bias_sync(void) {}
 // DKB_FENCE_EARLY: never armed, so no split submission, tail or effect exists here.
 volatile int vk_fe_tail, vk_fe_collect;
 uint64_t vk_fe_first;

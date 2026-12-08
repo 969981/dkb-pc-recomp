@@ -216,6 +216,25 @@ static void steal_from_others(InputMap *m, const uint8_t over[ACTION_COUNT]) {
     }
 }
 
+// Keys the map screen adds to an action's play binding when it has no DKB_BIND_MAP_ line: left click places markers, the
+// wheel zooms, the middle button is X. The D-pad has no entry: its natural keys (the arrows) are the default camera keys
+// in play, and giving them to the D-pad on the map would take them from the camera stick there.
+static const struct { uint8_t action, key; } map_defaults[] = {
+    {B_A, KEY_MOUSE_L}, {B_ZL, KEY_WHEEL_DOWN}, {B_ZR, KEY_WHEEL_UP}, {B_X, KEY_MOUSE_M}};
+
+int input_map_map_default(int action) {
+    for (size_t i = 0; i < sizeof map_defaults / sizeof *map_defaults; i++)
+        if (map_defaults[i].action == action) return map_defaults[i].key;
+    return KEY_NONE;
+}
+
+static int map_line_set(int a) {
+    char var[40];
+    snprintf(var, sizeof var, "DKB_BIND_MAP_%s", action_names[a]);
+    const char *v = cfg_get(var);
+    return v && *v;
+}
+
 void input_map_configure(void) {
     build_from_cfg(&input_map, 1);
     map_map = input_map;
@@ -230,6 +249,28 @@ void input_map_configure(void) {
             rt_log("input: %s = %s", var + 4, v);
         }
     }
+    char applied[128] = "";
+    uint8_t lined[ACTION_COUNT];
+    memcpy(lined, over, sizeof lined);
+    for (int a = 0; a < ACTION_COUNT; a++) {   // the built-in defaults, for actions the user left without a line
+        int key = input_map_map_default(a);
+        if (key == KEY_NONE || over[a] || map_line_set(a)) continue;
+        uint8_t list[INPUT_BINDING_MAX];
+        int taken = 0;   // a key a bind_map_ line gives to another button stays there
+        for (int b = 0; b < ACTION_COUNT && !taken; b++) {
+            int m = lined[b] ? input_map_keys_of(&map_map, b, list, INPUT_BINDING_MAX) : 0;
+            for (int i = 0; i < m; i++) taken |= list[i] == key;
+        }
+        if (taken) continue;
+        int n = input_map_keys_of(&map_map, a, list, INPUT_BINDING_MAX), has = 0;
+        for (int i = 0; i < n; i++) has |= list[i] == key;
+        if (!has && n < INPUT_BINDING_MAX) list[n++] = (uint8_t)key;
+        keys_put(&map_map, a, list, n);
+        over[a] = map_any = 1;
+        size_t len = strlen(applied);
+        snprintf(applied + len, sizeof applied - len, "%s%s + %s", len ? ", " : "", action_names[a], key_names[key]);
+    }
+    if (applied[0]) rt_log("input: map screen defaults: %s", applied);
     if (map_any) steal_from_others(&map_map, over);
 }
 

@@ -322,8 +322,22 @@ static void walk(VkExec *ex, const op_hdr *h, int depth);
 /* ---- the DKB_OBJMV hooks of par_take and par_collect_walk (vk_objmv.h), off as by default ---- */
 #include "vk_objmv.h"
 int vk_objmv_on, vk_objmv_mode;
+/* test_objmv_bind_apply: what vk_objmv_live answers, how often each run called vk_objmv_draw, and what vertex attribute
+ * 3 and stream 3 held at each call of the par_collect_walk run (g_use_fast; the reference run, par_take, applies the
+ * binds as it takes them). */
+static int g_objmv_live;
+static int g_objmv_calls, g_objmv_ref_calls;
+static uint32_t g_objmv_seen_vattr[8];
+static vs_st g_objmv_seen_vstream[8];
+int vk_objmv_live(void) { return g_objmv_live; }
 uint32_t vk_objmv_draw(const struct VkExec *ex, uint32_t op, const void *payload) {
-    (void)ex, (void)op, (void)payload;
+    (void)op, (void)payload;
+    if (!g_use_fast) {
+        g_objmv_ref_calls++;
+    } else if (g_objmv_calls < 8) {
+        g_objmv_seen_vattr[g_objmv_calls] = ex->pipe.vattr[3];
+        g_objmv_seen_vstream[g_objmv_calls++] = ex->pipe.vstream[3];
+    }
     return VK_OBJMV_NONE;
 }
 
@@ -1260,6 +1274,83 @@ static void test_par_collect_walk_deferred_vstate_and_call_runs(void) {
     assert(fast.nflush == 1 && fast.flushes[0].draws == 8 && fast.flushes[0].nslices == 3);
 }
 
+/* DKB_OBJMV: par_collect_walk applies the vertex binds it holds back before a draw only when the motion pass reads
+ * them, at mode 2 or more with a temporal upscaler taking the vectors (vk_objmv_live); otherwise where the slice ends,
+ * as with objmv off. Each row of the case table: a draw starts the collection (binds before it are not held back), a
+ * leaf binds attributes and streams 3 and 4 and draws twice, and the collection ends at OP_END in one slice. In every
+ * row ex ends with the binds, and with objmv on vk_objmv_draw is called once a draw by both par_collect_walk and
+ * par_take. */
+static void test_objmv_bind_apply(void) {
+    static const struct { int on, mode, live, early; } rows[] = {
+        {0, VK_OBJMV_MODE_OFF, 0, 0},
+        {1, VK_OBJMV_MODE_STORE, 1, 0},
+        {1, VK_OBJMV_MODE_VECTORS, 0, 0},   /* no temporal upscaler: the store notes nothing */
+        {1, VK_OBJMV_MODE_VECTORS, 1, 1},
+    };
+    VkExec init_ex;
+    memset(&init_ex, 0, sizeof init_ex);
+    init_ex.color[0].image = (VkImage)(uintptr_t)0x8000;
+    init_ex.pipe.vattr[3] = 0xdead;
+    init_ex.pipe.vstream[3] = (vs_st){99, 1};
+
+    static OpBuf top, leaf;
+    uint64_t draw_stub[4] = {1, 2, 3, 4};
+    memset(&leaf, 0, sizeof leaf);
+    emit_op(&leaf, OP_BEGIN, NULL, 0);
+    p_bind_vattr va = {.first = 3, .n = 2, .st = {0x5001u, 0x6001u}};
+    p_bind_vstream vs = {.first = 3, .n = 2, .st = {{41, 0}, {42, 1}}};
+    emit_op(&leaf, OP_BIND_VATTR, &va, sizeof va);
+    emit_op(&leaf, OP_BIND_VSTREAM, &vs, sizeof vs);
+    emit_op(&leaf, OP_DRAW, draw_stub, sizeof draw_stub);
+    emit_op(&leaf, OP_DRAW, draw_stub, sizeof draw_stub);
+    emit_op(&leaf, OP_END, NULL, 0);
+    memset(&top, 0, sizeof top);
+    emit_op(&top, OP_BEGIN, NULL, 0);
+    emit_op(&top, OP_DRAW, draw_stub, sizeof draw_stub);
+    emit_call(&top, opbuf_first(&leaf));
+    emit_op(&top, OP_END, NULL, 0);
+
+    const op_hdr *streams[1] = {opbuf_first(&top)};
+    g_par_max_ops = 256;
+    g_par_slice_size = 8;
+    g_par_inline_binds = 1;
+    g_par_indirect_on = 1;
+    g_dlss_wanted = 0;
+    vk_dump_armed = 0;
+    int bad = 0;
+    for (unsigned r = 0; r < sizeof rows / sizeof rows[0]; r++) {
+        vk_objmv_on = rows[r].on, vk_objmv_mode = rows[r].mode, g_objmv_live = rows[r].live;
+        g_objmv_calls = g_objmv_ref_calls = 0;
+        memset(g_objmv_seen_vattr, 0, sizeof g_objmv_seen_vattr);
+        memset(g_objmv_seen_vstream, 0, sizeof g_objmv_seen_vstream);
+        static RunTrace fast;
+        compare_scenario(streams, 1, &init_ex, 1, 1, &fast);
+        const VkExec *e = &fast.ex_final;
+        int calls = g_objmv_calls == (rows[r].on ? 3 : 0) && g_objmv_ref_calls == g_objmv_calls;
+        int seen = 1;   /* the draws after the binds see them only in the "early" row; the first draw never does */
+        if (rows[r].on) {
+            const uint32_t want_a = rows[r].early ? 0x5001u : 0xdeadu, want_s = rows[r].early ? 41u : 99u;
+            seen = g_objmv_seen_vattr[0] == 0xdeadu && g_objmv_seen_vstream[0].stride == 99u;
+            for (int d = 1; d < 3; d++)
+                seen &= g_objmv_seen_vattr[d] == want_a && g_objmv_seen_vstream[d].stride == want_s;
+        }
+        int end = e->pipe.vattr[3] == 0x5001u && e->pipe.vattr[4] == 0x6001u && e->pipe.vstream[3].stride == 41u &&
+                  e->pipe.vstream[4].stride == 42u && e->pipe.vstream[4].divisor == 1u && fast.nflush == 1 &&
+                  fast.flushes[0].draws == 3 && fast.flushes[0].nslices == 1;
+        if (!calls || !seen || !end) {
+            fprintf(stderr, "test_objmv_bind_apply: row %u (objmv %d, mode %d, live %d): calls %d/%d%s%s, first draw "
+                    "after the binds saw attribute 3 = 0x%x\n", r, rows[r].on, rows[r].mode, rows[r].live,
+                    g_objmv_calls, g_objmv_ref_calls, seen ? "" : ", binds seen wrong", end ? "" : ", wrong end state",
+                    g_objmv_seen_vattr[1]);
+            bad++;
+        }
+    }
+    vk_objmv_on = vk_objmv_mode = 0;
+    g_objmv_live = 0;
+    if (bad) fprintf(stderr, "test_objmv_bind_apply: %d of 4 rows failed\n", bad);
+    assert(!bad);
+}
+
 /* How often op h was recorded: taken into a collection (a flush's ops) or replayed on the walking thread. */
 static int op_count(const RunTrace *t, const op_hdr *h) {
     int n = 0;
@@ -1383,6 +1474,7 @@ int main(void) {
     test_par_collect_walk_max_ops_and_indirect_stop();
     test_par_collect_walk_op_end_across_cmdbufs_and_modes();
     test_par_collect_walk_deferred_vstate_and_call_runs();
+    test_objmv_bind_apply();
     test_par_collect_walk_fb_stop();
     puts("par_collect_test: ok");
     return 0;
