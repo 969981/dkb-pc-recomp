@@ -30,8 +30,9 @@ dkb_wide_fov), +0x130..0x137 the Bananza handheld frame size (runtime/dkb_wide.c
 (runtime/dkb_camera.c), +0x250..0x25f the Bananza 3.2.0 radial blur lifetime slot (runtime/frame_rate.c
 blur_frames), +0x260..0x26f the Bananza damped velocity slot (runtime/frame_rate.c damped_sum), +0x270..0x27f the Bananza
 Vert+ slot (runtime/dkb_wide.c vert_plus), and +0x280..0x28f the Bananza 3.2.0 stick spin ring slot
-(runtime/frame_rate.c spin_step), +0x290..0x2af the Bananza map screen enter and exit slots (runtime/dkb_map.c). A new
-set takes words outside these.
+(runtime/frame_rate.c spin_step), +0x290..0x2af the Bananza map screen enter and exit slots (runtime/dkb_map.c),
++0x2b0..0x2cf the Bananza zstd stream slots (runtime/ov_zstd.c dkb_continue, dkb_begin). A new set takes words outside
+these.
 
 The replacement words are lifted at the site's address in place of the original instruction, and the generated C reads
 `if (rt_patch_on[<set>]) { replacement } else { original }`: one byte load and a branch per executed site. Replacement

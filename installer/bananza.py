@@ -636,11 +636,17 @@ def preflight(layout, options, dest, temp, rep):
     if nup_arg:
         if source_missing:
             raise InstallError('dkb.need_nup')
+        if getattr(options, 'romfs_in_place', False) and any(p.suffix.lower() == '.nx' for p in nup_arg):
+            raise InstallError('dkb.in_place_nx', path=', '.join(map(str, nup_arg)))   # an .nx keeps files in blocks
         rep.progress('check', 'dkb_base')
         game, hashes, files, aoc_source_sha256 = nup_source(layout, nup_arg, select)
         inputs, sources = tuple(nup_arg), {'nup': str(nup_arg[0]), 'nup_package': select}
         if len(nup_arg) > 1:   # one file keeps the state it always had
             sources['nup_extra'] = [str(p) for p in nup_arg[1:]]
+        # In place: the game reads the files out of the .nup files (romfs_nup, runtime/romfs.c) and nothing is packed.
+        # A resume from the recorded files keeps the choice; naming the files again without the option packs a copy.
+        if getattr(options, 'romfs_in_place', False) or (use_recorded_source and recorded.get('romfs_in_place')):
+            sources['romfs_in_place'] = True
     else:
         if not exefs_arg or not romfs_arg:
             raise InstallError('dkb.need_folders')
@@ -834,6 +840,16 @@ def nuget_needs_fallback(temp):
     return os.name != 'nt' and any(c.isspace() for c in str(temp / 'nuget'))
 
 
+def space_free_tmpdir(posix=os.name != 'nt'):
+    """A new folder without a space for TMPDIR, or None when the system temporary folder has no space. MSBuild's Exec
+    task writes its command to <TMPDIR>/<name>.exec.cmd and runs it unquoted on POSIX, so NativeAOT's check for clang
+    fails when that path has a space, as RecompLauncher's .recomplauncher-tmp inside "Recomp Library" does (#702)."""
+    if not posix or not any(c.isspace() for c in tempfile.gettempdir()):
+        return None
+    root = nuget_fallback_root(posix)
+    return Path(tempfile.mkdtemp(prefix='dkb-tmp-', dir=root)) if root else None
+
+
 def nuget_fallback_root(posix=os.name != 'nt'):
     """The first folder without a space that we can write to, for NuGet's packages when the setup's own folder has a
     space: the system temporary folder, then a per-user cache folder, then (POSIX) /var/tmp or (Windows) the drive root.
@@ -980,7 +996,7 @@ class Data(Step):
         parts = [ctx.info['hashes'], ctx.info['romfs_id'], ctx.info['pipeline'],
                  sha256(ctx.layout.tools / 'dkb_pack_romfs.py')]
         if ctx.info['in_place']:
-            parts.append(['romfs_in_place', ctx.info['sources']['romfs']])
+            parts.append(['romfs_in_place', ctx.info['sources'].get('romfs', 'nup')])
         if 'nup' in ctx.info['sources']:   # folder installs keep the key they had before .nup input existed
             parts += [sha256(ctx.layout.tools / 'extract_nup.py'), ctx.info['sources']['nup_package']]
             files = [ctx.info['sources']['nup'], *ctx.info['sources'].get('nup_extra', ())]
@@ -996,6 +1012,8 @@ class Data(Step):
             return False
         try:
             expected_exefs(ctx.layout, ctx.dest / 'exefs', ctx.info['game'])
+            if 'map_sha256' in record:
+                return self.map_current(ctx, record)
             if 'loose' in record:
                 if ctx.info.get('dest_in_place_cached'):
                     # preflight already checked the index fingerprint and every indexed file's existence and size
@@ -1012,6 +1030,8 @@ class Data(Step):
         if not ctx.verify and (ctx.info.get('dest_source_cached') or ctx.info.get('dest_in_place_cached')):
             # A release update may keep a current checkpoint; --verify deliberately bypasses this fast path.
             return self.current(ctx, record)
+        if 'map_sha256' in record:
+            return self.map_current(ctx, record)
         if 'loose' in record:
             try:
                 files = ctx.info['files']
@@ -1042,7 +1062,8 @@ class Data(Step):
             # below against the preflight list taken from the same records.
             romfs = Path(sources['nup'])
             run_tool(ctx, self.id, [ctx.layout.python, ctx.layout.tools / 'extract_nup.py', romfs,
-                                     *sources.get('nup_extra', ()), '--select', sources['nup_package'], '--pack', '--aoc', '--out', stage])
+                                     *sources.get('nup_extra', ()), '--select', sources['nup_package'],
+                                     '--map' if ctx.info['in_place'] else '--pack', '--aoc', '--out', stage])
         else:
             exefs = Path(sources['exefs'])
             for name in ctx.info['hashes']:
@@ -1057,8 +1078,10 @@ class Data(Step):
             ctx.keys[self.id] = self.key(ctx)
         expected_exefs(ctx.layout, stage / 'exefs', ctx.info['game'])
         if ctx.info['in_place']:
-            return self.in_place(ctx, stage, romfs)
+            return self.in_place_nup(ctx, stage) if 'nup' in sources else self.in_place(ctx, stage, romfs)
         set_romfs_dir(ctx, None)
+        ensure_plain(ctx.dest / 'romfs' / 'romfs-nup.bin')
+        (ctx.dest / 'romfs' / 'romfs-nup.bin').unlink(missing_ok=True)   # the map of an earlier in-place install
         if ctx.info['packed']:
             for name in ('romfs.bin', 'index.json'):
                 copy_file(romfs / name, stage / 'romfs' / name)
@@ -1103,6 +1126,50 @@ class Data(Step):
                 'romfs_file_count': len(manifest['files']), 'romfs_index_schema': ROMFS_INDEX_SCHEMA,
                 'romfs_data_format': ctx.info['romfs_data_format']}
 
+    def map_current(self, ctx, record):
+        """The installed map of a RomFS read from the .nup files: the ExeFS, the index and the map are the recorded ones
+        and the index names the .nup files this run uses. Their contents were checked when the map was written, and the
+        game checks each container's table of contents when it starts."""
+        try:
+            romfs = ctx.dest / 'romfs'
+            manifest = json.loads((romfs / 'index.json').read_text(encoding='utf-8'))
+            sources = ctx.info['sources']
+            nup = [str(Path(p).resolve()) for p in (sources['nup'], *sources.get('nup_extra', ()))]
+            return (sha256(romfs / 'index.json') == record['index_sha256'] and
+                    sha256(romfs / 'romfs-nup.bin') == record['map_sha256'] and
+                    manifest.get('nup') == nup and all(Path(p).is_file() for p in nup) and
+                    not (romfs / 'romfs.bin').exists())
+        except (OSError, InstallError, KeyError, ValueError):
+            return False
+
+    def in_place_nup(self, ctx, stage):
+        """Install the index.json and romfs-nup.bin tools/extract_nup.py --map wrote, after checking that they list the
+        files of the preflight; romfs_nup in dkb.ini points the game at the map and the installed romfs.bin, if any, is
+        removed. The add-on folders come from the same run as in the packed install."""
+        romfs = stage / 'romfs'
+        manifest = json.loads((romfs / 'index.json').read_text(encoding='utf-8'))
+        files = ctx.info['files']
+        sources = ctx.info['sources']
+        if ([(e['path'], e['size']) for e in manifest['files']] != [(e['path'], e['size']) for e in files] or
+                manifest.get('nup') != [str(Path(p).resolve()) for p in (sources['nup'], *sources.get('nup_extra', ()))]):
+            raise InstallError('dkb.input_changed', path=sources['nup'])
+        for name in ctx.info['hashes']:
+            copy_file(stage / 'exefs' / name, ctx.dest / 'exefs' / name)
+        for name in ('index.json', 'romfs-nup.bin'):
+            copy_file(romfs / name, ctx.dest / 'romfs' / name)
+        for folder in sorted((stage / 'aoc').glob('aoc-*')):
+            try:
+                for name in ('romfs.bin', 'aoc-index.bin'):
+                    copy_file(folder / name, ctx.dest / folder.name / name)
+            except (InstallError, OSError) as e:
+                ctx.reporter.log(f'{self.id}: add-on content {folder.name} not installed: {e}')
+        ensure_plain(ctx.dest / 'romfs' / 'romfs.bin')
+        (ctx.dest / 'romfs' / 'romfs.bin').unlink(missing_ok=True)
+        installed = ctx.dest / 'romfs' / 'romfs-nup.bin'
+        set_romfs_dir(ctx, None, str(installed.resolve()))
+        return {'sha256': ctx.info['romfs_id'], 'romfs_file_count': len(files),
+                'romfs_index_schema': ROMFS_INDEX_SCHEMA, 'romfs_data_format': ctx.info['romfs_data_format'],
+                'index_sha256': sha256(ctx.dest / 'romfs' / 'index.json'), 'map_sha256': sha256(installed)}
 
     def verify_in_place(self, ctx):
         """Check the installed ExeFS and both parts of the packed RomFS before reusing them."""
@@ -1139,19 +1206,23 @@ class Data(Step):
         copy_file(stage / 'romfs' / 'index.json', ctx.dest / 'romfs' / 'index.json')
         ensure_plain(ctx.dest / 'romfs' / 'romfs.bin')
         (ctx.dest / 'romfs' / 'romfs.bin').unlink(missing_ok=True)
-        set_romfs_dir(ctx, str(romfs))
+        ensure_plain(ctx.dest / 'romfs' / 'romfs-nup.bin')
+        (ctx.dest / 'romfs' / 'romfs-nup.bin').unlink(missing_ok=True)
+        set_romfs_dir(ctx, str(romfs), None)
         return {'loose': str(romfs), 'sha256': ctx.info['romfs_id'],
                 'romfs_file_count': len(ctx.info['files']), 'romfs_index_schema': ROMFS_INDEX_SCHEMA,
                 'romfs_data_format': ctx.info['romfs_data_format'],
                 'index_sha256': sha256(ctx.dest / 'romfs' / 'index.json')}
-def set_romfs_dir(ctx, folder):
-    """romfs_dir in dkb.ini: the folder the game reads in place, or None to remove the key (the packed image)."""
+def set_romfs_dir(ctx, folder, nup=None):
+    """romfs_dir and romfs_nup in dkb.ini: the folder, or the map of .nup files, the game reads in place; None removes
+    the key. Neither is set for the packed image, and one mode never leaves the other's key behind."""
     for name in ('dkb.ini', 'dkb.ini.tmp', 'totk.ini'):
         ensure_plain(ctx.dest / name)
-    if folder or (ctx.dest / 'dkb.ini').is_file() or (ctx.dest / 'totk.ini').is_file():
+    if folder or nup or (ctx.dest / 'dkb.ini').is_file() or (ctx.dest / 'totk.ini').is_file():
         ctx.dest.mkdir(parents=True, exist_ok=True)
         ini.write(ctx.dest, None, ctx.layout.ini_example, 'dkb.ini', fallback='totk.ini',
-                  change=lambda text: ini.set_value(text, 'romfs_dir', folder, 'files'))
+                  change=lambda text: ini.set_value(ini.set_value(text, 'romfs_dir', folder, 'files'),
+                                                    'romfs_nup', nup, 'files'))
 
 
 class Translator(Step):
@@ -1194,11 +1265,17 @@ class Translator(Step):
                 command += ['--llvm', ctx.layout.llvm]
                 if ctx.layout.sysroot:
                     command += ['--sysroot', ctx.layout.sysroot]
+            tmp = space_free_tmpdir()
+            if tmp:
+                ctx.reporter.log(f'translator: the temporary folder has a space, so MSBuild uses {tmp}')
+                env['TMPDIR'] = str(tmp)
             try:
                 run_tool(ctx, self.id, command, env)
             finally:
                 if nuget.parent != ctx.temp:
                     shutil.rmtree(nuget, ignore_errors=True)
+                if tmp:
+                    shutil.rmtree(tmp, ignore_errors=True)
             source = out / ('dkb_xlate' + EXE)
         if source.with_suffix('.id').read_text(encoding='ascii').strip() != ctx.info['identity']:
             raise InstallError('dkb.translator_mismatch')

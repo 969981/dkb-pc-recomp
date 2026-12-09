@@ -372,3 +372,7 @@ void vk_exec_draw_binds_dirty(VkExec *ex);
 // read (vk_exec_draw_slice_view) while the replay thread copies twins for later passes.
 int vk_exec_draw_twins_copy(struct VkExec *ex, const uint32_t *ids, int n, uint32_t *gone);
 void vk_exec_draw_twins_snap(struct VkExec *ex, int snap, int copied);
+
+// Pre-filter for pre_dlss_scan (vk_exec.c): 0 if prog is known not to be a compute upscaler candidate (no CS stage or
+// its cached compute pipeline bindings do not match 1 sampled texture at slot 0 and 1 written image at slot 1).
+int vk_exec_draw_cs_upscaler_candidate(const prog_t *prog);

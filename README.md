@@ -104,8 +104,8 @@ The full list, with credits, is in the release notes. What still fails:
 - Guest crashes without a reproduction here: #126 (Lagoon to Hilltop tunnel), #411 (an Emerald Rush challenge, only
   with the 120 fps ceiling lifted) and #642. An input recording from F1 is the fastest way to send one.
 - Stray particles (sparks, orange droplets) in some places on AMD (#524, #571).
-- Heavy scenes stay around 40 to 45 fps on CPUs with 4 to 6 threads (#141, [docs/dkb-lowend.md](docs/dkb-lowend.md)).
-- Some NVN 2 command buffer calls are accepted but not recorded (#6).
+- CPUs with 4 to 6 threads: the Hilltop Layer averages about 55 fps on 4 threads of a 5700X, with drops where the game's
+  own code is the limit (#141, [docs/dkb-lowend.md](docs/dkb-lowend.md)).
 
 Earlier releases: 0.4.0 fixed the Snow World and Glacier device loss on NVIDIA and the AMD Windows device loss.
 0.4.1 added the FSR 3.1 and FSR 4 upscalers, frame generation, CRT and window filters, and Polish. 0.4.2 cut
@@ -118,12 +118,17 @@ stalls in heavy scenes, on first runs and on CPUs with few threads.
 - macOS: the next steps of the native Metal back end (#151) beside MoltenVK.
 Already on `bananza` for it: the real-time step ceiling stops at 240 fps (#411), built-in mouse and wheel keys on the map
 screen (#637), the macOS setup fix for the shader translator (#695), RenHDrum haptics on Linux (#699), fewer render
-passes for the MoltenVK terrain (#697) and the pre-tonemap DLSS follow-ups (#693, #694).
+passes for the MoltenVK terrain (#697), the pre-tonemap DLSS follow-ups (#693, #694) and a cheaper pre-tonemap scan
+(#703), the boss name card at its own width on ultrawide (#701), the Linux setup fix for an install path with a space
+(#702), Quit game closing at once on Intel GPUs (#3), DLSS on update 3.2.0 at the default `dlss_mode = auto` and at
+`ultra_performance`, where 0.6.0 fell back to the game's own upscaler, the RomFS read straight from your `.nup` files, without
+the 9 GB `romfs.bin` (#545), a "Match monitor" frame rate limit (72 fps on a 144 Hz monitor, with "Allow higher frame
+rates") and frame pacing held to 59.94 Hz monitors, which dropped a frame every 17 s.
 
 Progress: [roadmap #10](https://github.com/Lucas-blip-png/dkb-pc-recomp/issues/10). If you own a handheld, the
 [tester guide](docs/tester-guide.md) says what to measure.
 
-RecompLauncher on Linux and macOS: [docs/recomp-launcher.md](docs/recomp-launcher.md). Progress, day by day: [docs/devlog.md](docs/devlog.md). Last updated: 7 December 2026.
+RecompLauncher on Linux and macOS: [docs/recomp-launcher.md](docs/recomp-launcher.md). Progress, day by day: [docs/devlog.md](docs/devlog.md). Last updated: 9 December 2026.
 
 | Phase | | State |
 | --- | --- | --- |

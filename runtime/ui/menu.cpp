@@ -56,6 +56,7 @@ int vk_splash_up(void);           // vk_splash.c: the start-up screen is up
 void gfx_fit_rect(int cw, int ch, int dw, int dh, int out[4]);
 int res_sizes(unsigned out[2], unsigned scene[2]);
 double frame_step_limit_hz(void);
+double frame_step_match_hz(void);
 int frame_step_realtime(void);
 int rt_patch_set(const char *name);
 extern const int rt_game_version;
@@ -707,18 +708,20 @@ static void row_game_lang(void) {
 // The frame limit (frame_rate.c): unset, the older fps60 = 0 still means 30. The monitor choice shows the rate it gives.
 static void row_fps_limit() {
     // 40 and 45: the Steam Deck's screen runs at 40 to 60 Hz (the OLED to 90); 40 divides 40 and 120 Hz evenly
-    static const char *const vals[] = {"30", "40", "45", "60", "90", "120", "144", "display", "unlimited"};
+    static const char *const vals[] = {"30", "40", "45", "60", "90", "120", "144", "display", "match", "unlimited"};
     static const UiTextId ids[] = {UI_MENU_FPS_30, UI_MENU_FPS_40,  UI_MENU_FPS_45,  UI_MENU_FPS_60,
                                    UI_MENU_FPS_90, UI_MENU_FPS_120, UI_MENU_FPS_144, UI_MENU_FPS_DISPLAY,
-                                   UI_MENU_FPS_UNLIMITED};
+                                   UI_MENU_FPS_MATCH, UI_MENU_FPS_UNLIMITED};
     enum { N = sizeof vals / sizeof *vals };
     const char *names[N];
     for (int i = 0; i < N; i++) names[i] = menu_text(ids[i]);
-    static char display[64];
+    static char display[64], match[64];
     double hz = gfx_window_refresh_hz();
     if (hz > 0) {
         snprintf(display, sizeof display, menu_text(UI_MENU_FPS_DISPLAY_HZ), hz);
-        names[N - 2] = display;
+        names[N - 3] = display;
+        snprintf(match, sizeof match, menu_text(UI_MENU_FPS_MATCH_HZ), frame_step_match_hz());
+        names[N - 2] = match;
     }
     if (!rt_game_version && !frame_step_realtime()) opt_disable_next(UI_MENU_FPS_NEEDS_REALTIME);   // Bananza follows the game's own timing
     const char *set = cfg_get("DKB_FPS_LIMIT"), *old = cfg_get("DKB_FPS60");
@@ -893,8 +896,9 @@ static void rows_render_options(const MenuTarget &target) {
         static const UiTextId bias[] = {UI_MENU_OFF, UI_MENU_AUTO, UI_MENU_LOD_BIAS_AMD};
         opt_choice("DKB_LOD_BIAS", UI_MENU_LOD_BIAS, bias, 3, UI_MENU_LOD_BIAS_DESC);
     }
-    static const UiTextId smaa[] = {UI_MENU_OFF, UI_MENU_SMAA_LOW, UI_MENU_SMAA_MEDIUM, UI_MENU_SMAA_HIGH};
-    opt_choice("DKB_SMAA", UI_MENU_SMAA, smaa, 4, UI_MENU_SMAA_DESC);
+    static const UiTextId smaa[] = {UI_MENU_OFF, UI_MENU_SMAA_LOW, UI_MENU_SMAA_MEDIUM, UI_MENU_SMAA_HIGH,
+                                    UI_MENU_SMAA_FXAA};
+    opt_choice("DKB_SMAA", UI_MENU_SMAA, smaa, 5, UI_MENU_SMAA_DESC);
     // CRT filter and CRT lines after SMAA, the order of the present chain (vk_crt.c); the game's own HDR picture
     // bypasses them (SDR shaders), which the note says
     static const UiTextId crt[] = {UI_MENU_OFF, UI_MENU_CRT_LOTTES_GRILLE, UI_MENU_CRT_LOTTES_TV, UI_MENU_CRT_HYLLIAN,

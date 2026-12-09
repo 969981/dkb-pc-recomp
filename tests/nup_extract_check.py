@@ -253,6 +253,55 @@ class ExtractNupTest(unittest.TestCase):
         self.assertFalse((packed / 'romfs' / 'romfs.bin.part').exists())
         self.assertEqual(sorted(p.name for p in (packed / 'exefs').iterdir()), ['main'])
 
+    def test_map_gives_the_packed_index_and_the_extents_of_each_file(self):
+        path = self.write(build([(0, 0x0100AAAA, 0, BASE_TREES), (1, 0x0100AAAA, 65536, UPDATE_TREES)], use_zstd=True))
+        packed, mapped = self.dir / 'packed', self.dir / 'mapped'
+        self.assertEqual(run(path, '--out', packed, '--select', 'latest', '--pack', '--quiet')[0], 0)
+        code, _, err = run(path, '--out', mapped, '--select', 'latest', '--map', '--quiet')
+        self.assertEqual(code, 0, err)
+        self.assertFalse((mapped / 'romfs' / 'romfs.bin').exists())
+        ours = json.loads((mapped / 'romfs' / 'index.json').read_text(encoding='utf-8'))
+        theirs = json.loads((packed / 'romfs' / 'index.json').read_text(encoding='utf-8'))
+        skip = ('source', 'romfs_sha256', 'nup')
+        self.assertEqual({k: v for k, v in ours.items() if k not in skip}, {k: v for k, v in theirs.items() if k not in skip})
+        self.assertEqual(ours['nup'], [str(path.resolve())])
+        blob = (mapped / 'romfs' / 'romfs-nup.bin').read_bytes()
+        self.assertEqual(blob[:8], b'DKBNUP1\0')
+        containers, rows = struct.unpack_from('<II', blob, 8)
+        self.assertEqual((containers, rows), (1, len(ours['files'])))
+        size, toc_sha, plen = struct.unpack_from('<Q32sI', blob, 16)
+        self.assertEqual(size, path.stat().st_size)
+        self.assertEqual(blob[60:60 + plen].decode(), str(path.resolve()))
+        pos = 60 + plen
+        with contextlib.closing(nup.Nup(path)) as parsed:
+            self.assertEqual(toc_sha, parsed.toc_sha)
+            by_name = {f[0]: f for f in parsed.files}
+            raw = path.read_bytes()
+            for entry in ours['files']:
+                ext_off, stored, ci, codec = struct.unpack_from('<QQIB', blob, pos)
+                pos += 24
+                _, fsize, rec_off, rec_size, _, rec_codec = by_name[entry['path'].rsplit('/', 1)[-1]]
+                self.assertEqual((ext_off, ci, codec), (rec_off, 0, rec_codec))
+                self.assertEqual(stored, rec_size if codec else fsize)
+                if codec == 0:
+                    self.assertEqual(len(raw[ext_off:ext_off + stored]), fsize)
+        self.assertEqual(pos, len(blob))
+        # The setup's RomFS tools read the same bytes through romfs_index.open_image, as from the packed image.
+        import romfs_index
+        with romfs_index.open_image(mapped / 'romfs', ours) as image,                 (packed / 'romfs' / 'romfs.bin').open('rb') as reference:
+            for entry in ours['files']:
+                if entry['size']:
+                    image.seek(entry['offset'])
+                    reference.seek(entry['offset'])
+                    self.assertEqual(image.read(entry['size']), reference.read(entry['size']), entry['path'])
+
+    def test_map_refuses_pack_and_needs_select(self):
+        path = self.write(build([(0, 0x0100AAAA, 0, BASE_TREES)]))
+        for extra in (['--select', 'latest', '--pack'], []):
+            with self.assertRaises(SystemExit):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    nup.main([str(path), '--out', str(self.dir / 'o'), '--map', *extra])
+
     def test_pack_of_a_corrupt_file_leaves_no_image(self):
         data = bytearray(build([(0, 0x0100AAAA, 0, {'exefs': {'main': MAIN}, 'romfs': {'x.bin': b'x' * 64}})]))
         data[-5] ^= 0xFF   # inside the last extent (x.bin, 64 bytes: no padding after it)

@@ -65,6 +65,10 @@ static uint64_t g_replayed;
 
 int rt_ab(void) { return 0; }
 int rt_knob(const char *name, const char *def) {
+    if (!strcmp(name, "COPY_SHARDS")) {
+        const char *e = getenv("TEST_COPY_SHARDS");
+        return e ? atoi(e) != 0 : 1;
+    }
     if (!strcmp(name, "CMD_REC_FAST")) {
         const char *e = getenv("TEST_CMD_REC_FAST");
         return e ? atoi(e) != 0 : (!def || strcmp(def, "0") != 0);
@@ -323,10 +327,61 @@ static void test_concurrent_stress(void) {
     CHECK(nvn_ubo_lists_live() == 0, "concurrent stress leaves zero leaked heap UBO lists");
 }
 
+// The scan summary bits pre_dlss_scan skips recordings by (vk_exec.c): a missing bit would make it skip the recording
+// that holds the game's upscaler dispatch. A large dispatch sets NVN_SCAN_DISPATCH, a 1x1 one sets nothing, a
+// re-recording clears the bits, a deferred bind adds NVN_SCAN_CS_BIND, and CallCommands (by reference) and CopyCommands
+// (inline) carry the callees' bits up to the caller and its own caller.
+void nvnp_nvnCommandBufferDispatchCompute(Cpu *c);
+static uint64_t rec_dispatch(NVNcommandBuffer *b, int x, int y) {
+    CALL(nvnCommandBufferBeginRecording, UP(b));
+    CALL(nvnCommandBufferDispatchCompute, UP(b), x, y, 1);
+    return CALL(nvnCommandBufferEndRecording, UP(b));
+}
+static void test_scan_flags(void) {
+    NVNcommandBuffer a = {0}, b = {0}, p = {0}, g = {0};
+    static _Alignas(16) uint8_t ca[0x10000], cb[0x10000], cp[0x10000], cg[0x10000];
+    init_cmd(&a, ca, sizeof ca), init_cmd(&b, cb, sizeof cb), init_cmd(&p, cp, sizeof cp), init_cmd(&g, cg, sizeof cg);
+    uint64_t leaf = rec_dispatch(&a, 4, 4);
+    CHECK(nvn_handle_scan_flags(leaf) == NVN_SCAN_DISPATCH, "scan: a large dispatch");
+    CHECK(nvn_handle_scan_flags(rec_dispatch(&b, 1, 1)) == 0, "scan: a 1x1 dispatch sets no bit");
+    CHECK(nvn_handle_scan_flags(rec_dispatch(&b, 8, 8)) == NVN_SCAN_DISPATCH, "scan: b's first recording");
+    CALL(nvnCommandBufferBeginRecording, UP(&b));
+    CALL(nvnCommandBufferBarrier, UP(&b), 0);
+    uint64_t bar = CALL(nvnCommandBufferEndRecording, UP(&b));
+    CHECK(nvn_handle_scan_flags(bar) == 0, "scan: a re-recording clears the bits");
+    uint64_t texs[1] = {7};
+    CALL(nvnCommandBufferBeginRecording, UP(&a));
+    CALL(nvnCommandBufferBindTexturesDeferred, UP(&a), 5, 0, 1, UP(texs));
+    CALL(nvnCommandBufferDispatchCompute, UP(&a), 16, 1, 1);
+    uint64_t def = CALL(nvnCommandBufferEndRecording, UP(&a));
+    CHECK(nvn_handle_scan_flags(def) == (NVN_SCAN_DISPATCH | NVN_SCAN_CS_BIND), "scan: a deferred bind");
+    uint64_t hs[3] = {leaf, def, bar};
+    for (int k = 0; k < 2; k++) {
+        CALL(nvnCommandBufferBeginRecording, UP(&p));
+        CALL(nvnCommandBufferBarrier, UP(&p), 0);
+        if (k) CALL(nvnCommandBufferCopyCommands, UP(&p), 1, UP(&hs[1]));
+        else CALL(nvnCommandBufferCallCommands, UP(&p), 1, UP(&hs[0]));
+        uint64_t par = CALL(nvnCommandBufferEndRecording, UP(&p));
+        CHECK(nvn_handle_scan_flags(par) == (k ? (NVN_SCAN_DISPATCH | NVN_SCAN_CS_BIND) : NVN_SCAN_DISPATCH),
+              k ? "scan: CopyCommands carries the callee's bits" : "scan: CallCommands carries the callee's bits");
+        CALL(nvnCommandBufferBeginRecording, UP(&g));
+        CALL(nvnCommandBufferCallCommands, UP(&g), 1, UP(&par));
+        uint64_t gp = CALL(nvnCommandBufferEndRecording, UP(&g));
+        CHECK(nvn_handle_scan_flags(gp) == nvn_handle_scan_flags(par), "scan: the bits reach the caller's caller");
+    }
+    CALL(nvnCommandBufferBeginRecording, UP(&p));
+    CALL(nvnCommandBufferCallCommands, UP(&p), 3, UP(hs));
+    uint64_t multi = CALL(nvnCommandBufferEndRecording, UP(&p));
+    CHECK(nvn_handle_scan_flags(multi) == (NVN_SCAN_DISPATCH | NVN_SCAN_CS_BIND), "scan: a call of three handles");
+}
+
 int main(void) {
     test_batched_call_and_deferred();
+    test_scan_flags();
     test_concurrent_stress();
-    printf("cmd_rec_fast (mode=%s): %d checks, %d failures\n",
-           getenv("TEST_CMD_REC_FAST") ? getenv("TEST_CMD_REC_FAST") : "default", checks, failures);
+    printf("cmd_rec_fast (mode=%s, shards=%s, track=%s): %d checks, %d failures\n",
+           getenv("TEST_CMD_REC_FAST") ? getenv("TEST_CMD_REC_FAST") : "default",
+           getenv("TEST_COPY_SHARDS") ? getenv("TEST_COPY_SHARDS") : "default",
+           getenv("DKB_CMD_TRACK_FAST") ? getenv("DKB_CMD_TRACK_FAST") : "default", checks, failures);
     return failures != 0;
 }

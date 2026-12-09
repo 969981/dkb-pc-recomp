@@ -145,3 +145,15 @@ void nvn_pool_invalidate(const pool_t *p, uint64_t off, uint64_t size);
 // MemoryPoolFlushMappedRange: the CPU wrote [mem + off, mem + off + size). Weak no-op in nvn_ext.c; a back end that keeps
 // device-side copies of pool memory (vk_memory.c's VRAM mirror) defines it and copies the range again.
 void nvn_pool_flushed(const pool_t *p, uint64_t off, uint64_t size);
+
+// Bitmask summarizing which op categories relevant to vk_exec's pre-tonemap DLSS scanner exist anywhere inside a
+// finalized command handle (transitively across OP_CALL targets).
+enum {
+    NVN_SCAN_RT       = 1u << 0,   // OP_SET_RT
+    NVN_SCAN_DS       = 1u << 1,   // OP_BIND_DS
+    NVN_SCAN_DRAW     = 1u << 2,   // OP_DRAW_* with positive vertex/index count (or indirect)
+    NVN_SCAN_CS_BIND  = 1u << 3,   // OP_SET_TEX_POOL or compute OP_BIND_PROGRAM / OP_BIND_TEX(0) / OP_BIND_IMG(1)
+    NVN_SCAN_DISPATCH = 1u << 4,   // OP_DISPATCH with x*y >= 16 && z == 1
+    NVN_SCAN_ALL      = (1u << 5) - 1u,
+};
+uint32_t nvn_handle_scan_flags(uint64_t handle);

@@ -36,12 +36,26 @@ BACKGROUNDS = {
     'HeadingGetStyle': {'P_Bg_00': 'cover',
                         'P_3d_00': 'wide', 'P_3d_01': 'wide', 'P_3d_02': 'wide', 'P_3dSdw_00': 'wide'},
     # The boss intro name card (every boss shares this layout). The backdrop plates are authored 2880x1620 = 16:9 art,
-    # so cover; the boss silhouette and its shadow are the same kind of live 3D capture as HeadingPwUp's, so wide. The
-    # Eft plates and the crack in/out art are left alone.
+    # so cover. The Eft plates and the crack in/out art are left alone.
+    #
+    # The boss and its shadow do not go through the game camera the camera patches widen: they are a portrait pass whose
+    # projection is not touched, so their content keeps its authored ratio and the display factor does not describe
+    # them. A wide quad (2592x1080) stretched them visibly fatter at 3840x1600 (#689), and leaving the authored
+    # 1920x1080 squeezed them by about 4% -- both visible on DK's face and the barrel's round holes.
+    #
+    # 2230 is the width that matches the 16:9 render at 3840x1600 pixel for pixel, found by bisection against it: 1422
+    # too narrow, 1920 narrow, 2100 narrow, 2280 close, 2240 closer, 2230 exact. 2230/1920 = 1.1615, so the capture's
+    # content is about 1.53:1 rather than 16:9 or the display's 2.4:1. The value is per layout and does not follow
+    # factor, which is why it is written out.
+    #
+    # The picture panes draw the boss; the shadow comes from the top-level capture nodes, and widening only the picture
+    # panes left it compressed. Widening the boss's own nodes (N_Capture_00, N_Capture_01) scaled it a second time, so
+    # only the shadow's nodes are listed.
     'DemoEnemyName': {'P_Bg_00': 'cover', 'P_BgGorongo_00': 'cover', 'P_BgKingKRool_00': 'cover',
-                      'P_Enemy_00': 'wide', 'P_Enemy_01': 'wide', 'P_Enemy_02': 'wide',
-                      'P_CaptureSdw_00': 'wide', 'P_CaptureEnemy_00': 'wide',
-                      'P_CaptureGorongoSdw_00': 'wide', 'P_CaptureGorongo_00': 'wide'},
+                      'P_Enemy_00': 'w=2230', 'P_Enemy_01': 'w=2230', 'P_Enemy_02': 'w=2230',
+                      'P_CaptureSdw_00': 'w=2230', 'P_CaptureEnemy_00': 'w=2230',
+                      'P_CaptureGorongoSdw_00': 'w=2230', 'P_CaptureGorongo_00': 'w=2230',
+                      'N_CaptureSdw_00': 'w=2230', 'N_CaptureGorongoSdw_00': 'w=2230'},
     'MenuContinue': {'P_BlackBg_00': 'wide', 'P_Bg_00': 'cover'},
     'MenuMain': {'P_CaptureBg_00': 'wide', 'P_PauseBgCrack_00': 'cover'},
     'MenuModeSelectFirst': {'P_BlackBg_00': 'wide'},
@@ -264,10 +278,18 @@ def patch_archive(raw, layout, factor, hud_edges=False, version='dkb100', tall=F
                     if (w, h) != (1920, 1080) or not (-200 <= x <= 200 and -200 <= y <= 200) or pane in found:
                         raise ValueError(f'{layout}/{pane}: unexpected baseline geometry')
                     found.add(pane)
-                    if backgrounds[pane] == 'cover' or not tall:
-                        struct.pack_into('<f', data, pos + 76, w * factor)
-                    if backgrounds[pane] == 'cover' or tall:
-                        struct.pack_into('<f', data, pos + 80, h * factor)
+                    mode = backgrounds[pane]
+                    if isinstance(mode, str) and mode.startswith('w=') and not tall:
+                        # A capture whose content is not at the display's aspect (DemoEnemyName): the authored width that
+                        # matches its content, written out because it is not factor times the frame. It was measured
+                        # in the wide layout's units (1080 = the screen's height); a taller display keeps the wide
+                        # treatment it had before (the height extended by factor).
+                        struct.pack_into('<f', data, pos + 76, float(mode[2:]))
+                    else:
+                        if mode == 'cover' or not tall:
+                            struct.pack_into('<f', data, pos + 76, w * factor)
+                        if mode == 'cover' or tall:
+                            struct.pack_into('<f', data, pos + 80, h * factor)
             pos += size
     expected = set(backgrounds) | set(anchors) | set(captures)
     if found != expected:
@@ -286,6 +308,8 @@ def patch_archive(raw, layout, factor, hud_edges=False, version='dkb100', tall=F
                     value, slope = struct.unpack_from('<2f', data, key + 4)
                     struct.pack_into('<2f', data, key + 4, value * factor, slope * factor)
         for pane, mode in backgrounds.items():
+            if isinstance(mode, str) and mode.startswith('w=') and not tall:
+                continue   # an absolute width already covers the keys; scaling them by factor would double it
             for target in ((8, 9) if mode == 'cover' else (9,) if tall else (8,)):
                 for keys in anim_keys(data, lo, pane, b'FLPA', target):
                     for key in keys:

@@ -20,8 +20,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='dkb-step-') as tmp:
         nvn = (source / 'runtime/nvn_api_obj.c').read_text(encoding='utf-8')
         present = Path(tmp) / 'present.c'
-        vsync = next(line for line in nvn.splitlines() if line.startswith('#define VSYNC_HZ '))
-        present.write_text('\n'.join(['#include "nvn_api.h"', vsync,
+        present.write_text('\n'.join(['#include "nvn_api.h"',
                            extract_function(nvn, 'static uint64_t present_period('),
                            extract_function(nvn, 'static uint64_t pace('),
                            extract_function(nvn, 'NVN_API(nvnQueuePresentTexture)')]), encoding='utf-8')

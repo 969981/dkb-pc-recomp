@@ -303,6 +303,20 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
                     patch.object(b.tempfile, 'TemporaryFile', side_effect=OSError):
                 self.assertIsNone(b.nuget_fallback_root(posix=True))   # nothing writable: the setup refuses
 
+    def test_tmpdir_with_a_space_moves_for_msbuild(self):
+        # RecompLauncher's TMPDIR sits inside "Recomp Library": MSBuild runs its exec script there unquoted (#702)
+        base = Path(self.work.name)
+        spaced, plain = base / 'Recomp Library', base / 'cache'
+        with patch.dict(os.environ, {'XDG_CACHE_HOME': str(plain)}):
+            with patch.object(tempfile, 'gettempdir', return_value=str(plain / 'sys')):
+                self.assertIsNone(b.space_free_tmpdir(posix=True))   # no space: TMPDIR stays
+            self.assertIsNone(b.space_free_tmpdir(posix=False))      # Windows quotes the path
+            with patch.object(tempfile, 'gettempdir', return_value=str(spaced)):
+                tmp = b.space_free_tmpdir(posix=True)
+                self.assertEqual(tmp.parent, plain / 'dkb-recomp-temp')
+                self.assertTrue(tmp.is_dir())
+                self.assertFalse(any(c.isspace() for c in str(tmp.relative_to(base))))
+
     def test_appimage_work_folder_lives_in_the_install_folder(self):
         with self.appimage_install():
             code, events = self.run_install()
@@ -1913,6 +1927,49 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(self.run_install()[0], 0)
         self.assertEqual(self.calls, [])
 
+    def test_nup_romfs_in_place_installs_a_map_and_no_image(self):
+        path = self.write_nup()
+        self.options.romfs_in_place = True
+        code, events = self.run_install()
+        self.assertEqual(code, 0, events)
+        state = b.statefile.load(self.dest, b.STATE)
+        self.assertEqual(state['sources'], {'nup': str(path.resolve()), 'nup_package': 'latest', 'romfs_in_place': True})
+        extract = next(c for step, c in self.calls if step == 'dkb_data')
+        self.assertIn('--map', extract)
+        self.assertNotIn('--pack', extract)
+        self.assertFalse((self.dest/'romfs/romfs.bin').exists())
+        reference = self.loose_pack(self.romfs)
+        index = json.loads((self.dest/'romfs/index.json').read_text(encoding='utf-8'))
+        self.assertEqual(index['files'], json.loads((reference/'index.json').read_text())['files'])
+        self.assertEqual(index['nup'], [str(path.resolve())])
+        record = state['steps']['dkb_data']
+        self.assertEqual(record['map_sha256'], b.sha256(self.dest/'romfs/romfs-nup.bin'))
+        self.assertEqual(record['index_sha256'], b.sha256(self.dest/'romfs/index.json'))
+        ini = (self.dest/'dkb.ini').read_text(encoding='utf-8')
+        self.assertIn(f'romfs_nup = {(self.dest/"romfs/romfs-nup.bin").resolve()}', ini)
+        self.assertNotIn('romfs_dir =', ini)
+        # A resume from the recorded container keeps the mode and does nothing.
+        self.calls.clear()
+        self.options.nup, self.options.romfs_in_place = None, False
+        self.assertEqual(self.run_install()[0], 0)
+        self.assertEqual(self.calls, [])
+        # Naming the container again without the option packs a copy and drops the key and the map.
+        self.options.nup = path
+        self.assertEqual(self.run_install()[0], 0)
+        self.assertTrue((self.dest/'romfs/romfs.bin').is_file())
+        self.assertFalse((self.dest/'romfs/romfs-nup.bin').exists())
+        self.assertNotIn('romfs_nup =', (self.dest/'dkb.ini').read_text(encoding='utf-8'))
+
+    def test_nx_romfs_in_place_is_refused(self):
+        shutil.copy(ROOT / 'tools/extract_nx.py', self.root / 'tools')
+        path = Path(self.work.name) / 'base.nx'
+        path.write_bytes(b'NXAR')
+        self.options.exefs = self.options.romfs = None
+        self.options.nup, self.options.romfs_in_place = path, True
+        code, events = self.run_install()
+        self.assertEqual(code, 1)
+        self.assertEqual(next(e['id'] for e in events if e['type'] == 'error'), 'dkb.in_place_nx')
+
     def test_nup_split_into_base_and_dlc_files(self):
         base = self.write_nup()
         dlc = Path(self.work.name) / 'dlc.nup'
@@ -2389,6 +2446,15 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(Form(game='bananza', dest=str(self.dest), nup=str(path) + '.missing').problems(),
                          ['dkb.need_nup'])
         self.assertEqual(Form(game='bananza', dest=str(self.dest)).problems(), ['dkb.need_exefs', 'dkb.need_romfs'])
+
+    def test_form_reads_a_nup_in_place(self):
+        # The window's in-place box reaches setup with .nup input too (#545); an .nx keeps its files in blocks
+        path = self.write_nup()
+        self.assertIn('--romfs-in-place', Form(game='bananza', dest=str(self.dest), nup=str(path),
+                                               romfs_in_place=True).command('python'))
+        self.assertNotIn('--romfs-in-place', Form(game='bananza', dest=str(self.dest), nup=str(path)).command('python'))
+        self.assertNotIn('--romfs-in-place', Form(game='bananza', dest=str(self.dest), nup='game.nx',
+                                                  romfs_in_place=True).command('python'))
 
     def stale_tools(self):
         """The receipt of a finished install, with tool paths of a release folder that was deleted since."""

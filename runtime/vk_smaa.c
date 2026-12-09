@@ -5,11 +5,14 @@
 // passes of runtime/shaders/smaa_*.comp (colour edge detection, blending weights from the area and search lookup
 // textures, neighbourhood blending) as compute shaders; the result is blitted back 1:1. The quality picks the preset
 // (SMAA.hlsl SMAA_PRESET_*) of the first two shaders. The setting applies at the next frame: only the pipelines differ.
+// DKB_SMAA = fxaa runs runtime/shaders/fxaa.comp instead, one pass from the copied picture to the result, for GPUs where
+// SMAA's three passes cost too much (Super Odyssey offers FXAA for the same reason).
 #include "vk.h"
 
 #include <string.h>
 
 #include "cfg.h"
+#include "fxaa_spv.h"
 #include "host.h"
 #include "shaders/smaa/AreaTex.h"
 #include "shaders/smaa/SearchTex.h"
@@ -26,7 +29,7 @@
 #define MASK_FMT VK_FORMAT_R8G8B8A8_UNORM
 
 enum { COLOR, EDGES, WEIGHTS, RESULT, TARGETS };
-enum { LOW, MEDIUM, HIGH, QUALITIES };
+enum { LOW, MEDIUM, HIGH, QUALITIES, FXAA = QUALITIES };
 
 typedef struct {
     VkImage img;
@@ -39,7 +42,7 @@ static struct {
     PFN_vkCmdPushDescriptorSetKHR push;
     VkDescriptorSetLayout dsl;
     VkPipelineLayout layout;
-    VkPipeline edges[QUALITIES], weights[QUALITIES], blend;
+    VkPipeline edges[QUALITIES], weights[QUALITIES], blend, fxaa;
     VkSampler linear, point;
     Image target[TARGETS], area, search;
     VkBuffer staging;
@@ -141,7 +144,8 @@ static int init(VkCtx *c) {
         !(S.weights[LOW] = make_pipeline(c, smaa_weights_low_spv, sizeof smaa_weights_low_spv)) ||
         !(S.weights[MEDIUM] = make_pipeline(c, smaa_weights_medium_spv, sizeof smaa_weights_medium_spv)) ||
         !(S.weights[HIGH] = make_pipeline(c, smaa_weights_high_spv, sizeof smaa_weights_high_spv)) ||
-        !(S.blend = make_pipeline(c, smaa_blend_spv, sizeof smaa_blend_spv)) || !make_lookups(c)) {
+        !(S.blend = make_pipeline(c, smaa_blend_spv, sizeof smaa_blend_spv)) ||
+        !(S.fxaa = make_pipeline(c, fxaa_spv, sizeof fxaa_spv)) || !make_lookups(c)) {
         rt_log("vk: SMAA off: its resources could not be created");
         return 0;
     }
@@ -224,7 +228,8 @@ static void run_pass(VkCommandBuffer cb, VkPipeline p, const VkDescriptorImageIn
 
 int vk_smaa_record(VkCommandBuffer cb, VkImage dst, const int to[4]) {
     const char *q = cfg_value("DKB_SMAA");
-    int quality = !strcmp(q, "low") ? LOW : !strcmp(q, "medium") ? MEDIUM : !strcmp(q, "high") ? HIGH : -1;
+    int quality = !strcmp(q, "low") ? LOW : !strcmp(q, "medium") ? MEDIUM : !strcmp(q, "high") ? HIGH
+                : !strcmp(q, "fxaa") ? FXAA : -1;
     VkCtx *c = vk_ctx();
     if (quality < 0) {   // turned off: hand the targets (about 200 MB at 4K) back until it is turned on again
         if (S.target[COLOR].img) {
@@ -238,7 +243,7 @@ int vk_smaa_record(VkCommandBuffer cb, VkImage dst, const int to[4]) {
     if (!S.ok || !ensure_targets(c, tw, th)) return 0;
     if (!S.logged) {
         S.logged = 1;
-        rt_log("vk: SMAA active on the %dx%d picture (%s)", tw, th, q);
+        rt_log("vk: %s active on the %dx%d picture (%s)", quality == FXAA ? "FXAA" : "SMAA", tw, th, q);
     }
     if (!S.uploaded) {
         S.uploaded = 1;
@@ -264,16 +269,20 @@ int vk_smaa_record(VkCommandBuffer cb, VkImage dst, const int to[4]) {
     barrier(cb, S.target[COLOR].img, G, G, XF, VK_ACCESS_2_TRANSFER_WRITE_BIT, CS, READ);
 
     VkDescriptorImageInfo color = {S.linear, S.target[COLOR].view, G};
-    run_pass(cb, S.edges[quality], &color, 1, S.target[EDGES].view);
-    barrier(cb, S.target[EDGES].img, G, G, CS, WRITE, CS, READ);
+    if (quality == FXAA) {
+        run_pass(cb, S.fxaa, &color, 1, S.target[RESULT].view);
+    } else {
+        run_pass(cb, S.edges[quality], &color, 1, S.target[EDGES].view);
+        barrier(cb, S.target[EDGES].img, G, G, CS, WRITE, CS, READ);
 
-    VkDescriptorImageInfo weights_in[3] = {{S.linear, S.target[EDGES].view, G}, {S.linear, S.area.view, G},
-                                           {S.point, S.search.view, G}};
-    run_pass(cb, S.weights[quality], weights_in, 3, S.target[WEIGHTS].view);
-    barrier(cb, S.target[WEIGHTS].img, G, G, CS, WRITE, CS, READ);
+        VkDescriptorImageInfo weights_in[3] = {{S.linear, S.target[EDGES].view, G}, {S.linear, S.area.view, G},
+                                               {S.point, S.search.view, G}};
+        run_pass(cb, S.weights[quality], weights_in, 3, S.target[WEIGHTS].view);
+        barrier(cb, S.target[WEIGHTS].img, G, G, CS, WRITE, CS, READ);
 
-    VkDescriptorImageInfo blend_in[2] = {color, {S.linear, S.target[WEIGHTS].view, G}};
-    run_pass(cb, S.blend, blend_in, 2, S.target[RESULT].view);
+        VkDescriptorImageInfo blend_in[2] = {color, {S.linear, S.target[WEIGHTS].view, G}};
+        run_pass(cb, S.blend, blend_in, 2, S.target[RESULT].view);
+    }
 
     // back into the swapchain image 1:1, which the caller finds in TRANSFER_DST as before
     barrier(cb, S.target[RESULT].img, G, G, CS, WRITE, XF, VK_ACCESS_2_TRANSFER_READ_BIT);
@@ -298,6 +307,7 @@ void vk_smaa_release(void) {
         if (S.weights[i]) vkDestroyPipeline(c->device, S.weights[i], NULL);
     }
     if (S.blend) vkDestroyPipeline(c->device, S.blend, NULL);
+    if (S.fxaa) vkDestroyPipeline(c->device, S.fxaa, NULL);
     if (S.linear) vkDestroySampler(c->device, S.linear, NULL);
     if (S.point) vkDestroySampler(c->device, S.point, NULL);
     if (S.layout) vkDestroyPipelineLayout(c->device, S.layout, NULL);

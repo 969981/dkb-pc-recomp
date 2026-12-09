@@ -889,7 +889,7 @@ uint64_t vk_sync_reserve(void) {
 static uint64_t submit_locked(VkCtx *c, VkSyncRecordFn record, void *context, uint64_t submitted_ticks, int guest) {
     // Keep texture freshness stable while another guest submission is recording.
     if (guest) vk_texture_new_submit();
-    vk_mem_dirty_submit();   // DKB_TRACE=perf: what a mirror would upload before this submit
+    vk_mem_dirty_submit();   // DKB_TRACE=dirty: what a mirror would upload before this submit
     uint64_t fence = __atomic_load_n(&issued, __ATOMIC_ACQUIRE) + 1;
     cur_fence = fence;
     // A texture alias can retire an image or view used earlier in this recording. Collection must wait for this

@@ -1,5 +1,6 @@
 """Unit and concurrency tests for DKB_CMD_REC_FAST in runtime/nvn_api_cmd.c."""
 import argparse
+import itertools
 import os
 from pathlib import Path
 import shutil
@@ -27,8 +28,11 @@ def main():
                         str(ROOT / 'tests' / 'cmd_rec_fast.c'), str(ROOT / 'runtime' / 'nvn_api_cmd.c'),
                         str(ROOT / 'runtime' / 'nvn_api_nvn2.c'), *host_cc.GC_SECTIONS, *extra, '-o', str(exe)],
                        check=True, timeout=120)
-        for mode in ('0', '1'):
-            env = dict(os.environ, TEST_CMD_REC_FAST=mode)
+        # COPY_SHARDS on takes CallCommands through call_commands_sharded; off, through call_commands_fast or
+        # inline_recording (nvn_api_cmd.c nvnCommandBufferCallCommands); DKB_CMD_TRACK_FAST off has EndRecording scan
+        # the recording again (take_recording, take_recording_slow). Each keeps its own copy of the flag upkeep.
+        for mode, shards, track in itertools.product('01', '10', '10'):
+            env = dict(os.environ, TEST_CMD_REC_FAST=mode, TEST_COPY_SHARDS=shards, DKB_CMD_TRACK_FAST=track)
             run = subprocess.run([str(exe)], capture_output=True, text=True, timeout=120, env=env)
             print(opt, run.stdout.strip(), run.stderr.strip())
             if run.returncode:

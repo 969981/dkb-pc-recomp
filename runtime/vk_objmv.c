@@ -115,16 +115,17 @@ int vk_objmv_on, vk_objmv_mode, vk_objmv_ab;
 // a first claim. A program still in use is never taken; one that returns after PROG_STALE idle frames is learnt again.
 // DKB_OBJMV_PROGS=n (a test tool, a power of two from 256 to PROGS) uses only the first n entries, so one run fills it.
 //
-// Lookups take no lock: prog_ent's probe, the fast path of vk_objmv_note_info and note's last entry. The three writers
-// of an entry's facts (vs, fs, ubo, comp, c4dyn and the PE_* bits that publish them) take prog_lock: the fill after a
-// claim (prog_fill), the takeover (prog_ent) and the slow path of vk_objmv_note_info. (a) Each writes only after it has
-// seen under the lock that the entry's serial is its program's; on another serial it writes nothing, and its program is
-// learnt at its next draw. (b) A serial changes away from a program's only in the takeover, which holds the lock from
-// its compare-and-swap to its fill, so that check holds until the writer unlocks (a claim sets a serial from 0, which
-// no writer holds). (c) Nothing under prog_lock takes it again or waits (a PlatMutex is not recursive): no prog_ent or
-// prog_fill, no rt_log, no spv_scan, no allocation; the codes and the scan are computed into locals before it. A reader
-// reads ubo, comp, c4dyn, vs and fs only after seeing its program's serial and the PE_INFO or PE_CODES bit; one that
-// matched an entry just before its takeover can still read the cleared fields for that draw.
+// Lookups take no lock: prog_ent's probe, the fast path of vk_objmv_note_info and note's check of the entry its copy
+// came from. The three writers of an entry's facts (vs, fs, ubo, comp, c4dyn and the PE_* bits that publish them) take
+// prog_lock: the fill after a claim (prog_fill), the takeover (prog_ent) and the slow path of vk_objmv_note_info. (a)
+// Each writes only after it has seen under the lock that the entry's serial is its program's; on another serial it
+// writes nothing, and its program is learnt at its next draw. (b) A serial changes away from a program's only in the
+// takeover, which holds the lock from its compare-and-swap to its fill, so that check holds until the writer unlocks (a
+// claim sets a serial from 0, which no writer holds). (c) Nothing under prog_lock takes it again or waits (a PlatMutex
+// is not recursive): no prog_ent or prog_fill, no rt_log, no spv_scan, no allocation; the codes and the scan are
+// computed into locals before it. The one reader of the facts, note, copies them under prog_lock from an entry whose
+// serial it has seen there to be its program's (prog_facts) and reads nothing but its copy (ProgFacts), so no draw is
+// noted with another program's facts or with the fields a takeover cleared.
 
 #define PROGS (1u << 15)
 #define PROG_PROBE 64
@@ -147,11 +148,11 @@ static uint32_t progs_mask = PROGS - 1;   // DKB_OBJMV_PROGS
 static int progs_full;
 static uint32_t progs_used;   // entries claimed
 static uint64_t progs_taken;  // entries taken again from programs unused for PROG_STALE frames
-static PlatMutex prog_lock = PLAT_MUTEX_INIT;   // the writers of an entry's facts (above, assumptions a to c)
-// A test's hook at three points of the table (tests/objmv_pairing.c defines it before it includes this file, to put a
+static PlatMutex prog_lock = PLAT_MUTEX_INIT;   // an entry's facts: their writers and note's copy (above, a to c)
+// A test's hook at four points of the table (tests/objmv_pairing.c defines it before it includes this file, to put a
 // takeover there): 1 in vk_objmv_note_info between prog_ent's answer and prog_lock, 2 in prog_ent between a claim and
-// its fill, 3 in prog_ent between the probe that found a stale entry and the takeover's lock. Nothing in the game's
-// build.
+// its fill, 3 in prog_ent between the probe that found a stale entry and the takeover's lock, 4 in prog_facts between
+// prog_ent's answer and prog_lock. Nothing in the game's build.
 #ifndef OBJMV_TEST_SEAM
 #define OBJMV_TEST_SEAM(point, e) ((void)0)
 #endif
@@ -202,8 +203,8 @@ static ProgEnt *prog_fill(ProgEnt *e, const prog_t *p) {
 
 // Any thread. Entries are claimed by their serial; when a program's probe window is full, the entry in it unused for
 // PROG_STALE frames or more, the longest so, is taken for it (see above). A window full of programs in use stops
-// learning that program (logged once). NULL too when the entry just claimed was taken for another program before its
-// fill (prog_fill).
+// learning that program (logged once). NULL too, with no log, when the entry just claimed was taken for another
+// program before its fill (prog_fill), or the stale entry was taken or used between the probe and the lock.
 static ProgEnt *prog_ent(const prog_t *p) {
     uint64_t s = p ? p->serial : 0;
     if (!s || s == PROG_BUSY) return NULL;
@@ -257,10 +258,56 @@ static ProgEnt *prog_ent(const prog_t *p) {
             __atomic_add_fetch(&progs_taken, 1, __ATOMIC_RELAXED);
             return stale;
         }
+        // The check under the lock lost: the entry was taken or used since the probe. Taken for this same program (by
+        // another thread that notes it), it is the program's entry, found as a lookup finds it. Otherwise the program
+        // is not learnt this time and its next lookup probes again; the window was not seen full of programs in use,
+        // so this is not the "table is full" case below.
+        if (q == s) return prog_touch(stale), stale;
+        return NULL;
     }
     if (!__atomic_exchange_n(&progs_full, 1, __ATOMIC_RELAXED))
         rt_log("objmv: the program table is full where a program looked: its draws are not classified (logged once)");
     return NULL;
+}
+
+// note's copy of the facts of the program it draws with, which it classifies and keys the draw by (note, skin_note,
+// skin_rule, skin_log): taken under prog_lock by prog_facts, so that a takeover of the entry while a draw is noted
+// cannot give the draw a mix of two programs' facts and the cleared fields. It rests on four rules:
+// (1) The copy serves every draw of the program whose serial it has while it has PE_INFO and PE_CODES, with no lock: a
+//     program's facts never change once both are set, and a serial is never given to another program (nvn_api_core.c
+//     nvn_new_serial counts up 64 bits, and nvn_api_obj.c prog_set_shaders takes a new one whenever it sets shaders).
+// (2) A copy that lacks PE_INFO or PE_CODES is taken again when its entry's state differs from the copied one: the facts
+//     can still arrive, from vk_objmv_note_info on another thread.
+// (3) There is one copy, a static of note: note runs on the replay thread only.
+// (4) The copy outlives its entry: a program whose entry is taken for another while it draws keeps its facts, still its
+//     own by (1), and vk_objmv_note_info learns its entry again.
+typedef struct {
+    uint64_t serial, vs, fs, comp;   // serial: the program these belong to (0: none yet)
+    uint32_t state, ubo, c4dyn;      // state: PE_CODES, PE_INFO as copied; 0 when the entry was not the program's
+} ProgFacts;
+
+// Program p's facts as its entry has them now, into *out, and the entry into *ent (which note goes on touching while it
+// reuses the copy). 0: p has no entry (no program, serial 0 or PROG_BUSY, or a probe window full of programs in use),
+// and the draw is not noted. Under prog_lock the entry's serial is compared with p's: the writers change an entry's
+// serial and facts only under it (the comment above PROGS, assumptions a and b), so on a match every field copied is
+// p's. An entry that a takeover has given to another program since prog_ent's answer gives {p's serial, state 0}: the
+// draw is noted with kind unknown and the codes of p itself (note, stage_codes), as for an entry not filled yet, and
+// p's next draw takes the copy again (rule 2). Only plain copies under the lock (assumption c).
+static int prog_facts(const prog_t *p, ProgFacts *out, ProgEnt **ent) {
+    ProgEnt *e = prog_ent(p);
+    if (!e) return 0;
+    OBJMV_TEST_SEAM(4, e);
+    plat_mutex_lock(&prog_lock);
+    const int mine = __atomic_load_n(&e->serial, __ATOMIC_ACQUIRE) == p->serial;
+    *out = (ProgFacts){.serial = p->serial};
+    if (mine) {
+        out->state = __atomic_load_n(&e->state, __ATOMIC_ACQUIRE);
+        out->vs = e->vs, out->fs = e->fs, out->comp = e->comp;
+        out->ubo = e->ubo, out->c4dyn = e->c4dyn;
+    }
+    plat_mutex_unlock(&prog_lock);
+    *ent = e;
+    return 1;
 }
 
 // What a skinned mesh's vertex stage reads, from its SPIR-V (the shader translator's output for the lowered NVN 2
@@ -955,7 +1002,7 @@ static int attr_range(const VkExec *ex, int l, uint8_t *fmt, uint64_t *addr, uin
 }
 
 // Each layout the rule meets, once in the log: the Locations and components read, their formats, the verdict.
-static void skin_log(const VkExec *ex, const ProgEnt *pe, int verdict, int nb) {
+static void skin_log(const VkExec *ex, const ProgFacts *pe, int verdict, int nb) {
     static uint64_t seen[64];
     static int nseen;
     uint64_t h = mix(mix(pe->comp, pe->c4dyn), (uint64_t)verdict);
@@ -1008,7 +1055,7 @@ typedef struct {
 } SkinRule;
 static SkinRule skin_rules[SKIN_RULES];
 
-static void skin_rule(const VkExec *ex, const ProgEnt *pe, SkinRule *e) {
+static void skin_rule(const VkExec *ex, const ProgFacts *pe, SkinRule *e) {
     int na = 0, nb = 0, verdict = SK_TAKEN;
     uint32_t m[2] = {0, 0};
     e->wone = 0;
@@ -1051,7 +1098,7 @@ static uint32_t skin_add(Frame *f, VkObjmvSkin **out) {
 
 // A skinned draw r of frame f (kind VK_OBJMV_SKINNED: a palette of 3x4 bone matrices in c4), whose geometry geo_note
 // noted as for a rigid draw: the bone rule's verdict, and for a draw it takes, g.nb and its attributes (Rec.sk).
-static int skin_note(const VkExec *ex, const ProgEnt *pe, Frame *f, Rec *r) {
+static int skin_note(const VkExec *ex, const ProgFacts *pe, Frame *f, Rec *r) {
     VkObjmvGeo *g = &r->g;
     if (!g->ok) return SK_NOGEO;
     g->ok = 0;
@@ -1173,19 +1220,35 @@ static uint32_t note(const VkExec *ex, uint32_t op, const void *payload, int c4o
     if (cam->size != CAM_BLOCK || !cam->addr || !ex->ubo_hi[NVN_SHADER_STAGE_VERTEX] || !rt->depth || rt->n < 1 ||
         !rt->color[0] || rt->depth->d.samples > 1)
         return VK_OBJMV_NONE;
-    // Runs of draws share a program: the last entry first (the table is 1.8 MiB, a cache miss a draw otherwise)
-    static ProgEnt *pe_last;
-    ProgEnt *pe = pe_last && ex->prog && __atomic_load_n(&pe_last->serial, __ATOMIC_ACQUIRE) == ex->prog->serial
-                      ? pe_last
-                      : (pe_last = prog_ent(ex->prog));
-    if (!pe) return VK_OBJMV_NONE;
-    prog_touch(pe);   // (prog_ent touched it too when it looked it up: once a frame either way)
-    uint32_t st = __atomic_load_n(&pe->state, __ATOMIC_ACQUIRE);
+    // Runs of draws share a program: its facts from the copy of the last draw's (the table is 1.8 MiB, a cache miss a
+    // draw otherwise), taken again under prog_lock when the program is another or the copy is incomplete (the rules
+    // above ProgFacts). A draw with no entry clears the copy, so that the next one takes it again whatever its serial.
+    static ProgFacts facts;
+    static ProgEnt *fent;   // the entry the copy came from
+    // An incomplete copy is taken again only when its entry has gained a fact since (rule 2): while the entry still has
+    // the program's serial and the copied state, two atomic loads stand in for prog_ent's probe and the lock. A takeover
+    // between the two loads leaves the copy p's own (rule 4); p's next lookup finds its entry again.
+    const int incomplete = (facts.state & (PE_INFO | PE_CODES)) != (PE_INFO | PE_CODES);
+    const int unchanged = ex->prog && ex->prog->serial == facts.serial && incomplete && fent &&
+                          __atomic_load_n(&fent->serial, __ATOMIC_ACQUIRE) == facts.serial &&
+                          __atomic_load_n(&fent->state, __ATOMIC_ACQUIRE) == facts.state;
+    if (!unchanged && (!ex->prog || ex->prog->serial != facts.serial || incomplete)) {
+        if (!prog_facts(ex->prog, &facts, &fent)) {
+            facts = (ProgFacts){0}, fent = NULL;
+            return VK_OBJMV_NONE;
+        }
+    } else if (__atomic_load_n(&fent->serial, __ATOMIC_ACQUIRE) == facts.serial) {
+        // Once a frame, as prog_ent touched it at the copy, so that the entry of a program in use is not taken; an
+        // entry taken for another program since is left to that program's lookups (rule 4)
+        prog_touch(fent);
+    }
+    const uint32_t st = facts.state;
     uint8_t slot = 0;
     uint64_t addr = 0;
     uint32_t size = 0;
     int kind = VK_OBJMV_UNKNOWN;
-    if (st & PE_INFO && !(kind = objmv_classify(ex, pe->ubo, c4o, c4a, c4s, &slot, &addr, &size))) return VK_OBJMV_NONE;
+    if (st & PE_INFO && !(kind = objmv_classify(ex, facts.ubo, c4o, c4a, c4s, &slot, &addr, &size)))
+        return VK_OBJMV_NONE;
     Frame *f = frame_for(__atomic_load_n(&gfx_counters.frames, __ATOMIC_RELAXED) + 1);
     if (!sub_ordered) f->bad = 1;
     if (f->bad) return VK_OBJMV_NONE;
@@ -1209,7 +1272,7 @@ static uint32_t note(const VkExec *ex, uint32_t op, const void *payload, int c4o
         const p_draw_idx_ind *d = payload;
         k.ibuf = d->ibuf, k.count = -1, k.base = 0;
     }
-    if (st & PE_CODES) k.vs = pe->vs, k.fs = pe->fs;
+    if (st & PE_CODES) k.vs = facts.vs, k.fs = facts.fs;
     else stage_codes(ex->prog, &k.vs, &k.fs);
     uint32_t w = rt->depth->d.width, h = rt->depth->d.height, lv = rt->has_dview ? rt->dview.base_level : 0;
     k.target = (uint64_t)(w >> lv) << 32 | (uint64_t)(h >> lv) << 8 | (uint64_t)(uint8_t)rt->n;
@@ -1249,7 +1312,7 @@ static uint32_t note(const VkExec *ex, uint32_t op, const void *payload, int c4o
     if (vk_objmv_mode >= VK_OBJMV_MODE_VECTORS &&
         (kind == VK_OBJMV_RIGID || kind == VK_OBJMV_TERRAIN || kind == VK_OBJMV_SKINNED)) {
         geo_note(ex, op, payload, &r->g);
-        if (kind == VK_OBJMV_SKINNED) r->skv = (uint8_t)(1 + skin_note(ex, pe, f, r));
+        if (kind == VK_OBJMV_SKINNED) r->skv = (uint8_t)(1 + skin_note(ex, &facts, f, r));
     }
     f->nrec++;
     // The bytes the draw binds: the snapshot's (objmv_classify sets size: ROWS for a rigid or terrain draw, its palette
@@ -1257,7 +1320,7 @@ static uint32_t note(const VkExec *ex, uint32_t op, const void *payload, int c4o
     // the draw keeps the camera's motion; such a draw is lost 3, counted apart from a block the snapshot lacks (1) and
     // a full store (2). Rec.lost only indexes those counts (frame_add, frame_walk): nothing branches on it.
     if (size) {
-        static int told;   // note runs on the replay thread only, as pe_last assumes
+        static int told;   // note runs on the replay thread only, as its copy of the facts assumes
         const float *src = vk_usnap_bytes(addr, size);
         const int finite = src && floats_finite(src, size / 4);
         if (finite) r->m = kind == VK_OBJMV_SKINNED ? keep_palette(f, addr, size, src) : keep_bytes(f, src, size);

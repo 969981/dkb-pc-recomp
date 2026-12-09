@@ -4047,10 +4047,19 @@ static int pipeline_save(int try_only) {
 // Every caller is an exit (the window closed, Quit game, the guest's exit): the boot prebuild stops after its current
 // build, raised so that build ends now. The blocking save below waits until no build runs on the gated drivers, and an
 // idle-priority build on a loaded CPU kept Quit game from ending the process (#645).
+// The exit's save. Under the cache gate (pcache_gate_on, Intel's Windows driver) the copy waits for every build in
+// flight, and one pipeline library there took 148 s: Quit game left the game running that long (#3), as the exit
+// watchdog only starts after the saves (gfx_window.c gfx_exit_release). So the copy is tried for 5 s without blocking
+// new builds, then left: the cache file keeps what the last autosave (every 20 s) wrote, and the keys are flushed by
+// each try. Without the gate the first try copies at once, as before.
 void vk_pipeline_save(void) {
     plat_xchg32(&LB.stop, 1);
     lb_promote();
-    pipeline_save(0);
+    for (int i = 0; i < 50; i++) {
+        if (pipeline_save(1)) return;
+        plat_sleep_ms(100);
+    }
+    rt_log("vk_pipeline: exit: a pipeline build still runs after 5 s; the cache file stays as the last autosave left it");
 }
 
 // The game never shuts the device down (boot.c and the window end the process), so the cache is saved while it

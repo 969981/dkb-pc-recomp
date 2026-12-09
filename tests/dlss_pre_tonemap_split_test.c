@@ -24,10 +24,18 @@ VkCtx *vk_ctx(void) { return &g_test_ctx; }
 static uint64_t next_fake_img = 0x10000;
 static int defer_img_calls;
 static int dlss_pre_tonemap_calls;
+static int perf_begin_calls;
+static uint32_t g_cfg_ver = 1;
+static int g_mock_pre_tonemap = 1;
 
 void rt_log(const char *fmt, ...) {
     (void)fmt;
 }
+uint64_t perf_ph_begin_cpu(void) {
+    perf_begin_calls++;
+    return 0;
+}
+void perf_ph_end(int part, uint64_t t0) { (void)part; (void)t0; }
 _Noreturn void rt_fatal(const char *fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -40,14 +48,14 @@ _Noreturn void rt_fatal(const char *fmt, ...) {
 void plat_mutex_lock(PlatMutex *m) { (void)m; }
 void plat_mutex_unlock(PlatMutex *m) { (void)m; }
 
-uint32_t cfg_version(void) { return 1; }
+uint32_t cfg_version(void) { return g_cfg_ver; }
 const char *cfg_value(const char *key) {
     if (!strcmp(key, "DKB_UPSCALER")) return "dlss";
     if (!strcmp(key, "DKB_DLSS_PRE_TONEMAP_DOF")) return "pre";
     return "";
 }
 int cfg_bool(const char *key) {
-    if (!strcmp(key, "DKB_DLSS_PRE_TONEMAP")) return 1;
+    if (!strcmp(key, "DKB_DLSS_PRE_TONEMAP")) return g_mock_pre_tonemap;
     return 0;
 }
 int vk_dlss_wanted(void) { return 1; }
@@ -161,8 +169,21 @@ static VkTexImage *tex_find_by_addr(uint64_t addr, uint32_t fmt_nvn, uint32_t w,
     return NULL;
 }
 
-void vk_texture_lock(void) {}
+static int tex_lock_calls;
+static int g_scan_flags_calls;
+static uint32_t g_mock_scan_flags_override;
+static const prog_t *g_reject_cs_prog;
+
+void vk_texture_lock(void) { tex_lock_calls++; }
 void vk_texture_unlock(void) {}
+
+uint32_t nvn_handle_scan_flags(uint64_t handle) {
+    (void)handle;
+    g_scan_flags_calls++;
+    return g_mock_scan_flags_override ? g_mock_scan_flags_override : NVN_SCAN_ALL;
+}
+
+int vk_exec_draw_cs_upscaler_candidate(const prog_t *prog) { return !(prog && prog == g_reject_cs_prog); }
 const VkTexImage *vk_texture_peek_by_id_locked(const dpool_ref *pool, int id, view_t *view, int *has_view, int *target) {
     (void)pool;
     if (view) memset(view, 0, sizeof *view);
@@ -237,7 +258,7 @@ int dkb_native_aa_issued_by(uint64_t caller) {
 
 /* ---- Command stream builder helpers ---- */
 typedef struct {
-    uint8_t buf[4096];
+    uint8_t buf[8192];
     size_t pos;
 } CmdBuf;
 
@@ -491,6 +512,123 @@ int main(void) {
     CHECK(vk_exec_pre_tonemap_armed() == 0);
     CHECK(X.upscale_stage == VK_UPSCALE_STAGE_POST);
     CHECK(vk_exec_pre_tonemap(&X)->active == 1);
+
+    /* ---- Case 8: Same-frame UI stage short-circuits before walking or locking ---- */
+    gfx_counters.frames++;
+    pre_dlss_scan(&X, &h1, 1);
+    set_rt(&X, &rt_scene);
+    set_rt(&X, &rt_bloom);
+    CHECK(vk_exec_pre_tonemap(&X)->active == 1);
+    X.upscale_stage = VK_UPSCALE_STAGE_UI;
+    uint64_t prev_ui_cont = pre_pt_stats.ui_continuations;
+    tex_lock_calls = 0;
+    pre_dlss_scan(&X, &h_nods_scene, 1);
+    CHECK(tex_lock_calls == 0);
+    CHECK(vk_exec_pre_tonemap_armed() == 0);
+    CHECK(X.upscale_stage == VK_UPSCALE_STAGE_UI);
+    CHECK(pre_pt_stats.ui_continuations == prev_ui_cont + 1);
+
+    /* ---- Case 9: Program precondition filter and single batched tex_lock ---- */
+    gfx_counters.frames++;
+    prog_t prog_bad = {.serial = 101}, prog_good = {.serial = 102};
+    g_reject_cs_prog = &prog_bad;
+    p_bind_program bp_bad = {.prog = &prog_bad, .stages = NVN_SHADER_STAGE_COMPUTE_BIT};
+    p_bind_program bp_good = {.prog = &prog_good, .stages = NVN_SHADER_STAGE_COMPUTE_BIT};
+    p_bind_handles b_tex_nonup = {.stage = GFX_STAGE_CS, .first = 0, .n = 1, .h = {2}};
+    p_bind_handles b_img_nonup = {.stage = GFX_STAGE_CS, .first = 1, .n = 1, .h = {2}};
+
+    CmdBuf cb_bad_only;
+    cmd_init(&cb_bad_only);
+    cmd_push(&cb_bad_only, OP_BIND_STATE, &ds_on, sizeof ds_on);
+    cmd_push(&cb_bad_only, OP_SET_RT, &rt_scene, sizeof rt_scene);
+    cmd_push(&cb_bad_only, OP_DRAW, &dr, sizeof dr);
+    cmd_push(&cb_bad_only, OP_SET_RT, &rt_smaa, sizeof rt_smaa);
+    cmd_push(&cb_bad_only, OP_BIND_PROGRAM, &bp_bad, sizeof bp_bad);
+    cmd_push(&cb_bad_only, OP_BIND_TEX, &b_tex, sizeof b_tex);
+    cmd_push(&cb_bad_only, OP_BIND_IMG, &b_img, sizeof b_img);
+    cmd_push(&cb_bad_only, OP_DISPATCH, &dp, sizeof dp);
+    uint64_t h_bad_only = cmd_finish(&cb_bad_only);
+
+    tex_lock_calls = 0;
+    pre_dlss_scan(&X, &h_bad_only, 1);
+    CHECK(tex_lock_calls == 0);
+    CHECK(vk_exec_pre_tonemap_armed() == 0);
+
+    CmdBuf cb_batched;
+    cmd_init(&cb_batched);
+    cmd_push(&cb_batched, OP_BIND_STATE, &ds_on, sizeof ds_on);
+    cmd_push(&cb_batched, OP_SET_RT, &rt_scene, sizeof rt_scene);
+    cmd_push(&cb_batched, OP_DRAW, &dr, sizeof dr);
+    cmd_push(&cb_batched, OP_SET_RT, &rt_smaa, sizeof rt_smaa);
+    cmd_push(&cb_batched, OP_BIND_PROGRAM, &bp_bad, sizeof bp_bad);
+    cmd_push(&cb_batched, OP_BIND_TEX, &b_tex, sizeof b_tex);
+    cmd_push(&cb_batched, OP_BIND_IMG, &b_img, sizeof b_img);
+    cmd_push(&cb_batched, OP_DISPATCH, &dp, sizeof dp);
+    cmd_push(&cb_batched, OP_BIND_PROGRAM, &bp_good, sizeof bp_good);
+    cmd_push(&cb_batched, OP_BIND_TEX, &b_tex_nonup, sizeof b_tex_nonup);
+    cmd_push(&cb_batched, OP_BIND_IMG, &b_img_nonup, sizeof b_img_nonup);
+    cmd_push(&cb_batched, OP_DISPATCH, &dp, sizeof dp);
+    cmd_push(&cb_batched, OP_BIND_TEX, &b_tex, sizeof b_tex);
+    cmd_push(&cb_batched, OP_BIND_IMG, &b_img, sizeof b_img);
+    cmd_push(&cb_batched, OP_DISPATCH, &dp, sizeof dp);
+    uint64_t h_batched = cmd_finish(&cb_batched);
+
+    tex_lock_calls = 0;
+    pre_dlss_scan(&X, &h_batched, 1);
+    CHECK(tex_lock_calls == 1);
+    CHECK(vk_exec_pre_tonemap_armed() == 1);
+    X.prog = NULL;
+    g_reject_cs_prog = NULL;
+
+    /* ---- Case 10: Handles lacking NVN_SCAN_DISPATCH skip walk and locks ---- */
+    g_mock_scan_flags_override = NVN_SCAN_RT | NVN_SCAN_DRAW;
+    tex_lock_calls = 0;
+    pre_dlss_scan(&X, &h_batched, 1);
+    CHECK(tex_lock_calls == 0);
+    CHECK(vk_exec_pre_tonemap_armed() == 0);
+    g_mock_scan_flags_override = 0;
+
+    /* ---- Case 11: ScanCand cands[64] overflow flushes mid-walk and still resolves #66 ---- */
+    CmdBuf cb_overflow;
+    cmd_init(&cb_overflow);
+    cmd_push(&cb_overflow, OP_BIND_STATE, &ds_on, sizeof ds_on);
+    cmd_push(&cb_overflow, OP_SET_RT, &rt_scene, sizeof rt_scene);
+    cmd_push(&cb_overflow, OP_DRAW, &dr, sizeof dr);
+    cmd_push(&cb_overflow, OP_SET_RT, &rt_smaa, sizeof rt_smaa);
+    cmd_push(&cb_overflow, OP_BIND_TEX, &b_tex_nonup, sizeof b_tex_nonup);
+    cmd_push(&cb_overflow, OP_BIND_IMG, &b_img_nonup, sizeof b_img_nonup);
+    for (int i = 0; i < 65; i++) cmd_push(&cb_overflow, OP_DISPATCH, &dp, sizeof dp);
+    cmd_push(&cb_overflow, OP_BIND_TEX, &b_tex, sizeof b_tex);
+    cmd_push(&cb_overflow, OP_BIND_IMG, &b_img, sizeof b_img);
+    cmd_push(&cb_overflow, OP_DISPATCH, &dp, sizeof dp);
+    uint64_t h_overflow = cmd_finish(&cb_overflow);
+
+    tex_lock_calls = 0;
+    pre_dlss_scan(&X, &h_overflow, 1);
+    CHECK(tex_lock_calls == 2);
+    CHECK(vk_exec_pre_tonemap_armed() == 1);
+
+    /* ---- Case 12: Default path (dlss_pre_tonemap=0) exits before perf timing and scan flags ---- */
+    set_rt(&X, &rt_scene);
+    set_rt(&X, &rt_bloom);
+    CHECK(vk_exec_pre_tonemap(&X)->active == 1);
+    g_mock_pre_tonemap = 0;
+    g_cfg_ver++;
+    /* First call after disable resets active pre_pt cleanly. */
+    pre_dlss_scan(&X, &h_batched, 1);
+    CHECK(vk_exec_pre_tonemap(&X)->active == 0);
+    CHECK(vk_exec_pre_tonemap_armed() == 0);
+    CHECK(X.upscale_stage == VK_UPSCALE_STAGE_PRE);
+    /* Subsequent submits return immediately without touching perf_ph_begin_cpu, nvn_handle_scan_flags, or tex_lock. */
+    perf_begin_calls = 0;
+    g_scan_flags_calls = 0;
+    tex_lock_calls = 0;
+    pre_dlss_scan(&X, &h_batched, 1);
+    CHECK(perf_begin_calls == 0);
+    CHECK(g_scan_flags_calls == 0);
+    CHECK(tex_lock_calls == 0);
+    g_mock_pre_tonemap = 1;
+    g_cfg_ver++;
 
     vk_sidecar_release();
     printf("dlss_pre_tonemap_split_test: all checks passed (dlss_calls=%d, defer_img=%d)\n",

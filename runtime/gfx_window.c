@@ -14,6 +14,7 @@
 // Focus and vsync behaviour from MacNativeGames, games/totk/runtime/frontend.m:88-97, 175-176, 350-352
 // (https://github.com/ly05010419/MacNativeGames @ b75be8cfa704df3701e86130c8ced268e79d6b11, MIT, Copyright (c) 2026
 // MacNativeGames contributors).
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -168,18 +169,36 @@ static volatile int32_t *g_vs_ctr[4];
 static int g_vs_nctr;
 static volatile int64_t g_ticks;
 static volatile int64_t g_vs_start_ns;
+static volatile double g_vs_hz = VSYNC_HZ;   // the vsync thread's rate (gfx_vsync_hz when it last looked)
 static int g_vs_started;
+
+// The vsync rate: 60 Hz, or the monitor's rate divided by a whole number when that is within 0.5% of 60 (59.94 Hz,
+// 119.88 Hz). Ticks at exactly 60 on the CPU clock against a 59.94 Hz monitor make one frame more than the monitor shows
+// every 16.7 s: mailbox drops it, FIFO queues a frame of latency until its queue is full. The monitor's rate is the
+// exact one Windows reports (gfx_window_win.c monitor_rate_hz). A 144 Hz or variable-refresh monitor keeps 60.
+// Super Odyssey locks its 60 Hz timer to the monitor for the same reason (super-odyssey-pc-recomp,
+// docs/OPTIMIZATIONS.md, measured with VK_KHR_present_wait).
+double gfx_vsync_hz(void) {
+    double r = gfx_window_refresh_hz(), k = round(r / VSYNC_HZ);
+    return k >= 1 && fabs(r / k - VSYNC_HZ) < VSYNC_HZ * 0.005 ? r / k : VSYNC_HZ;
+}
 
 static void vsync_main(void *arg) {
     (void)arg;
     plat_thread_priority(PLAT_PRIO_HIGHEST);
     uint64_t n = 0;
     for (;;) {
+        double hz = gfx_vsync_hz(), old = g_vs_hz;
+        if (hz != old) {   // a new monitor rate: tick n stays where it was, the next ones run at the new rate
+            g_vs_start_ns += (int64_t)(n * VSYNC_NS / old) - (int64_t)(n * VSYNC_NS / hz);
+            g_vs_hz = hz;
+            rt_log("gfx: vsync at %.3f Hz", hz);
+        }
         uint64_t start = (uint64_t)g_vs_start_ns;
-        uint64_t due = start + (n + 1) * VSYNC_NS / VSYNC_HZ;
+        uint64_t due = start + (uint64_t)((n + 1) * VSYNC_NS / hz);
         uint64_t now = kern_now_ns();
         if (now > due + 100000000ull) {                  // the process stalled: restart the schedule, no catch-up burst
-            g_vs_start_ns = (int64_t)(now - (n + 1) * VSYNC_NS / VSYNC_HZ);
+            g_vs_start_ns = (int64_t)(now - (uint64_t)((n + 1) * VSYNC_NS / hz));
         } else if (due > now) {
             plat_wait_ns(due - now);
         }
@@ -231,7 +250,7 @@ void gfx_vsync_bind_counter(volatile int32_t *counter) {
 }
 
 uint64_t gfx_vsync_ticks(void) { return (uint64_t)plat_cas64(&g_ticks, 0, 0); }
-uint64_t gfx_vsync_time_ns(uint64_t tick) { return (uint64_t)g_vs_start_ns + tick * VSYNC_NS / VSYNC_HZ; }
+uint64_t gfx_vsync_time_ns(uint64_t tick) { return (uint64_t)g_vs_start_ns + (uint64_t)(tick * VSYNC_NS / g_vs_hz); }
 
 // ---- focus
 int gfx_window_focused(void) { return g_focused; }

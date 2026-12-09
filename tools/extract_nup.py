@@ -98,7 +98,7 @@ class Nup:
         sb = self.f.read(SUPER_SIZE)
         if len(sb) < SUPER_SIZE or sb[:4] != b'NUP\x01':
             raise NupError('not a NUP container (missing "NUP\\x01" magic)')
-        (header_size, _version, self.toc_offset, self.toc_size, toc_sha, self.blob_offset, self.file_size,
+        (header_size, _version, self.toc_offset, self.toc_size, self.toc_sha, self.blob_offset, self.file_size,
          package_count, flags) = struct.unpack_from('<HHQQ32sQQII', sb, 4)
         if header_size < SUPER_SIZE or flags != 0:
             raise NupError('unsupported NUP superblock')
@@ -108,7 +108,7 @@ class Nup:
             raise NupError('the NUP superblock disagrees with the file (truncated or modified?)')
         self.f.seek(self.toc_offset)
         toc = self.f.read(self.toc_size)
-        if len(toc) != self.toc_size or hashlib.sha256(toc).digest() != toc_sha:
+        if len(toc) != self.toc_size or hashlib.sha256(toc).digest() != self.toc_sha:
             raise NupError('NUP table of contents SHA-256 mismatch: the file is corrupt or was modified')
         self._parse_toc(toc, package_count)
         for pkg in self.packages:
@@ -608,6 +608,53 @@ def pack_romfs(nup, zstd, entries, out_dir, verify, quiet):
     return len(files), off
 
 
+MAP_MAGIC = b'DKBNUP1\0'
+
+
+def map_romfs(nup, zstd, entries, out_dir, verify, quiet):
+    """Write out_dir/index.json (the same paths, offsets and sizes pack_romfs gives) and out_dir/romfs-nup.bin, the map
+    runtime/romfs.c reads to serve the files straight from the .nup containers: no image, no data written. With
+    verify, every file is streamed once through file_chunks to check its SHA-256.
+
+    romfs-nup.bin, little endian: magic "DKBNUP1\\0", u32 container count, u32 row count; per container u64 file size,
+    32-byte table-of-contents SHA-256 of its superblock, u32 path length and the absolute UTF-8 path; then per file
+    (index.json order) u64 extent offset, u64 stored size, u32 container index, u8 codec and 3 pad bytes."""
+    entries = packed_entries(entries)
+    containers = list(getattr(nup, 'containers', [nup]))
+    if any(hasattr(c, 'file_chunks') for c in containers):
+        raise NupError('--map reads .nup files in place; an .nx archive keeps its files in blocks (use --pack)')
+    files, rows, off, t0 = [], [], 0, time.time()
+    sha = hashlib.sha256()
+    for n, (parts, idx) in enumerate(entries, 1):
+        container, local = nup.files.locate(idx) if hasattr(nup.files, 'locate') else (nup, idx)
+        _, size, ext_off, ext_size, rec_sha, codec = container.files[local]
+        if verify:
+            for _ in file_chunks(container, zstd, local, True):
+                pass
+        sha.update(rec_sha)
+        off += -off % ALIGN
+        files.append({'path': '/'.join(parts), 'offset': off, 'size': size})
+        rows.append(struct.pack('<QQIB3x', ext_off, ext_size if codec == CODEC_ZSTD else size,
+                                containers.index(container), codec))
+        off += size
+        if not quiet and (n % 2000 == 0 or n == len(entries)):
+            print(f'  romfs: {n}/{len(entries)} files mapped', flush=True)
+    head = [MAP_MAGIC, struct.pack('<II', len(containers), len(rows))]
+    for c in containers:
+        path = str(Path(c.path).resolve()).encode()
+        head += [struct.pack('<Q', c.file_size), c.toc_sha, struct.pack('<I', len(path)), path]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    index = out_dir / 'index.json'
+    index.unlink(missing_ok=True)
+    (out_dir / 'romfs-nup.bin').write_bytes(b''.join(head + rows))
+    source = ('maps a NUP container read in place; every file checked against its SHA-256 record' if verify else
+              'maps a NUP container read in place; file SHA-256 records not checked')
+    manifest = {'status': 'pass', 'source': source, 'romfs_size': off, 'romfs_sha256': sha.hexdigest(),
+                'nup': [str(Path(c.path).resolve()) for c in containers], 'files': files}
+    index.write_text(json.dumps(manifest), encoding='utf-8')
+    return len(files), off
+
+
 def _hash(path):
     h = hashlib.sha256()
     with open(path, 'rb') as f:
@@ -665,6 +712,9 @@ def main(argv=None):
     ap.add_argument('--pack', action='store_true',
                     help='write the RomFS as <out>\\romfs\\romfs.bin and index.json (tools/dkb_pack_romfs.py layout) '
                          'instead of loose files')
+    ap.add_argument('--map', action='store_true',
+                    help='instead of --pack, write <out>\\romfs\\index.json and romfs-nup.bin: the runtime reads the '
+                         'files straight from the .nup containers (no romfs.bin)')
     ap.add_argument('--aoc', action='store_true',
                     help='with --select, also pack each add-on content package as <out>\aoc\aoc-<index>\romfs.bin '
                          'and aoc-index.bin')
@@ -681,6 +731,8 @@ def main(argv=None):
         ap.error('the .nup file is required')
     if args.pack and not args.select:
         ap.error('--pack needs --select')
+    if args.map and (not args.select or args.pack):
+        ap.error('--map needs --select and excludes --pack')
     if args.aoc and not args.select:
         ap.error('--aoc needs --select')
     nup = None
@@ -703,6 +755,9 @@ def main(argv=None):
                 if which == 'romfs' and args.pack:
                     count, total = pack_romfs(nup, zstd, entries, args.out / 'romfs', not args.no_verify, args.quiet)
                     print(f'  romfs: {count} files packed, {total / 1e9:.2f} GB')
+                elif which == 'romfs' and args.map:
+                    count, total = map_romfs(nup, zstd, entries, args.out / 'romfs', not args.no_verify, args.quiet)
+                    print(f'  romfs: {count} files mapped, {total / 1e9:.2f} GB')
                 else:
                     count, total, skipped = extract_tree(nup, zstd, None, which, args.out / which,
                                                          not args.no_verify, args.quiet, entries)

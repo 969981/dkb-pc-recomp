@@ -917,6 +917,7 @@ int probe_vkexec(void) {
     // The probe submits streams it built itself, not recording copies: nvn_handle_ubo_list would read a copy_prefix in
     // front of them that is not there (#578, an access violation in vk_usnap_begin). The uniform snapshot walks them.
     cfg_set("DKB_USNAP_LIST", "0");
+    cfg_set("DKB_DLSS_PRE_TONEMAP", "0");   // same guard for pre_dlss_scan / nvn_handle_scan_flags on stack streams
     layouts_equal = 0;
     main_tid = plat_thread_id();
     const GfxBackend *b = &gfx_vulkan_backend;

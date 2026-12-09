@@ -25,9 +25,18 @@
 // romfs.bin; each index row is the file <romfs_dir>/<path>, opened when the game opens it. The index still decides
 // what exists, so no folder is listed at start. A missing file, or one whose size differs from the index, stops the
 // game with its path.
+//
+// .nup mode (DKB_ROMFS_NUP, ini key romfs_nup, which the setup writes for --romfs-in-place with a .nup): no romfs.bin
+// and no copy at all; the game reads each file out of the player's .nup containers. The key names romfs-nup.bin, the
+// map tools/extract_nup.py map_romfs wrote next to index.json: per container its size, the table-of-contents SHA-256
+// of its superblock and its path, then per index row the file's extent and codec. Every container must still have the
+// recorded size and table of contents, or the start stops with a message that names it. A raw file is read straight
+// from its extent. A zstd file is unpacked whole when the game opens it and served from memory until the game closes
+// it. Overlays and mods work as in loose mode.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <zstd.h>
 
 #include "cfg.h"
 #include "fs.h"
@@ -59,12 +68,20 @@ static PlatFile *image;
 static const uint8_t *image_map;
 static char image_file[2048];
 static char loose_dir[2048];         // DKB_ROMFS_DIR: the extracted RomFS folder read in place of romfs.bin; "" = image
+static int nup_mode;                 // DKB_ROMFS_NUP: the files are read out of the .nup containers
+typedef struct { uint64_t offset, stored; uint32_t container; uint8_t codec, pad[3]; } NupRow;   // romfs-nup.bin row
+_Static_assert(sizeof(NupRow) == 24, "nup map row layout");
+static NupRow *nup_rows;             // one per index row
+static PlatFile **nup_files;         // the open containers; positional reads are thread safe
+static char **nup_paths;
+static uint32_t nup_count;
 static char index_dir[2048];         // the directory of romfs-index.bin: the proof file's default place
 static char mount_name[32];
 static PlatMutex lock = PLAT_MUTEX_INIT;
 static uint64_t handles[NH];         // file index + 1; 0 is free
 static uint32_t handle_ovl[NH];      // overlay slot + 1 of an open handle, 0 = original
 static PlatFile *handle_file[NH];    // the handle's open overlay file, when handle_ovl is set
+static uint8_t *handle_mem[NH];      // the unpacked bytes of an open zstd file of a .nup
 static Overlay *overlays;            // sorted by RomFS index after overlay_init
 static size_t noverlay, overlay_cap;
 static char **added;                 // RomFS paths of the added files, sorted; added[k] is index file_count + k
@@ -113,6 +130,98 @@ static PlatFile *open_loose(uint64_t i) {
     return f;
 }
 
+// ---- .nup mode
+// The bytes of zstd row i, unpacked into a new buffer of the index's size.
+// ponytail: a zstd row is held whole in memory while it is open; stream it in blocks if a huge compressed file shows up
+static uint8_t *nup_unpack(uint64_t i) {
+    Entry e = entry(i);
+    NupRow r = nup_rows[i];
+    uint8_t *stored = malloc(r.stored ? r.stored : 1), *out = malloc(e.size ? e.size : 1);
+    need(stored && out, "zstd buffers");
+    for (uint64_t done = 0; done < r.stored;) {
+        uint32_t chunk = r.stored - done > READ_CHUNK ? READ_CHUNK : (uint32_t)(r.stored - done);
+        int64_t n = read_at(nup_files[r.container], stored + done, chunk, r.offset + done);
+        if (n <= 0) rt_fatal("RomFS: read failure in %s", nup_paths[r.container]);
+        done += (uint64_t)n;
+    }
+    size_t got = ZSTD_decompress(out, e.size, stored, r.stored);
+    if (ZSTD_isError(got) || got != e.size)
+        rt_fatal("RomFS: %s does not unpack from %s (%s): the .nup file changed. Run the setup again", entry_name(e),
+                 nup_paths[r.container], ZSTD_isError(got) ? ZSTD_getErrorName(got) : "wrong size");
+    free(stored);
+    return out;
+}
+
+static const uint8_t *map_take(const uint8_t *buf, size_t len, size_t *pos, size_t n) {
+    need(n <= len - *pos, "the .nup map is truncated; run the setup again");
+    const uint8_t *p = buf + *pos;
+    *pos += n;
+    return p;
+}
+
+// Loads the map (romfs-nup.bin), opens every container and checks it against the map; any mismatch stops the game.
+static void nup_init(const char *map_path) {
+    PlatFile *m = open_read(map_path);
+    if (!m) rt_fatal("RomFS: the .nup map %s (romfs_nup in dkb.ini) is missing. Run the setup again", map_path);
+    PlatFileId id;
+    need(plat_file_id(m, &id) && id.size < READ_CHUNK, "the .nup map size");
+    size_t len = (size_t)id.size, pos = 0;
+    uint8_t *buf = malloc(len ? len : 1);
+    need(buf != NULL, "the .nup map");
+    need(read_at(m, buf, (uint32_t)len, 0) == (int64_t)len, "the .nup map read");
+    plat_file_close(m);
+    if (len < 16 || memcmp(buf, "DKBNUP1", 8)) rt_fatal("RomFS: %s is not a .nup map. Run the setup again", map_path);
+    uint32_t rows;
+    memcpy(&nup_count, buf + 8, 4);
+    memcpy(&rows, buf + 12, 4);
+    pos = 16;
+    if (!nup_count || nup_count > 1024 || rows != file_count)
+        rt_fatal("RomFS: the .nup map %s lists %u files in %u .nup files, the index has %llu files. Run the setup "
+                 "again", map_path, rows, nup_count, (unsigned long long)file_count);
+    nup_files = calloc(nup_count, sizeof *nup_files);
+    nup_paths = calloc(nup_count, sizeof *nup_paths);
+    need(nup_files && nup_paths, "the .nup containers");
+    uint64_t csize[1024];
+    for (uint32_t k = 0; k < nup_count; k++) {
+        memcpy(&csize[k], map_take(buf, len, &pos, 8), 8);
+        const uint8_t *toc = map_take(buf, len, &pos, 32);
+        uint32_t plen;
+        memcpy(&plen, map_take(buf, len, &pos, 4), 4);
+        need(plen > 0 && plen < PLAT_PATH_MAX, "the .nup path length");
+        nup_paths[k] = malloc(plen + 1);
+        need(nup_paths[k] != NULL, "the .nup path");
+        memcpy(nup_paths[k], map_take(buf, len, &pos, plen), plen);
+        nup_paths[k][plen] = 0;
+        PlatFile *f = nup_files[k] = open_read(nup_paths[k]);
+        if (!f) rt_fatal("RomFS: the .nup file %s is missing: put it back where it was, or run the setup again",
+                         nup_paths[k]);
+        PlatFileId fid;
+        if (!plat_file_id(f, &fid) || fid.size != csize[k])
+            rt_fatal("RomFS: the .nup file %s has %llu bytes, the setup read %llu: it changed. Run the setup again",
+                     nup_paths[k], (unsigned long long)fid.size, (unsigned long long)csize[k]);
+        uint8_t sb[128];   // the superblock: "NUP\1", then the table of contents' SHA-256 at byte 24
+        if (read_at(f, sb, sizeof sb, 0) != (int64_t)sizeof sb || memcmp(sb, "NUP\1", 4) || memcmp(sb + 24, toc, 32))
+            rt_fatal("RomFS: the .nup file %s is not the one the setup read (its table of contents differs). Run the "
+                     "setup again", nup_paths[k]);
+    }
+    nup_rows = malloc(rows ? rows * sizeof *nup_rows : 1);
+    need(nup_rows != NULL, "the .nup rows");
+    memcpy(nup_rows, map_take(buf, len, &pos, (size_t)rows * sizeof *nup_rows), (size_t)rows * sizeof *nup_rows);
+    free(buf);
+    uint64_t zstd_rows = 0;
+    for (uint64_t i = 0; i < rows; i++) {
+        NupRow r = nup_rows[i];
+        need(r.container < nup_count && r.codec <= 1 && r.offset <= csize[r.container] &&
+             r.stored <= csize[r.container] - r.offset && (r.codec || r.stored == entry(i).size),
+             "the .nup map row; run the setup again");
+        zstd_rows += r.codec;
+    }
+    nup_mode = 1;
+    snprintf(image_file, sizeof image_file, "%s", nup_paths[0]);
+    rt_log("RomFS: reading %llu files from %u .nup files in place (%llu zstd)", (unsigned long long)file_count,
+           nup_count, (unsigned long long)zstd_rows);
+}
+
 static Identity identity_of(PlatFile *f) {
     PlatFileId i;
     need(plat_file_id(f, &i), "file information");
@@ -144,6 +253,28 @@ static void sha_range(PlatFile *f, uint64_t offset, uint64_t size, char hex[65],
     sha256_final(&h, d);
     free(buf);
     hex32(d, hex);
+}
+
+// Original row i's SHA-256 as the file's bytes hash, from the image, the loose folder or the .nup containers.
+static void sha_original(uint64_t i, char hex[65]) {
+    Entry e = entry(i);
+    if (nup_mode && nup_rows[i].codec) {
+        uint8_t *mem = nup_unpack(i), d[32];
+        Sha256 h;
+        sha256_init(&h);
+        sha256_update(&h, mem, (size_t)e.size);
+        sha256_final(&h, d);
+        free(mem);
+        hex32(d, hex);
+    } else if (nup_mode) {
+        sha_range(nup_files[nup_rows[i].container], nup_rows[i].offset, e.size, hex, 0);
+    } else if (*loose_dir) {
+        PlatFile *of = open_loose(i);
+        sha_range(of, 0, e.size, hex, 0);
+        plat_file_close(of);
+    } else {
+        sha_range(image, e.offset, e.size, hex, 0);
+    }
 }
 
 // ---- full image verification with a proof file
@@ -387,13 +518,7 @@ static int overlay_load(const char *dir, int optional) {
         Entry e = {0};
         if (known) {
             e = entry(i);
-            if (*loose_dir) {
-                PlatFile *of = open_loose(i);
-                sha_range(of, 0, e.size, hex, 0);
-                plat_file_close(of);
-            } else {
-                sha_range(image, e.offset, e.size, hex, 0);
-            }
+            sha_original(i, hex);
             if (strcmp(hex, orig)) BAD("RomFS overlay: the original of %s has SHA-256 %s, %s/manifest.tsv says %s",
                                        name, hex, dir, orig);
         } else {
@@ -480,11 +605,18 @@ static void heapdef_overlay(void) {
     Overlay *base = NULL;
     for (size_t k = 0; k < noverlay; k++)
         if (overlays[k].index == i) base = &overlays[k];
-    PlatFile *f = base ? open_read(base->path) : image ? image : open_loose(i);
-    uint64_t off = base || !image ? 0 : entry(i).offset, n = base ? base->size : entry(i).size;
-    void *in = n && n < (16u << 20) && f ? malloc((size_t)n) : NULL;
-    int ok = in && read_at(f, in, (uint32_t)n, off) == (int64_t)n;
-    if (f && f != image) plat_file_close(f);
+    uint64_t n = base ? base->size : entry(i).size, off = 0;
+    PlatFile *f = NULL;
+    uint8_t *mem = NULL;   // a zstd row of a .nup, unpacked
+    int own = 0;           // f was opened here; the image and the .nup containers are shared
+    if (base) f = open_read(base->path), own = 1;
+    else if (nup_mode && nup_rows[i].codec) mem = n && n < (16u << 20) ? nup_unpack(i) : NULL;
+    else if (nup_mode) f = nup_files[nup_rows[i].container], off = nup_rows[i].offset;
+    else if (image) f = image, off = entry(i).offset;
+    else f = open_loose(i), own = 1;
+    void *in = mem ? mem : n && n < (16u << 20) && f ? malloc((size_t)n) : NULL;
+    int ok = in && (mem || read_at(f, in, (uint32_t)n, off) == (int64_t)n);
+    if (f && own) plat_file_close(f);
     void *out = NULL;
     size_t out_n = 0;
     ok = ok && res_heapdef_build(in, (size_t)n, &out, &out_n);
@@ -862,7 +994,14 @@ static void init_once(void *param) {
 #else
     double t0 = now_s();
     load_index();
-    const char *ld = cfg_get("DKB_ROMFS_DIR");
+    const char *nup = cfg_get("DKB_ROMFS_NUP"), *ld = cfg_get("DKB_ROMFS_DIR");
+    if (nup && *nup) {
+        nup_init(nup);
+        overlay_init();
+        rt_log("RomFS ready: %llu files, %zu overlays, %zu added, %.2f s", (unsigned long long)file_count, noverlay,
+               nadded, now_s() - t0);
+        return;
+    }
     if (ld && *ld) {
         need(snprintf(loose_dir, sizeof loose_dir, "%s", ld) < (int)sizeof loose_dir, "romfs_dir path");
         snprintf(image_file, sizeof image_file, "%s", loose_dir);
@@ -933,6 +1072,8 @@ const char *romfs_entry(uint64_t i, uint64_t *offset, uint64_t *size) {
 
 const char *romfs_image_path(void) { return image_file; }
 
+int romfs_in_place(void) { return nup_mode || *loose_dir; }
+
 size_t romfs_overlay_count(void) { return noverlay; }
 
 const char *romfs_overlay(size_t k, const char **file, uint64_t *size, int *is_added) {
@@ -972,6 +1113,7 @@ uint32_t romfs_open(uint64_t *out, const char *path, int mode) {
     if (i == UINT64_MAX) return FS_R_PATH_NOT_FOUND;
     uint32_t ov = overlay_slot(i);
     PlatFile *f = NULL;
+    uint8_t *mem = NULL;
     if (ov) {
         const Overlay *o = &overlays[ov - 1];
         f = open_read(o->path);
@@ -981,6 +1123,8 @@ uint32_t romfs_open(uint64_t *out, const char *path, int mode) {
             rt_fatal("RomFS overlay %s is missing or changed since the start check (restart the game)", o->path);
     } else if (*loose_dir && i < file_count) {
         f = open_loose(i);
+    } else if (nup_mode && i < file_count && nup_rows[i].codec && entry(i).size) {
+        mem = nup_unpack(i);   // outside the lock: the file is read and unpacked
     }
     plat_mutex_lock(&lock);
     for (unsigned j = 1; j < NH; j++)
@@ -988,23 +1132,27 @@ uint32_t romfs_open(uint64_t *out, const char *path, int mode) {
             handles[j] = i + 1;
             handle_ovl[j] = ov;
             handle_file[j] = f;
+            handle_mem[j] = mem;
             *out = ROMFS_HANDLE_BASE + j;
             plat_mutex_unlock(&lock);
             return 0;
         }
     plat_mutex_unlock(&lock);
+    free(mem);
     rt_fatal("RomFS file handle table full (%d)", NH);
 }
 
 // The handle's index row (an added file's is empty: its bytes are all in its overlay), and where its bytes come from:
-// the overlay file, or the original's range of the image.
-static int handle_source(uint64_t h, PlatFile **f, uint64_t *base, uint64_t *size) {
+// the overlay file, or the original's range of the image or of a .nup container. A zstd file of a .nup has no file:
+// *mem is its unpacked bytes, NULL when it is empty.
+static int handle_source(uint64_t h, PlatFile **f, uint64_t *base, uint64_t *size, const uint8_t **mem) {
     if (!romfs_handle(h)) return 0;
     uint64_t j = h - ROMFS_HANDLE_BASE;
     plat_mutex_lock_shared(&lock);
     uint64_t i = handles[j];
     uint32_t ov = handle_ovl[j];
     PlatFile *of = handle_file[j];
+    *mem = handle_mem[j];
     plat_mutex_unlock_shared(&lock);
     if (!i) return 0;
     if (ov) {
@@ -1013,8 +1161,14 @@ static int handle_source(uint64_t h, PlatFile **f, uint64_t *base, uint64_t *siz
         *size = overlays[ov - 1].size;
     } else {
         Entry e = entry(i - 1);
-        *f = *loose_dir ? of : image;
-        *base = *loose_dir ? 0 : e.offset;
+        if (nup_mode) {
+            NupRow r = nup_rows[i - 1];
+            *f = r.codec ? NULL : nup_files[r.container];
+            *base = r.offset;
+        } else {
+            *f = *loose_dir ? of : image;
+            *base = *loose_dir ? 0 : e.offset;
+        }
         *size = e.size;
     }
     return 1;
@@ -1039,12 +1193,16 @@ static const char *read_name(uint64_t h, char *buf, size_t cap) {
 
 uint32_t romfs_read(uint64_t *out, uint64_t h, int64_t offset, void *buffer, uint64_t size) {
     PlatFile *f;
+    const uint8_t *mem;
     uint64_t base, fsize;
-    if (!out || offset < 0 || !handle_source(h, &f, &base, &fsize)) return FS_R_INVALID;
+    if (!out || offset < 0 || !handle_source(h, &f, &base, &fsize, &mem)) return FS_R_INVALID;
     if ((uint64_t)offset > fsize || (!buffer && size)) return FS_R_INVALID;
     uint64_t n = size < fsize - (uint64_t)offset ? size : fsize - (uint64_t)offset, done = 0;
     uint64_t t0 = kern_now_ns();
-    if (f == image && image_map) {
+    if (mem) {   // a zstd file of a .nup: the bytes were unpacked when the game opened it
+        memcpy(buffer, mem + offset, (size_t)n);
+        done = n;
+    } else if (f == image && image_map) {
         memcpy(buffer, image_map + base + (uint64_t)offset, (size_t)n);
         done = n;
     }
@@ -1066,25 +1224,30 @@ uint32_t romfs_read(uint64_t *out, uint64_t h, int64_t offset, void *buffer, uin
 
 uint32_t romfs_size(int64_t *out, uint64_t h) {
     PlatFile *f;
+    const uint8_t *mem;
     uint64_t base, size;
-    if (!out || !handle_source(h, &f, &base, &size)) return FS_R_INVALID;
+    if (!out || !handle_source(h, &f, &base, &size, &mem)) return FS_R_INVALID;
     *out = (int64_t)size;
     return 0;
 }
 
 void romfs_close(uint64_t h) {
     PlatFile *f;
+    const uint8_t *mem;
     uint64_t base, size;
-    if (!handle_source(h, &f, &base, &size))
+    if (!handle_source(h, &f, &base, &size, &mem))
         rt_fatal("RomFS: close of invalid file handle %#llx", (unsigned long long)h);
     uint64_t j = h - ROMFS_HANDLE_BASE;
     plat_mutex_lock(&lock);
     PlatFile *of = handle_file[j];   // an overlay's file, or the loose file
+    uint8_t *unpacked = handle_mem[j];
     handles[j] = 0;
     handle_ovl[j] = 0;
     handle_file[j] = NULL;
+    handle_mem[j] = NULL;
     plat_mutex_unlock(&lock);
     if (of) plat_file_close(of);
+    free(unpacked);
 }
 
 uint32_t romfs_entry_type(int *out, const char *path) {

@@ -288,3 +288,12 @@ site fontk main 5818c8 b9400769 b9400769 531f7929
 set dkbnative DKB_NATIVE_AA 0
 site dkbnative main 325bb0 b94012c8 52800048  # ldr w8, [x22, #0x10] -> mov w8, #2
 site dkbnative main 325d10 b9401289 52800049  # ldr w9, [x20, #0x10] -> mov w9, #2
+
+# The game's zstd stream through the host's libzstd (runtime/ov_zstd.c, dkb_continue), as in patches-dkb100.txt: the
+# stream object at main+38c734 calls ZSTD_decompressContinue (its copy at main+38caa0) and ZSTD_decompressBegin_usingDDict
+# (main+1677430); the DCtx layout is 1.0.0's (`expected` +0x7068, stage +0x70a4). Ported with tools/port_patches.py
+# (strict matches). The BLs assume the patch page at main+0x2810000 (recomp/layout.py).
+set zstd     DKB_ZSTD_NATIVE    0
+site zstd   main 38c7bc 940000b9 94920ebd   # bl ZSTD_decompressContinue -> page+0x2b0  [1.0.0 3ce44c]
+site zstd   main 38c84c 94000095 94920e99   # bl ZSTD_decompressContinue -> page+0x2b0  [1.0.0 3ce4dc]
+site zstd   main 38ca78 944baa6e 94920e12   # bl ZSTD_decompressBegin_usingDDict -> page+0x2c0  [1.0.0 3ce708]

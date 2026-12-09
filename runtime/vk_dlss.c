@@ -75,6 +75,24 @@ typedef NgxResult (*PfnRelease)(NgxHandle *);
 typedef NgxResult (*PfnShutdown)(VkDevice, unsigned *left);
 typedef NgxResult (*PfnDestroy)(NgxParam *);
 
+// NVSDK_NGX_FeatureCommonInfo with no extra paths, for its logging sink alone (DKB_DLSS_LOG, below).
+typedef void (*PfnNgxLog)(const char *message, int level, int feature);
+typedef struct {
+    const wchar_t *const *paths;
+    unsigned n_paths;
+    void *internal;
+    PfnNgxLog log;
+    int min_level;   // NVSDK_NGX_LOGGING_LEVEL_OFF 0, ON 1, VERBOSE 2
+    uint8_t no_other_sinks;
+} NgxCommonInfo;
+
+static void ngx_log(const char *message, int level, int feature) {
+    (void)level, (void)feature;
+    size_t n = strlen(message);
+    while (n && (unsigned char)message[n - 1] < ' ') n--;   // NGX ends its lines with a newline
+    rt_log("ngx: %.*s", (int)n, message);
+}
+
 static HMODULE dll;
 static PfnInit ngx_init;
 static PfnParams ngx_caps, ngx_alloc;
@@ -98,6 +116,7 @@ static int state = STATE_INIT;   // 0 not tried, 1 ready, -1 failed (the game's 
 static struct {
     NgxHandle *h;
     uint32_t w, h_, ow, oh;
+    uint32_t cw, ch;   // its creation size: the largest input it takes (feature())
     int q;        // the quality mode it was made in (quality())
     int preset;   // the preset it was made with (preset_for)
     VkImage mv, depth;
@@ -278,8 +297,12 @@ static int init(void) {
     *cut = 0;
     // 231313132: the application id of NVIDIA's DLSS samples, for applications without their own. The data path is
     // where NGX looks for nvngx_dlss.dll first and writes its logs.
+    // DKB_DLSS_LOG (1 on, 2 verbose): NGX's own log lines into dkb.log as "ngx: ...", where a failure such as
+    // 0xbad00005 (an invalid parameter) names the parameter.
+    int log_level = rt_knob("DLSS_LOG", "0");
+    NgxCommonInfo info = {NULL, 0, NULL, ngx_log, log_level, 0};
     NgxResult r = ngx_init(231313132ull, dir, c->instance, c->phys, c->device, vkGetInstanceProcAddr,
-                           vkGetDeviceProcAddr, NGX_VERSION_API, NULL);
+                           vkGetDeviceProcAddr, NGX_VERSION_API, log_level > 0 ? &info : NULL);
     char why[96];
     if (NGX_FAILED(r)) {
         snprintf(why, sizeof why, "NGX initialisation failed (%#x)", r);
@@ -633,10 +656,12 @@ void vk_dlss_image_gone(VkImage image) {
 }
 
 #ifdef _WIN32
-// The mode follows the scale: 1.5x quality, 1.7x balanced, 2x performance, 3x ultra performance, 1x DLAA.
-static int quality(uint32_t w, uint32_t ow) {
+// The mode follows the scale: 1.5x quality, 1.7x balanced, 2x performance, 1x DLAA, and ultra performance below half
+// the output (feature(): no other mode takes such an input).
+static int quality(uint32_t w, uint32_t h, uint32_t ow, uint32_t oh) {
     float s = (float)ow / (float)w;
-    return s < 1.1f ? Q_DLAA : s < 1.6f ? Q_MAX_QUALITY : s < 1.85f ? Q_BALANCED : s < 2.5f ? Q_MAX_PERF : Q_ULTRA_PERF;
+    if (w * 2 < ow || h * 2 < oh) return Q_ULTRA_PERF;
+    return s < 1.1f ? Q_DLAA : s < 1.6f ? Q_MAX_QUALITY : s < 1.85f ? Q_BALANCED : Q_MAX_PERF;
 }
 
 // The model a feature in mode q is made with. DKB_DLSS_PRESET (dlss_preset, live): auto (the default) takes DLSS 4's
@@ -678,10 +703,17 @@ static void create_params(uint32_t w, uint32_t h, uint32_t ow, uint32_t oh, int 
 // is made for (w x h). The modes share one preset except Ultra Performance (L, preset_for), so an input scale that
 // crosses into or out of Ultra Performance makes a new feature too, as does a change of dlss_preset; between the other
 // modes only the mode's name in the log differs.
+// NGX's dynamic resolution has limits per mode (its own log, DKB_DLSS_LOG): DLAA to Performance take a subrect from half
+// the creation size up to it ("RenderSubrect (1310x737) outside of Min (1440x810) and Max (2880x1620)" for Quality),
+// and Ultra Performance takes only its creation size ("Dynamic scaling unsupported"). An input below half the output
+// (3.2.0's dlss_mode = auto draws the scene at 1/2.25 of it, ultra_performance at 1/3) therefore gets an Ultra
+// Performance feature made for exactly that input, and a new one when that input's size changes; before, such an
+// input failed DLSS's evaluation (0xbad00005) and the game's upscaler ran for the rest of the run.
 // 1 ready; 0 nothing recorded by NGX; -1 NGX failed after it may have recorded into cb.
 static int feature(VkCommandBuffer cb, uint64_t fence, uint32_t w, uint32_t h, uint32_t ow, uint32_t oh, int hdr) {
-    int q = quality(w, ow), preset = preset_for(q);
-    if (F.h && F.ow == ow && F.oh == oh && F.preset == preset && F.hdr == hdr) return 1;
+    int q = quality(w, h, ow, oh), preset = preset_for(q);
+    uint32_t cw = q == Q_ULTRA_PERF ? w : ow, ch = q == Q_ULTRA_PERF ? h : oh;   // the largest input it takes
+    if (F.h && F.ow == ow && F.oh == oh && F.cw == cw && F.ch == ch && F.preset == preset && F.hdr == hdr) return 1;
     reap();
     if (F.h) {
         int i = 0;
@@ -691,7 +723,7 @@ static int feature(VkCommandBuffer cb, uint64_t fence, uint32_t w, uint32_t h, u
         F.h = NULL;
         drop_inputs();
     }
-    create_params(ow, oh, ow, oh, q, hdr);
+    create_params(cw, ch, ow, oh, q, hdr);
     if (!inputs_images(cb, ow, oh)) return fail("its zero motion-vector and depth images could not be made");
     rec_drain();   // NGX records into cb on this thread: everything queued for the recorder first
     uint64_t ph = perf_ph_begin_cpu();   // DKB_TRACE=perf: a part of the replay (perf.c ph_frame)
@@ -705,10 +737,10 @@ static int feature(VkCommandBuffer cb, uint64_t fence, uint32_t w, uint32_t h, u
         fail(why);
         return -1;
     }
-    F.w = ow, F.h_ = oh, F.ow = ow, F.oh = oh, F.q = q, F.preset = preset, F.hdr = hdr, F.fresh = 1;
+    F.w = ow, F.h_ = oh, F.cw = cw, F.ch = ch, F.ow = ow, F.oh = oh, F.q = q, F.preset = preset, F.hdr = hdr, F.fresh = 1;
     static const char *const names[] = {"Performance", "Balanced", "Quality", "Ultra Performance", "Ultra Quality", "DLAA"};
     rt_log("dlss: %s%s %ux%u -> %ux%u, preset %c (made for inputs up to %ux%u)", hdr ? "HDR " : "", names[q], w, h, ow,
-           oh, 'A' + preset - 1, ow, oh);
+           oh, 'A' + preset - 1, cw, ch);
     return 1;
 }
 

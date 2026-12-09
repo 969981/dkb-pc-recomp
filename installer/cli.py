@@ -137,7 +137,8 @@ def main(argv=None):
     ap.add_argument('--romfs', type=Path, help='Bananza loose RomFS folder or packed romfs.bin/index.json folder')
     ap.add_argument('--romfs-in-place', action='store_true',
                     help='Bananza: the game reads the --romfs folder where it is instead of a 9 GB packed copy in the '
-                         'install; the folder must stay there (romfs_dir in dkb.ini)')
+                         'install; the folder must stay there (romfs_dir in dkb.ini). With --nup the game reads the files out '
+                         'of the .nup files, which must stay there (romfs_nup in dkb.ini; not for .nx)')
     ap.add_argument('--source', type=Path,
                     help='Bananza: a .nup file or a folder containing exefs/ and romfs/. With a file, '
                          'add --nup for each separately dumped update or add-on')

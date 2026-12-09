@@ -1,0 +1,43 @@
+#version 450
+// Fast approximate anti-aliasing in one pass (runtime/vk_smaa.c, DKB_SMAA = fxaa): the edge direction from the luma of
+// the four diagonal neighbours, then two or four bilinear taps along it. A pixel whose 3x3 cross has little luma contrast
+// is copied. Cheaper than SMAA low (one pass, no lookup textures) and softer on fine detail.
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D colorTex;
+layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D dst;
+
+layout(push_constant) uniform Params {
+    vec4 metrics;   // 1/width, 1/height, width, height
+};
+
+const float EDGE_MIN = 1.0 / 32.0;    // contrast below this (absolute) is not an edge
+const float EDGE_REL = 1.0 / 8.0;     // nor below this fraction of the brightest luma around
+const float REDUCE_MUL = 1.0 / 8.0;
+const float REDUCE_MIN = 1.0 / 128.0;
+const float SPAN_MAX = 8.0;           // the longest step along the edge, in pixels
+
+float luma(vec3 c) { return dot(c, vec3(0.299, 0.587, 0.114)); }
+vec4 tap(vec2 uv) { return textureLod(colorTex, uv, 0.0); }
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    if (p.x >= int(metrics.z) || p.y >= int(metrics.w)) return;
+    vec2 rcp = metrics.xy, uv = (vec2(p) + 0.5) * rcp;
+    vec4 m = tap(uv);
+    float lm = luma(m.rgb);
+    float nw = luma(tap(uv + vec2(-1, -1) * rcp).rgb), ne = luma(tap(uv + vec2(1, -1) * rcp).rgb);
+    float sw = luma(tap(uv + vec2(-1, 1) * rcp).rgb), se = luma(tap(uv + vec2(1, 1) * rcp).rgb);
+    float lo = min(lm, min(min(nw, ne), min(sw, se))), hi = max(lm, max(max(nw, ne), max(sw, se)));
+    if (hi - lo < max(EDGE_MIN, hi * EDGE_REL)) {
+        imageStore(dst, p, m);
+        return;
+    }
+    vec2 dir = vec2(-((nw + ne) - (sw + se)), (nw + sw) - (ne + se));
+    float reduce = max((nw + ne + sw + se) * 0.25 * REDUCE_MUL, REDUCE_MIN);
+    dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + reduce), -SPAN_MAX, SPAN_MAX) * rcp;
+    vec3 a = 0.5 * (tap(uv + dir * (1.0 / 3.0 - 0.5)).rgb + tap(uv + dir * (2.0 / 3.0 - 0.5)).rgb);
+    vec3 b = 0.5 * a + 0.25 * (tap(uv - dir * 0.5).rgb + tap(uv + dir * 0.5).rgb);
+    float lb = luma(b);
+    imageStore(dst, p, vec4(lb < lo || lb > hi ? a : b, m.a));
+}

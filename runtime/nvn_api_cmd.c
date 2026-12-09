@@ -27,6 +27,7 @@
 
 #define CMD_MAGIC MAGIC('C', 'M', 'D', 'B')
 #define COPY_MAGIC 0x59504f43444d43ull     // "CMDCOPY": prefix of a live recording copy
+#define CLONE_MAGIC 0x454e4f4c434d43ull    // "CMCLONE": prefix of an async-replay clone (not a live guest handle)
 #define REC_MAGIC 0x4345524d444d43ull      // "CMDMREC": prefix of a live recording buffer
 #define OP_RESERVE 24                       // room always kept at the end of the recording buffer
 #define MIN_COMMAND_SIZE 512                // NVN_DEVICE_INFO_COMMAND_BUFFER_MIN_COMMAND_SIZE (nvn_api_core.c devinfo)
@@ -129,6 +130,14 @@ _Static_assert(OP_COUNT_ <= 64, "recording scan bitmask fits in uint64_t");
 #define COPY_CALLS 1u     // copy_prefix.flags (see "recording copies" below)
 #define COPY_WAITS 2u
 #define COPY_CALLEES 4u   // copy's OP_CALL targets are stored in ncallees / u.callee_inl / u.callees
+#define COPY_SCAN_SHIFT 3u
+#define COPY_SCAN_RT       (NVN_SCAN_RT << COPY_SCAN_SHIFT)
+#define COPY_SCAN_DS       (NVN_SCAN_DS << COPY_SCAN_SHIFT)
+#define COPY_SCAN_DRAW     (NVN_SCAN_DRAW << COPY_SCAN_SHIFT)
+#define COPY_SCAN_CS_BIND  (NVN_SCAN_CS_BIND << COPY_SCAN_SHIFT)
+#define COPY_SCAN_DISPATCH (NVN_SCAN_DISPATCH << COPY_SCAN_SHIFT)
+#define COPY_SCAN_ALL      (NVN_SCAN_ALL << COPY_SCAN_SHIFT)
+_Static_assert((COPY_CALLEES & COPY_SCAN_ALL) == 0 && COPY_SCAN_ALL <= 0xffffu, "scan bits fit in copy_prefix.flags");
 static inline copy_prefix *const *copy_callees(const copy_prefix *pf) {
     return pf->ncallees <= 4 ? pf->u.callee_inl : pf->u.callees;
 }
@@ -230,12 +239,16 @@ static void hw_fix(cmd_t *o, size_t bytes) {
     o->last_rec = bytes;
 }
 
+static void rec_track_set_scan(cmd_t *o, uint32_t bits);
+
 // A zeroed payload of one record.
 static void *rec(cmd_t *o, uint32_t op, size_t payload) {
     uint32_t sz = (uint32_t)((8 + payload + 7) & ~(size_t)7);
     uint8_t *p = cmd_alloc(o, sz);
     put_hdr(p, op, sz);
     memset(p + 8, 0, sz - 8);
+    if (op == OP_SET_RT) rec_track_set_scan(o, COPY_SCAN_RT);
+    else if (op == OP_SET_TEX_POOL) rec_track_set_scan(o, COPY_SCAN_CS_BIND);
     return p + 8;
 }
 #define REC(o, OP, T) ((T *)rec((o), (OP), sizeof(T)))
@@ -577,6 +590,55 @@ static inline rec_track *rec_track_of(const cmd_t *o) {
     if (!cmd_track_fast() || !o->recording || !rec_owned(o)) return NULL;
     rec_track *tr = ((const copy_prefix *)o->seg - 1)->u.track;
     return (tr && tr->valid) ? tr : NULL;
+}
+
+static void rec_track_set_scan(cmd_t *o, uint32_t bits) {
+    rec_track *tr = rec_track_of(o);
+    if (tr) tr->flags |= (uint16_t)bits;
+}
+
+static inline uint32_t op_scan_bits(op_hdr h, const void *a) {
+    switch (h.op) {
+    case OP_SET_RT:
+        return COPY_SCAN_RT;
+    case OP_SET_TEX_POOL:
+        return COPY_SCAN_CS_BIND;
+    case OP_BIND_STATE:
+        return h.size >= sizeof h + sizeof(p_bind_state) && ((const p_bind_state *)a)->kind == 5 ? COPY_SCAN_DS : 0;
+    case OP_BIND_PROGRAM:
+        return h.size >= sizeof h + sizeof(p_bind_program) &&
+                       (((const p_bind_program *)a)->stages & NVN_SHADER_STAGE_COMPUTE_BIT)
+                   ? COPY_SCAN_CS_BIND
+                   : 0;
+    case OP_BIND_TEX:
+        if (h.size >= sizeof h + sizeof(p_bind_handles) - sizeof(uint64_t) * 32) {
+            const p_bind_handles *b = a;
+            if (b->stage == NVN_SHADER_STAGE_COMPUTE && b->first <= 0 && b->first + b->n > 0 && b->n <= 32)
+                return COPY_SCAN_CS_BIND;
+        }
+        return 0;
+    case OP_BIND_IMG:
+        if (h.size >= sizeof h + sizeof(p_bind_handles) - sizeof(uint64_t) * 32) {
+            const p_bind_handles *b = a;
+            if (b->stage == NVN_SHADER_STAGE_COMPUTE && b->first <= 1 && b->first + b->n > 1 && b->n <= 32)
+                return COPY_SCAN_CS_BIND;
+        }
+        return 0;
+    case OP_DRAW:
+        return h.size >= sizeof h + sizeof(p_draw) && ((const p_draw *)a)->count > 0 ? COPY_SCAN_DRAW : 0;
+    case OP_DRAW_IDX:
+        return h.size >= sizeof h + sizeof(p_draw_idx) && ((const p_draw_idx *)a)->count > 0 ? COPY_SCAN_DRAW : 0;
+    case OP_DRAW_IDX_IND:
+        return COPY_SCAN_DRAW;
+    case OP_DISPATCH:
+        if (h.size >= sizeof h + sizeof(p_dispatch)) {
+            const p_dispatch *dp = a;
+            if ((int64_t)dp->x * dp->y >= 16 && dp->z == 1) return COPY_SCAN_DISPATCH;
+        }
+        return 0;
+    default:
+        return 0;
+    }
 }
 
 // A range equal to one already noted adds nothing to the merged list unless it carries a flag that one lacks. Equal to
@@ -1131,6 +1193,16 @@ uint64_t nvn_handle_bytes(uint64_t handle) {
     return n;
 }
 
+uint32_t nvn_handle_scan_flags(uint64_t handle) {
+    if (!handle) return 0;
+    const copy_prefix *pf = (const copy_prefix *)(uintptr_t)handle - 1;
+    // A release on the game thread clears magic while the replay thread asks: either value gives a safe answer (the
+    // flags, or all of them), so one atomic load is enough
+    const uint64_t magic = __atomic_load_n(&pf->magic, __ATOMIC_RELAXED);
+    if (magic != COPY_MAGIC && magic != CLONE_MAGIC) return NVN_SCAN_ALL;
+    return (__atomic_load_n(&pf->flags, __ATOMIC_RELAXED) & COPY_SCAN_ALL) >> COPY_SCAN_SHIFT;
+}
+
 // Marks a live copy used by submission now; its size from OP_BEGIN to OP_END inclusive.
 static uint64_t copy_touch(uint64_t handle, uint64_t now, const char *what) {
     copy_prefix *pf;
@@ -1191,6 +1263,7 @@ static __attribute__((noinline)) uint8_t *take_recording_slow(cmd_t *o, int on) 
     const copy_prefix *last_cp = NULL;
     nvn_range seen[1 << UBO_SEEN_BITS];
     int calls = 0, deferred = 0, depth = 0, waits = 0;
+    uint32_t scan = 0;
     for (size_t at = 0;;) {   // the records stay checked: a corrupt one stops here, not in the replay
         op_hdr h;
         memcpy(&h, p + at, sizeof h);
@@ -1203,6 +1276,7 @@ static __attribute__((noinline)) uint8_t *take_recording_slow(cmd_t *o, int on) 
             const copy_prefix *cp = (const copy_prefix *)(uintptr_t)t - 1;
             int d = cp->depth + 1;
             calls = 1, depth = d > depth ? d : depth, waits |= (cp->flags & COPY_WAITS) != 0;
+            scan |= cp->flags & COPY_SCAN_ALL;
             if (ubo_ok && cp != last_cp) {
                 last_cp = cp;
                 const nvn_range_list *cl = cp->ubo;
@@ -1215,9 +1289,10 @@ static __attribute__((noinline)) uint8_t *take_recording_slow(cmd_t *o, int on) 
         } else if (h.op == OP_PUSH_CONST && h.size >= 8 + offsetof(p_push_const, w))
             deferred |= ((const p_push_const *)(const void *)(p + at + 8))->src != 0;
         else if ((h.op == OP_BIND_TEX || h.op == OP_BIND_IMG || h.op == OP_BIND_SAMP) &&
-                 h.size >= 8 + sizeof(p_bind_handles) - sizeof(uint64_t) * 32)
+                 h.size >= 8 + sizeof(p_bind_handles) - sizeof(uint64_t) * 32) {
             deferred |= ((const p_bind_handles *)(const void *)(p + at + 8))->src != 0;
-        else if (ubo_ok && h.op == OP_BIND_UBO) {
+            scan |= op_scan_bits(h, p + at + sizeof h);
+        } else if (ubo_ok && h.op == OP_BIND_UBO) {
             if (h.size < sizeof h + sizeof(p_bind_buf))
                 rt_fatal("nvn: short uniform binding at %p (size %u)", (const void *)(p + at), h.size);
             p_bind_buf b;
@@ -1228,6 +1303,8 @@ static __attribute__((noinline)) uint8_t *take_recording_slow(cmd_t *o, int on) 
                 ubo_buf_add((nvn_range){(b.addr & ~(uint64_t)(UBO_ALIGN - 1)) | f, b.addr + sz},
                             seen, &seen_on, &tl_ubo_buf, &nubo, &tl_ubo_cap);
             }
+        } else {
+            scan |= op_scan_bits(h, p + at + sizeof h);
         }
         at += h.size;
         if (h.op == OP_END) {
@@ -1255,7 +1332,7 @@ static __attribute__((noinline)) uint8_t *take_recording_slow(cmd_t *o, int on) 
     uint64_t block = pf->block;
     // With DKB_CALL_REF the deferred records are known from here on (inline_recording needs it before any submit).
     *pf = (copy_prefix){COPY_MAGIC, n, 0, 0, call_ref() ? (uint64_t)(deferred ? 2 : 1) : 0, block, 0,
-                        (uint16_t)((calls ? COPY_CALLS : 0) | (waits ? COPY_WAITS : 0)), (uint16_t)depth, NULL, NULL,
+                        (uint16_t)((calls ? COPY_CALLS : 0) | (waits ? COPY_WAITS : 0) | scan), (uint16_t)depth, NULL, NULL,
                         0, 0, {NULL}, {{0}}};
     if (ubo_ok) ubo_list_set(pf, tl_ubo_buf, nubo);
     return (uint8_t *)(pf + 1);
@@ -1291,7 +1368,7 @@ static uint8_t *take_recording(cmd_t *o) {
         uint64_t block = pf->block;
         uint32_t nc = tr->ncallees;
         *pf = (copy_prefix){COPY_MAGIC, n, 0, 0, call_ref() ? (uint64_t)(tr->deferred ? 2 : 1) : 0, block, 0,
-                            (uint16_t)((tr->flags & (COPY_CALLS | COPY_WAITS)) | COPY_CALLEES), tr->depth, NULL, NULL,
+                            (uint16_t)((tr->flags & (COPY_CALLS | COPY_WAITS | COPY_SCAN_ALL)) | COPY_CALLEES), tr->depth, NULL, NULL,
                             nc, 0, {NULL}, {{0}}};
         if (nc <= 4) {
             if (nc) memcpy(pf->u.callee_inl, tr->callees, nc * sizeof *pf->u.callee_inl);
@@ -1318,6 +1395,7 @@ static uint8_t *take_recording(cmd_t *o) {
     nvn_range *ubo_buf = tl_ubo_buf;
     size_t ubo_cap = tl_ubo_cap;
     int calls = 0, deferred = 0, depth = 0, waits = 0;
+    uint32_t scan = 0;
     if (__builtin_expect(n < 8, 0))
         rt_fatal("nvn: corrupt recording at %p (empty)", (const void *)p);
     op_hdr first_h;
@@ -1326,7 +1404,9 @@ static uint8_t *take_recording(cmd_t *o) {
         rt_fatal("nvn: corrupt recording at %p (op %u size %u)", (const void *)p, first_h.op, first_h.size);
     uint64_t scan_mask = (1ull << OP_END) | (1ull << OP_CALL) | (1ull << OP_WAIT_SYNC) | (1ull << OP_PUSH_CONST) |
                          (1ull << OP_BIND_TEX) | (1ull << OP_BIND_IMG) | (1ull << OP_BIND_SAMP) |
-                         (ubo_ok ? (1ull << OP_BIND_UBO) : 0ull);
+                         (1ull << OP_SET_RT) | (1ull << OP_SET_TEX_POOL) | (1ull << OP_BIND_STATE) |
+                         (1ull << OP_BIND_PROGRAM) | (1ull << OP_DRAW) | (1ull << OP_DRAW_IDX) |
+                         (1ull << OP_DRAW_IDX_IND) | (1ull << OP_DISPATCH) | (ubo_ok ? (1ull << OP_BIND_UBO) : 0ull);
     for (size_t at = first_h.size;;) {
         if (__builtin_expect(at + 8 > n, 0))
             rt_fatal("nvn: corrupt recording at %p (truncated at %zu of %zu)", (const void *)(p + at), at, n);
@@ -1359,6 +1439,7 @@ static uint8_t *take_recording(cmd_t *o) {
                     const copy_prefix *cp = (const copy_prefix *)(uintptr_t)t - 1;
                     int d = cp->depth + 1;
                     calls = 1, depth = d > depth ? d : depth, waits |= (cp->flags & COPY_WAITS) != 0;
+                    scan |= cp->flags & COPY_SCAN_ALL;
                     if (cp->deferred != 1) def_ok = 0;
                     if (ubo_ok && cp != last_cp) {
                         last_cp = cp;
@@ -1400,6 +1481,17 @@ static uint8_t *take_recording(cmd_t *o) {
                     if (at <= UINT32_MAX) def_offs_push((uint32_t)at, &ndef);
                     else def_ok = 0;
                 }
+                scan |= op_scan_bits(h, p + at + sizeof h);
+                break;
+            case OP_SET_RT:
+            case OP_SET_TEX_POOL:
+            case OP_BIND_STATE:
+            case OP_BIND_PROGRAM:
+            case OP_DRAW:
+            case OP_DRAW_IDX:
+            case OP_DRAW_IDX_IND:
+            case OP_DISPATCH:
+                scan |= op_scan_bits(h, p + at + sizeof h);
                 break;
             case OP_WAIT_SYNC:
                 waits = 1;
@@ -1442,7 +1534,7 @@ scan_done:
         memcpy(dl->offs, tl_def_offs, (size_t)ndef * sizeof *dl->offs);
     }
     *pf = (copy_prefix){COPY_MAGIC, n, 0, 0, cref ? (uint64_t)(deferred ? 2 : 1) : 0, block, 0,
-                        (uint16_t)((calls ? COPY_CALLS : 0) | (waits ? COPY_WAITS : 0)), (uint16_t)depth, NULL, dl,
+                        (uint16_t)((calls ? COPY_CALLS : 0) | (waits ? COPY_WAITS : 0) | scan), (uint16_t)depth, NULL, dl,
                         0, 0, {NULL}, {{0}}};
     if (ubo_ok) ubo_list_set_fast(pf, ubo_buf, nubo, single_callee);
     return (uint8_t *)(pf + 1);
@@ -1824,7 +1916,7 @@ static void inline_recording(cmd_t *o, uint64_t handle, const char *what) {
             o->last_rec = 0;
             rec_track *tr = rec_track_of(o);
             if (tr) {
-                tr->flags |= (uint16_t)(COPY_CALLS | (pf->flags & COPY_WAITS));
+                tr->flags |= (uint16_t)(COPY_CALLS | (pf->flags & (COPY_WAITS | COPY_SCAN_ALL)));
                 uint16_t d = (uint16_t)(pf->depth + 1);
                 if (d > tr->depth) tr->depth = d;
                 track_callee_add(tr, pf);
@@ -1863,7 +1955,7 @@ static void inline_recording(cmd_t *o, uint64_t handle, const char *what) {
                 }
             }
             if (tr) {
-                tr->flags |= (uint16_t)(pf->flags & COPY_WAITS);
+                tr->flags |= (uint16_t)(pf->flags & (COPY_WAITS | COPY_SCAN_ALL));
                 if (pf->deferred == 2) tr->deferred = 1;
                 else if (pf->deferred == 0) tr->valid = 0;
                 if (tr->valid) track_compose_ubo(tr, pf);
@@ -1884,7 +1976,7 @@ static void inline_recording(cmd_t *o, uint64_t handle, const char *what) {
     rec_track *tr = rec_track_of(o);
     if (tr) {
         const copy_prefix *pf = (const copy_prefix *)(uintptr_t)handle - 1;
-        tr->flags |= (uint16_t)(pf->flags & COPY_WAITS);
+        tr->flags |= (uint16_t)(pf->flags & (COPY_WAITS | COPY_SCAN_ALL));
         track_compose_ubo(tr, pf);
     }
     o->cur += body;
@@ -1947,7 +2039,7 @@ static void call_commands_fast(cmd_t *o, const uint64_t *h, int n, const char *w
                 o->hw_used += (size_t)bytes - 16;
                 o->last_rec = 0;
                 if (tr) {
-                    tr->flags |= (uint16_t)(COPY_CALLS | (pf->flags & COPY_WAITS));
+                    tr->flags |= (uint16_t)(COPY_CALLS | (pf->flags & (COPY_WAITS | COPY_SCAN_ALL)));
                     uint16_t d = (uint16_t)(pf->depth + 1);
                     if (d > tr->depth) tr->depth = d;
                     track_callee_add(tr, pf);
@@ -1976,7 +2068,7 @@ static void call_commands_fast(cmd_t *o, const uint64_t *h, int n, const char *w
                         }
                     }
                     if (tr) {
-                        tr->flags |= (uint16_t)(pf->flags & COPY_WAITS);
+                        tr->flags |= (uint16_t)(pf->flags & (COPY_WAITS | COPY_SCAN_ALL));
                         if (pf->deferred == 2) tr->deferred = 1;
                         else if (pf->deferred == 0) tr->valid = 0, tr = NULL;
                         if (tr) track_compose_ubo(tr, pf);
@@ -2036,7 +2128,7 @@ static void call_commands_sharded(cmd_t *o, const uint64_t *h, int n, const char
             o->hw_used += (size_t)bytes - 16;
             o->last_rec = 0;
             if (tr) {
-                tr->flags |= (uint16_t)(COPY_CALLS | (pf->flags & COPY_WAITS));
+                tr->flags |= (uint16_t)(COPY_CALLS | (pf->flags & (COPY_WAITS | COPY_SCAN_ALL)));
                 uint16_t d = (uint16_t)(pf->depth + 1);
                 if (d > tr->depth) tr->depth = d;
                 track_callee_add(tr, pf);
@@ -2065,7 +2157,7 @@ static void call_commands_sharded(cmd_t *o, const uint64_t *h, int n, const char
                     }
                 }
                 if (tr) {
-                    tr->flags |= (uint16_t)(pf->flags & COPY_WAITS);
+                    tr->flags |= (uint16_t)(pf->flags & (COPY_WAITS | COPY_SCAN_ALL));
                     if (pf->deferred == 2) tr->deferred = 1;
                     else if (pf->deferred == 0) tr->valid = 0, tr = NULL;
                     if (tr) track_compose_ubo(tr, pf);
@@ -2159,7 +2251,8 @@ NVN_API(nvnCommandBufferSetRenderTargets) {
         rt_log("nvn: SetRenderTargets with %d colour targets", n);
         n = n < 0 ? 0 : 8;
     }
-    p_set_rt *r = REC(cmd_of(c), OP_SET_RT, p_set_rt);
+    cmd_t *o = cmd_of(c);
+    p_set_rt *r = REC(o, OP_SET_RT, p_set_rt);
     r->n = n;
     for (int i = 0; i < n; i++) {
         r->color[i] = ct ? tex_pin(ct[i]) : NULL;
@@ -2253,14 +2346,19 @@ NVN_API(nvnCommandBufferSetRenderEnableConditional) {
 }
 // void nvnCommandBufferBindProgram(NVNcommandBuffer *cmd, const NVNprogram *program, int stages)
 NVN_API(nvnCommandBufferBindProgram) {
-    *REC(cmd_of(c), OP_BIND_PROGRAM, p_bind_program) = (p_bind_program){arg_p(c, 1), (int)arg_x(c, 2)};
+    cmd_t *o = cmd_of(c);
+    int stages = (int)arg_x(c, 2);
+    *REC(o, OP_BIND_PROGRAM, p_bind_program) = (p_bind_program){arg_p(c, 1), stages};
+    if (stages & NVN_SHADER_STAGE_COMPUTE_BIT) rec_track_set_scan(o, COPY_SCAN_CS_BIND);
 }
 // void nvnCommandBufferBind{Blend,Color,ChannelMask,Multisample,Polygon,DepthStencil}State(NVNcommandBuffer *cmd,
 // const NVN*State *state): the state object's bytes are copied (p_bind_state.kind order)
 static void bind_state(const Cpu *c, int kind, size_t n) {
-    p_bind_state *r = REC(cmd_of(c), OP_BIND_STATE, p_bind_state);
+    cmd_t *o = cmd_of(c);
+    p_bind_state *r = REC(o, OP_BIND_STATE, p_bind_state);
     r->kind = kind;
     memcpy(r->bytes, arg_p(c, 1), n);
+    if (kind == 5) rec_track_set_scan(o, COPY_SCAN_DS);
 }
 NVN_API(nvnCommandBufferBindBlendState) { bind_state(c, 0, sizeof(blend_st)); }
 NVN_API(nvnCommandBufferBindColorState) { bind_state(c, 1, sizeof(color_st)); }
@@ -2399,6 +2497,9 @@ static void bind_handles(cmd_t *o, uint32_t op, int st, int first, int n, const 
         rec_track *tr = rec_track_of(o);
         if (tr) tr->deferred = 1;
     }
+    if (st == NVN_SHADER_STAGE_COMPUTE &&
+        ((op == OP_BIND_TEX && first <= 0 && first + n > 0) || (op == OP_BIND_IMG && first <= 1 && first + n > 1)))
+        rec_track_set_scan(o, COPY_SCAN_CS_BIND);
     hw_fix(o, hw_bytes ? hw_bytes : 16 + 4 * (size_t)n);   // macro 7 + method 0x1a2c + CB_POS + one word per binding
 }
 static void bind_handle_array(const Cpu *c, uint32_t op, int deferred, int wide) {   // (cmd, stage, first, n, handles)
@@ -2458,46 +2559,63 @@ NVN_API(nvnCommandBufferSetPolygonOffsetClamp) {
 }
 // void nvnCommandBufferDrawArrays(NVNcommandBuffer *cmd, NVNdrawPrimitive prim, int first, int count)
 NVN_API(nvnCommandBufferDrawArrays) {
-    *REC(cmd_of(c), OP_DRAW, p_draw) = (p_draw){(int)arg_x(c, 1), (int)arg_x(c, 2), (int)arg_x(c, 3), 0, 1};
+    cmd_t *o = cmd_of(c);
+    int cnt = (int)arg_x(c, 3);
+    *REC(o, OP_DRAW, p_draw) = (p_draw){(int)arg_x(c, 1), (int)arg_x(c, 2), cnt, 0, 1};
+    if (cnt > 0) rec_track_set_scan(o, COPY_SCAN_DRAW);
 }
 // void nvnCommandBufferDrawArraysInstanced(NVNcommandBuffer *cmd, NVNdrawPrimitive prim, int first, int count,
 // int base_instance, int instances): zero instances draw nothing
 NVN_API(nvnCommandBufferDrawArraysInstanced) {
     int inst = (int)arg_x(c, 5);
     if (inst <= 0) return;
-    *REC(cmd_of(c), OP_DRAW, p_draw) = (p_draw){(int)arg_x(c, 1), (int)arg_x(c, 2), (int)arg_x(c, 3), (int)arg_x(c, 4), inst};
+    cmd_t *o = cmd_of(c);
+    int cnt = (int)arg_x(c, 3);
+    *REC(o, OP_DRAW, p_draw) = (p_draw){(int)arg_x(c, 1), (int)arg_x(c, 2), cnt, (int)arg_x(c, 4), inst};
+    if (cnt > 0) rec_track_set_scan(o, COPY_SCAN_DRAW);
 }
 // void nvnCommandBufferDrawElements(NVNcommandBuffer *cmd, NVNdrawPrimitive prim, NVNindexType type, int count,
 // NVNbufferAddress indices)
 NVN_API(nvnCommandBufferDrawElements) {
     cmd_t *o = cmd_of(c);
-    *REC(o, OP_DRAW_IDX, p_draw_idx) = (p_draw_idx){(int)arg_x(c, 1), (int)arg_x(c, 2), (int)arg_x(c, 3), 0, 0, 1, arg_x(c, 4)};
+    int cnt = (int)arg_x(c, 3);
+    *REC(o, OP_DRAW_IDX, p_draw_idx) = (p_draw_idx){(int)arg_x(c, 1), (int)arg_x(c, 2), cnt, 0, 0, 1, arg_x(c, 4)};
     hw_fix(o, 48);
+    if (cnt > 0) rec_track_set_scan(o, COPY_SCAN_DRAW);
 }
 // void nvnCommandBufferDrawElementsBaseVertex(..., NVNbufferAddress indices, int base_vertex)
 NVN_API(nvnCommandBufferDrawElementsBaseVertex) {
     cmd_t *o = cmd_of(c);
+    int cnt = (int)arg_x(c, 3);
     *REC(o, OP_DRAW_IDX, p_draw_idx) =
-        (p_draw_idx){(int)arg_x(c, 1), (int)arg_x(c, 2), (int)arg_x(c, 3), (int)arg_x(c, 5), 0, 1, arg_x(c, 4)};
+        (p_draw_idx){(int)arg_x(c, 1), (int)arg_x(c, 2), cnt, (int)arg_x(c, 5), 0, 1, arg_x(c, 4)};
     hw_fix(o, 44);
+    if (cnt > 0) rec_track_set_scan(o, COPY_SCAN_DRAW);
 }
 // void nvnCommandBufferDrawElementsInstanced(..., NVNbufferAddress indices, int base_vertex, int base_instance,
 // int instances): assumed to use the 6-parameter draw macro of the base-vertex form (unverified)
 NVN_API(nvnCommandBufferDrawElementsInstanced) {
     cmd_t *o = cmd_of(c);
-    *REC(o, OP_DRAW_IDX, p_draw_idx) = (p_draw_idx){(int)arg_x(c, 1), (int)arg_x(c, 2), (int)arg_x(c, 3),
+    int cnt = (int)arg_x(c, 3);
+    *REC(o, OP_DRAW_IDX, p_draw_idx) = (p_draw_idx){(int)arg_x(c, 1), (int)arg_x(c, 2), cnt,
                                                     (int)arg_x(c, 5), (int)arg_x(c, 6), (int)arg_x(c, 7), arg_x(c, 4)};
     hw_fix(o, 44);
+    if (cnt > 0) rec_track_set_scan(o, COPY_SCAN_DRAW);
 }
 // void nvnCommandBufferDrawElementsIndirect(NVNcommandBuffer *cmd, NVNdrawPrimitive prim, NVNindexType type,
 // NVNbufferAddress indices, NVNbufferAddress indirect): the arguments at indirect are often GPU-written, so the replay
 // draws with vkCmdDrawIndexedIndirect from the pool buffer (nxnative hle_nvn.c, SavageWindRecomp cmdbuf.c)
 NVN_API(nvnCommandBufferDrawElementsIndirect) {
-    *REC(cmd_of(c), OP_DRAW_IDX_IND, p_draw_idx_ind) = (p_draw_idx_ind){(int)arg_x(c, 1), (int)arg_x(c, 2), arg_x(c, 3), arg_x(c, 4)};
+    cmd_t *o = cmd_of(c);
+    *REC(o, OP_DRAW_IDX_IND, p_draw_idx_ind) = (p_draw_idx_ind){(int)arg_x(c, 1), (int)arg_x(c, 2), arg_x(c, 3), arg_x(c, 4)};
+    rec_track_set_scan(o, COPY_SCAN_DRAW);
 }
 // void nvnCommandBufferDispatchCompute(NVNcommandBuffer *cmd, int x, int y, int z): caller = the game's return address
 NVN_API(nvnCommandBufferDispatchCompute) {
-    *REC(cmd_of(c), OP_DISPATCH, p_dispatch) = (p_dispatch){(int)arg_x(c, 1), (int)arg_x(c, 2), (int)arg_x(c, 3), c->x[30]};
+    cmd_t *o = cmd_of(c);
+    int x = (int)arg_x(c, 1), y = (int)arg_x(c, 2), z = (int)arg_x(c, 3);
+    *REC(o, OP_DISPATCH, p_dispatch) = (p_dispatch){x, y, z, c->x[30]};
+    if ((int64_t)x * y >= 16 && z == 1) rec_track_set_scan(o, COPY_SCAN_DISPATCH);
 }
 // void nvnCommandBufferDispatchComputeIndirect(NVNcommandBuffer *cmd, NVNbufferAddress indirect): vkCmdDispatchIndirect
 NVN_API(nvnCommandBufferDispatchComputeIndirect) {
@@ -2819,7 +2937,7 @@ static copy_prefix *copy_clone(const copy_prefix *pf, uint64_t now) {
     uint64_t block = cl->block;
     memcpy(cl, pf, sz);
     cl->block = block;
-    cl->magic = 0;   // not a live handle: the game never sees it
+    cl->magic = CLONE_MAGIC;   // distinct from COPY_MAGIC so clones do not look like live guest handles
     cl->refs = 0;
     if (cl->flags & COPY_CALLEES) {
         if (cl->ncallees > 4) {

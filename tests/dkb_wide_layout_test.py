@@ -134,6 +134,29 @@ class LayoutTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'unexpected capture size'):
             patch_archive(capture(1000, 1150), 'MenuSkill', factor)
 
+    def test_absolute_width_sets_the_pane_and_leaves_a_width_key_alone(self):
+        # DemoEnemyName's captures are not at the display's aspect, so their pane width is written out (2230 for
+        # 1920x1080) instead of scaled by factor, and a width key on that pane is not scaled on top of it.
+        def layout():
+            panes = []
+            for name in BACKGROUNDS['DemoEnemyName']:
+                p = pane(name, 0)
+                struct.pack_into('<2f', p, 44, 0, 0)
+                struct.pack_into('<2f', p, 76, 1920, 1080)
+                panes.append(p)
+            return archive([('blyt/DemoEnemyName.bflyt', layout_header(b'FLYT', panes))])
+        factor = (3840 / 1600) / (16 / 9)
+        out = unpack(patch_archive(layout(), 'DemoEnemyName', factor))['blyt/DemoEnemyName.bflyt']
+        names = list(BACKGROUNDS['DemoEnemyName'])
+        boss = 20 + names.index('P_Enemy_00') * 84 + 76      # pane() writes 84-byte records
+        plate = 20 + names.index('P_Bg_00') * 84 + 76
+        self.assertEqual(struct.unpack_from('<2f', out, boss), (2230, 1080))
+        self.assertEqual(struct.unpack_from('<2f', out, plate), (1920 * factor, 1080 * factor))
+        # 16:10 extends the boss panes down as it did before, rather than writing the wide layout's width
+        tall_factor = (16 / 9) / (2560 / 1600)
+        out = unpack(patch_archive(layout(), 'DemoEnemyName', tall_factor, tall=True))['blyt/DemoEnemyName.bflyt']
+        self.assertEqual(struct.unpack_from('<2f', out, boss), struct.unpack('<2f', struct.pack('<2f', 1920, 1080 * tall_factor)))
+
     def test_edges_translate_without_scaling_or_changing_animation_tangents(self):
         original = unpack(fixture())
         moved = unpack(patch_archive(fixture(), 'HudStatus', 3440 / 1440 / (16 / 9), True))

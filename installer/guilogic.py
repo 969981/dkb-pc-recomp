@@ -213,7 +213,11 @@ class Form:
             cmd += ['--temp', str(temp)]
         if verify:
             cmd.append('--verify')
-        if self.game == 'bananza' and self.romfs_in_place and self.romfs.strip():
+        # With a RomFS folder the game reads it in place; with .nup files (not .nx, which keep files in blocks) it reads
+        # them in place through the map setup writes (runtime/romfs.c .nup mode).
+        nups = self.nup_files()
+        if self.game == 'bananza' and self.romfs_in_place and (
+                self.romfs.strip() or (nups and not any(f.strip().lower().endswith('.nx') for f in nups))):
             cmd.append('--romfs-in-place')
         if self.game == 'bananza' and self.fsr4:
             cmd += ['--fsr4', self.fsr4]

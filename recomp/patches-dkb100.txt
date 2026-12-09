@@ -314,3 +314,18 @@ site fontk main 473cf0 52a00109 52a00409
 # and turns fontk off when it cannot serve that table.
 site fontk main 49e4a0 b9400288 b9400288 531f7908
 site fontk main 49e4ac b9400688 b9400688 531f7908
+
+# The game's zstd stream (BSD zstd's buffer-less API, statically linked into main) through the host's libzstd
+# (runtime/ov_zstd.c, dkb_continue): the RomFS .zs files go through the stream object at main+3ce3c4, which calls
+# ZSTD_decompressContinue (its copy at main+3ce730) with the bytes the DCtx expects and, for a frame with a dictionary,
+# ZSTD_decompressBegin_usingDDict (main+1489ed0) first. The two continue calls go to patch page +0x2b0, the begin call to
+# +0x2c0; the host decodes each frame's parts with a host DCtx of its own and keeps the guest DCtx's `expected` (+0x7068)
+# up to date, which the stream reads. DKB_ZSTD_CHECK=1 decodes both ways. Off by default (DKB_ZSTD_NATIVE=1 turns it
+# on): the lifted decoder is nearly as fast. Tutorial cave with a warp to the Hilltop Layer, 45 s: 12,288 stream calls,
+# 756 MiB out, 707 ms in libzstd against about 770 ms in the lifted decoder (check mode) and 824 ms of profile
+# samples in it with the set off; no difference in output, sizes or `expected` in check mode.
+# The BLs assume the patch page at main+0x2450000 (recomp/layout.py).
+set zstd     DKB_ZSTD_NATIVE    0
+site zstd   main 3ce44c 940000b9 94820799   # bl ZSTD_decompressContinue -> page+0x2b0
+site zstd   main 3ce4dc 94000095 94820775   # bl ZSTD_decompressContinue -> page+0x2b0
+site zstd   main 3ce708 9442edf2 948206ee   # bl ZSTD_decompressBegin_usingDDict -> page+0x2c0

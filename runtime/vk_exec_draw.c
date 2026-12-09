@@ -115,7 +115,7 @@
 // The calls below are the replay thread's alone.
 #define vk_mem_count(cls, use, bytes) (OFF_MAIN(dc) ? (void)0 : vk_mem_count(cls, use, bytes))   // the census is not atomic
 #undef VK_MEM_BOUND
-#define VK_MEM_BOUND(sp) do { if (!OFF_MAIN(dc) && (rt_trace & RT_TRACE_PERF) && (sp).pool) vk_mem_bound_note((sp).pool); } while (0)
+#define VK_MEM_BOUND(sp) do { if (!OFF_MAIN(dc) && (rt_trace & RT_TRACE_DIRTY) && (sp).pool) vk_mem_bound_note((sp).pool); } while (0)
 #define vk_sync_noting() (OFF_MAIN(dc) ? 0 : vk_sync_noting())   // the slow-part note is the replay thread's command buffer's
 // No helper part while a counter counts (vk_spec.c); a sliced pass's query began before the pass (vk_exec_oq_begin_outside).
 #define vk_exec_oq_draw(ex) (OFF_MAIN((ex)->draw) ? (void)0 : vk_exec_oq_draw(ex))
@@ -1581,10 +1581,19 @@ static void kept_release(DrawCtx *dc, VkCtx *c) {
 static void twins_release(VkCtx *c);
 static void helpers_release(VkCtx *c);
 
+// Replay-thread cache of compute program upscaler eligibility keyed by prog->serial: verdict 2 rejects programs whose
+// compute pipeline bindings do not match the single tex@0 + single written img@1 upscaler shape, avoiding texture
+// lock acquisitions during pre_dlss_scan on non-upscale compute passes (particle, culling, post-FX, etc.). A serial is
+// never given to another program (nvn_api_core.c nvn_new_serial), so a released program's entry never matches again.
+#define CS_UP_CACHE_N 512u
+typedef struct { uint64_t serial; uint8_t verdict; } CsUpCache;
+static CsUpCache cs_up_cache[CS_UP_CACHE_N];
+
 // Releases the stand-ins, the depth twins and what every translator kept, the helper threads' included. The device
 // must be idle; the game path leaves them to process exit like the pipelines.
 void vk_exec_draw_shutdown(void) {
     VkCtx *c = vk_ctx();
+    memset(cs_up_cache, 0, sizeof cs_up_cache);
     if (!c) return;
     twins_release(c);
     for (int i = 0; standins.ready && i < DV_COUNT; i++) {
@@ -6481,6 +6490,19 @@ static void op_draw_idx_ind(VkExec *ex, const p_draw_idx_ind *d) {
 }
 
 #if !HELPER_COPY
+int vk_exec_draw_cs_upscaler_candidate(const prog_t *prog) {
+    if (!prog) return 1;
+    if (!prog->serial) {
+        const uint8_t *ctl, *code;
+        uint32_t len;
+        return find_stage_scan(prog, NVN_STAGE_CS, &ctl, &code, &len);
+    }
+    const typeof(draw_main.stagem[0]) *m = stagem_get(&draw_main, prog, stage_origin_on(), 0);
+    if (m->idx[NVN_STAGE_CS] < 0) return 0;
+    const CsUpCache *e = &cs_up_cache[(prog->serial * 0x9E3779B97F4A7C15ull >> 55) & (CS_UP_CACHE_N - 1u)];
+    return !(e->serial == prog->serial && e->verdict == 2);
+}
+
 void vk_exec_draw_reset_dof2(void) {
     dof_cap.down.valid = 0;
     dof_cap.blend.valid = 0;
@@ -6709,6 +6731,13 @@ static int game_upscaler(VkExec *ex, const GfxShader *cs, const VkPipeInfo *info
         if (bd->kind == GFX_RES_TEX) ntex++, fit &= bd->res->slot == 0;
         if (bd->kind == GFX_RES_IMG) nimg++, fit &= bd->res->slot == 1 && (bd->res->flags & 4);   // 4: written
     }
+#if !HELPER_COPY
+    if (!OFF_MAIN(DC_OF(ex)) && ex->prog && ex->prog->serial && info) {
+        uint64_t s = ex->prog->serial;
+        cs_up_cache[(s * 0x9E3779B97F4A7C15ull >> 55) & (CS_UP_CACHE_N - 1u)] =
+            (CsUpCache){s, (uint8_t)((!fit || ntex != 1 || nimg != 1) ? 2 : 1)};
+    }
+#endif
     if (info && (!fit || ntex != 1 || nimg != 1)) return 0;
     // By its images first: a shader taken by them needs no hash (the hash list below only adds shaders).
     if (info && d && (int64_t)d->x * d->y >= 16 && d->z == 1) {

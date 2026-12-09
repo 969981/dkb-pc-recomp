@@ -1347,6 +1347,16 @@ static void clear_ds(VkExec *ex, const p_clear_ds *c) {
     clear_attachment(ex, &a);
 }
 
+WEAK uint32_t nvn_handle_scan_flags(uint64_t handle) {
+    (void)handle;
+    return NVN_SCAN_ALL;
+}
+
+WEAK int vk_exec_draw_cs_upscaler_candidate(const prog_t *prog) {
+    (void)prog;
+    return 1;
+}
+
 // ---- Pre-tonemap DLSS state & frame boundary scanner
 
 static VkPreTonemapInfo pre_pt;
@@ -1485,18 +1495,81 @@ static void pre_dlss_note_continuation(const VkExec *ex, uint64_t cur_frame) {
     }
 }
 
-static const VkTexImage *scan_peek_tex(const dpool_ref *pool, uint64_t h) {
+typedef struct {
+    dpool_ref pool;
+    uint64_t tex0;
+    uint64_t img1;
+    uint64_t caller;
+    uint64_t scene_addr;
+    uint32_t target_rt_seq;
+    uint32_t scene_w;
+    uint32_t scene_h;
+} ScanCand;
+
+static inline int scan_rt_c0_cand(const p_set_rt *rt) {
+    const tex_t *c0 = rt->n > 0 ? rt->color[0] : NULL;
+    return c0 && c0->d.format == NVN_FORMAT_R11G11B10F && c0->d.width >= 256 && c0->d.height >= 256;
+}
+
+static inline uint32_t pre_dlss_want(uint64_t scene_addr, int cur_rt_is_cand, int cur_rt_matches_scene, uint32_t rt_seq,
+                                     uint32_t last_scene_rt_seq) {
+    uint32_t w = NVN_SCAN_RT | NVN_SCAN_CS_BIND | NVN_SCAN_DISPATCH;
+    if (!scene_addr) {
+        w |= NVN_SCAN_DS;
+        if (cur_rt_is_cand) w |= NVN_SCAN_DRAW;
+    } else if (cur_rt_matches_scene && last_scene_rt_seq != rt_seq) {
+        w |= NVN_SCAN_DRAW;
+    }
+    return w;
+}
+
+// texture lock held by caller across all candidate dispatches in the batch.
+static const VkTexImage *scan_peek_locked(const dpool_ref *pool, uint64_t h) {
     if (!h || !pool->addr) return NULL;
     view_t v;
     int hv = 0, target = -1;
-    vk_texture_lock();
     const VkTexImage *img = vk_texture_peek_by_id_locked(pool, (int)(h & 0xfffff), &v, &hv, &target);
     if (!img) img = vk_texture_by_id_locked(pool, (int)(h & 0xfffff), &v, &hv);
-    vk_texture_unlock();
     return img;
 }
 
+static int scan_resolve_cands(const ScanCand *cands, int ncand, uint32_t *target_rt_seq_out, uint64_t *scene_addr_out,
+                              uint32_t *in_w_out, uint32_t *in_h_out, uint32_t *out_w_out, uint32_t *out_h_out) {
+    if (!ncand) return 0;
+    vk_texture_lock();
+    int found = 0;
+    for (int i = 0; i < ncand; i++) {
+        const ScanCand *c = &cands[i];
+        const VkTexImage *ta = scan_peek_locked(&c->pool, c->tex0);
+        const VkTexImage *tb = scan_peek_locked(&c->pool, c->img1);
+        if (ta && tb && ta->format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && tb->format == ta->format &&
+            ta->samples <= 1 && tb->samples <= 1 && ta->type == VK_IMAGE_TYPE_2D &&
+            tb->type == VK_IMAGE_TYPE_2D && ta->width == c->scene_w && ta->height == c->scene_h) {
+            double aspect = (double)ta->width / ta->height - (double)tb->width / tb->height;
+            int same = tb->width == ta->width && tb->height == ta->height && dkb_native_aa_issued_by(c->caller);
+            if ((same || (tb->width > ta->width && tb->height > ta->height)) && aspect >= -0.02 && aspect <= 0.02) {
+                *target_rt_seq_out = c->target_rt_seq;
+                *scene_addr_out = c->scene_addr;
+                *in_w_out = ta->width;
+                *in_h_out = ta->height;
+                *out_w_out = tb->width;
+                *out_h_out = tb->height;
+                found = 1;
+                break;
+            }
+        }
+    }
+    vk_texture_unlock();
+    return found;
+}
+
 static void pre_dlss_scan(const VkExec *ex_c, const uint64_t *handles, int n) {
+    // Fast return on the default path (dlss_pre_tonemap=0): avoid perf timing, frame atomics, and handle scanning.
+    if (!vk_pre_tonemap_active() && !pre_pt.active && !pre_pt_plan.armed) {
+        ((VkExec *)ex_c)->upscale_stage = VK_UPSCALE_STAGE_PRE;
+        return;
+    }
+    uint64_t ph = perf_ph_begin_cpu();
     VkExec *ex = (VkExec *)ex_c;
     int is_resume = n < 0;
     int count = is_resume ? -n : n;
@@ -1524,26 +1597,56 @@ static void pre_dlss_scan(const VkExec *ex_c, const uint64_t *handles, int n) {
     if (count > 0 && vk_pre_tonemap_active()) pre_pt_stats.frame_submits++;
     if (is_resume) {
         if (pre_pt.active && vk_pre_tonemap_active()) pre_dlss_note_continuation(ex, cur_frame);
+        perf_ph_end(PERF_PH_PRE_DLSS_SCAN, ph);
         return;
     }
-    if (!count || strcmp(rt_game_target, "dkb458752") || !vk_pre_tonemap_active()) return;
+    if (!count || strcmp(rt_game_target, "dkb458752") || !vk_pre_tonemap_active()) {
+        perf_ph_end(PERF_PH_PRE_DLSS_SCAN, ph);
+        return;
+    }
+    // UI work later in the same frame cannot start another pre-tonemap scene + upscale hand-off.
+    if (pre_pt.active && ex->upscale_stage == VK_UPSCALE_STAGE_UI) {
+        pre_dlss_note_continuation(ex, cur_frame);
+        perf_ph_end(PERF_PH_PRE_DLSS_SCAN, ph);
+        return;
+    }
+    int last_disp_hi = -1;
+    for (int hi = count - 1; hi >= 0; hi--) {
+        if (handles[hi] && (nvn_handle_scan_flags(handles[hi]) & NVN_SCAN_DISPATCH)) {
+            last_disp_hi = hi;
+            break;
+        }
+    }
+    if (last_disp_hi < 0) {
+        if (pre_pt.active) pre_dlss_note_continuation(ex, cur_frame);
+        perf_ph_end(PERF_PH_PRE_DLSS_SCAN, ph);
+        return;
+    }
 
     // Seed from ex->rt / ex->tex_pool / ex->pipe.ds so deduplication and depth-test state match across submissions.
     p_set_rt cur_rt = ex->rt;
     dpool_ref tex_pool = ex->tex_pool;
     ds_st ds = ex->pipe.ds;
     uint64_t cs_tex0 = ex->tex[GFX_STAGE_CS][0], cs_img1 = ex->img[GFX_STAGE_CS][1];
+    const prog_t *cs_prog = ex->prog;
     uint64_t scene_addr = 0;
     uint32_t scene_w = 0, scene_h = 0;
     uint32_t rt_seq = 0, last_scene_rt_seq = 0;
+    int cur_rt_is_cand = scan_rt_c0_cand(&cur_rt);
+    int cur_rt_matches_scene = 0;
     int found = 0;
     uint32_t found_target_rt_seq = 0, found_in_w = 0, found_in_h = 0, found_out_w = 0, found_out_h = 0;
     uint64_t found_scene_addr = 0;
+    ScanCand cands[64];
+    int ncand = 0;
 
     const op_hdr *ret[CALL_DEPTH];
     uint32_t steps = 0;
-    for (int hi = 0; hi < count && !found; hi++) {
+    for (int hi = 0; hi <= last_disp_hi && !found; hi++) {
         if (!handles[hi]) continue;
+        if (!(nvn_handle_scan_flags(handles[hi]) &
+              pre_dlss_want(scene_addr, cur_rt_is_cand, cur_rt_matches_scene, rt_seq, last_scene_rt_seq)))
+            continue;
         const op_hdr *h = nvn_op_first(handles[hi]);
         int depth = 0;
         while (h && steps++ < 1000000u) {
@@ -1560,21 +1663,33 @@ static void pre_dlss_scan(const VkExec *ex_c, const uint64_t *handles, int n) {
             case OP_JUMP:
                 h = (const op_hdr *)(uintptr_t)((const p_jump *)a)->target;
                 continue;
-            case OP_CALL:
+            case OP_CALL: {
+                uint64_t t = ((const p_jump *)a)->target;
+                if (t && !(nvn_handle_scan_flags(t) &
+                           pre_dlss_want(scene_addr, cur_rt_is_cand, cur_rt_matches_scene, rt_seq, last_scene_rt_seq)))
+                    break;
                 if (depth >= CALL_DEPTH) { h = NULL; continue; }
                 ret[depth++] = nvn_op_next(h);
-                h = nvn_op_first(((const p_jump *)a)->target);
+                h = nvn_op_first(t);
                 continue;
+            }
             case OP_SET_RT: {
                 const p_set_rt *r = a;
                 if (memcmp(&cur_rt, r, sizeof cur_rt)) {
                     cur_rt = *r;
                     rt_seq++;
+                    cur_rt_is_cand = scan_rt_c0_cand(&cur_rt);
+                    cur_rt_matches_scene = cur_rt_is_cand && scene_addr &&
+                                           (uint64_t)(uintptr_t)cur_rt.color[0]->mem == scene_addr &&
+                                           cur_rt.color[0]->d.width == scene_w && cur_rt.color[0]->d.height == scene_h;
                 }
                 break;
             }
             case OP_SET_TEX_POOL:
                 tex_pool = ((const p_set_pool *)a)->pool;
+                break;
+            case OP_BIND_PROGRAM:
+                cs_prog = ((const p_bind_program *)a)->prog;
                 break;
             case OP_BIND_STATE: {
                 const p_bind_state *b = a;
@@ -1596,49 +1711,43 @@ static void pre_dlss_scan(const VkExec *ex_c, const uint64_t *handles, int n) {
             case OP_DRAW:
             case OP_DRAW_IDX:
             case OP_DRAW_IDX_IND: {
+                if (!cur_rt_is_cand) break;
+                if (scene_addr && (!cur_rt_matches_scene || last_scene_rt_seq == rt_seq)) break;
                 if (h->op == OP_DRAW && ((const p_draw *)a)->count <= 0) break;
                 if (h->op == OP_DRAW_IDX && ((const p_draw_idx *)a)->count <= 0) break;
-                const tex_t *c0 = cur_rt.n > 0 ? cur_rt.color[0] : NULL;
-                const tex_t *dz = cur_rt.depth;
-                if (c0 && c0->d.format == NVN_FORMAT_R11G11B10F && c0->d.width >= 256 && c0->d.height >= 256) {
-                    uint64_t c0_addr = (uint64_t)(uintptr_t)c0->mem;
+                const tex_t *c0 = cur_rt.color[0];
+                if (!scene_addr) {
+                    const tex_t *dz = cur_rt.depth;
                     // Require depth testing when latching the scene pass so post-FX passes (e.g. tonemap with a leftover depth target) do not re-arm.
-                    if (!scene_addr && dz && ds.dt &&
+                    if (dz && ds.dt &&
                         (dz->d.format == NVN_FORMAT_DEPTH32F || dz->d.format == NVN_FORMAT_DEPTH32F_STENCIL8) &&
                         dz->d.width == c0->d.width && dz->d.height == c0->d.height) {
-                        scene_addr = c0_addr;
+                        scene_addr = (uint64_t)(uintptr_t)c0->mem;
                         scene_w = c0->d.width;
                         scene_h = c0->d.height;
+                        cur_rt_matches_scene = scene_addr != 0;
+                        if (scene_addr) last_scene_rt_seq = rt_seq;
                     }
-                    if (scene_addr && c0_addr == scene_addr && c0->d.width == scene_w && c0->d.height == scene_h)
-                        last_scene_rt_seq = rt_seq;
+                } else {
+                    last_scene_rt_seq = rt_seq;
                 }
                 break;
             }
             case OP_DISPATCH: {
                 const p_dispatch *dp = a;
-                if ((int64_t)dp->x * dp->y >= 16 && dp->z == 1 && cs_tex0 && cs_img1 && scene_addr &&
-                    last_scene_rt_seq) {
-                    const VkTexImage *ta = scan_peek_tex(&tex_pool, cs_tex0);
-                    const VkTexImage *tb = scan_peek_tex(&tex_pool, cs_img1);
-                    if (ta && tb && ta->format == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && tb->format == ta->format &&
-                        ta->samples <= 1 && tb->samples <= 1 && ta->type == VK_IMAGE_TYPE_2D &&
-                        tb->type == VK_IMAGE_TYPE_2D && ta->width == scene_w && ta->height == scene_h) {
-                        double aspect = (double)ta->width / ta->height - (double)tb->width / tb->height;
-                        int same = tb->width == ta->width && tb->height == ta->height &&
-                                   dkb_native_aa_issued_by(dp->caller);
-                        if ((same || (tb->width > ta->width && tb->height > ta->height)) && aspect >= -0.02 &&
-                            aspect <= 0.02) {
-                            found_target_rt_seq = last_scene_rt_seq + 1;
-                            found_scene_addr = scene_addr;
-                            found_in_w = ta->width;
-                            found_in_h = ta->height;
-                            found_out_w = tb->width;
-                            found_out_h = tb->height;
+                if ((int64_t)dp->x * dp->y >= 16 && dp->z == 1 && cs_tex0 && cs_img1 && tex_pool.addr &&
+                    scene_addr && last_scene_rt_seq && vk_exec_draw_cs_upscaler_candidate(cs_prog)) {
+                    cands[ncand++] = (ScanCand){tex_pool, cs_tex0, cs_img1, dp->caller, scene_addr,
+                                                last_scene_rt_seq + 1, scene_w, scene_h};
+                    if (ncand == (int)(sizeof cands / sizeof cands[0])) {
+                        if (scan_resolve_cands(cands, ncand, &found_target_rt_seq, &found_scene_addr,
+                                               &found_in_w, &found_in_h, &found_out_w, &found_out_h)) {
                             found = 1;
                             h = NULL;
+                            ncand = 0;
                             continue;
                         }
+                        ncand = 0;
                     }
                 }
                 break;
@@ -1648,6 +1757,10 @@ static void pre_dlss_scan(const VkExec *ex_c, const uint64_t *handles, int n) {
             }
             h = nvn_op_next(h);
         }
+    }
+    if (!found && ncand > 0) {
+        found = scan_resolve_cands(cands, ncand, &found_target_rt_seq, &found_scene_addr,
+                                   &found_in_w, &found_in_h, &found_out_w, &found_out_h);
     }
 
     if (found) {
@@ -1666,6 +1779,7 @@ static void pre_dlss_scan(const VkExec *ex_c, const uint64_t *handles, int n) {
     } else if (pre_pt.active) {
         pre_dlss_note_continuation(ex, cur_frame);
     }
+    perf_ph_end(PERF_PH_PRE_DLSS_SCAN, ph);
 }
 
 static void pre_dlss_on_set_rt(VkExec *ex) {

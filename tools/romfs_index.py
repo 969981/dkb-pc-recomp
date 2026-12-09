@@ -13,7 +13,9 @@ writes it, and <romfs>/romfs.bin, whose size must match. Output, both in the bui
 
 A manifest with "loose" (the setup's "use the RomFS where it is", installer/bananza.py Data.in_place) has no romfs.bin:
 its offsets are where the files would sit in a packed image, and the runtime reads each file from that folder
-(romfs_dir, runtime/romfs.c). open_image gives the setup's RomFS tools one way to read either kind.
+(romfs_dir, runtime/romfs.c). open_image gives the setup's RomFS tools one way to read either kind. A manifest with "nup" (tools/extract_nup.py --map)
+has no romfs.bin either: <romfs>/romfs-nup.bin maps each file to its extent in the .nup files, which the runtime reads in
+place (romfs_nup) and NupImage reads here.
 
 Both are rewritten only when their bytes change, so Ninja does not rebuild romfs.c for nothing.
 
@@ -84,8 +86,51 @@ class LooseImage:
         return False
 
 
+class NupImage:
+    """The same seek/read calls, served from the .nup files through romfs-nup.bin (the layout is in
+    tools/extract_nup.py map_romfs). A raw file is read from its extent, a zstd file is decompressed whole."""
+
+    def __init__(self, romfs, manifest):
+        blob = (romfs / 'romfs-nup.bin').read_bytes()
+        if blob[:8] != b'DKBNUP1\0':
+            sys.exit(f'romfs_index: {romfs / "romfs-nup.bin"} is not a .nup map')
+        containers, rows = struct.unpack_from('<II', blob, 8)
+        pos, self.paths = 16, []
+        for _ in range(containers):
+            length, = struct.unpack_from('<I', blob, pos + 40)
+            self.paths.append(blob[pos + 44:pos + 44 + length].decode())
+            pos += 44 + length
+        self.at = {}
+        for e, row in zip(manifest['files'], struct.iter_unpack('<QQIB3x', blob[pos:pos + rows * 24])):
+            if e['size']:
+                self.at[e['offset']] = (e['size'], *row)
+        self.pos = 0
+
+    def seek(self, offset):
+        self.pos = offset
+
+    def read(self, n):
+        if not n:
+            return b''
+        size, ext_off, stored, container, codec = self.at[self.pos]
+        with open(self.paths[container], 'rb') as f:
+            f.seek(ext_off)
+            if not codec:
+                return f.read(min(n, size))
+            import extract_nup
+            return b''.join(extract_nup.Zstd().stream(f, stored))[:n]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+
 def open_image(romfs, manifest):
-    """romfs.bin opened for reading, or for a loose manifest the same reads from its folder."""
+    """romfs.bin opened for reading, or for a loose or .nup-mapped manifest the same reads from where its files are."""
+    if manifest.get('nup'):
+        return NupImage(romfs, manifest)
     return LooseImage(manifest) if manifest.get('loose') else (romfs / 'romfs.bin').open('rb')
 
 
@@ -106,6 +151,11 @@ def write(romfs, out):
     if manifest.get('loose'):
         if not Path(manifest['loose']).is_dir():
             sys.exit(f'romfs_index: the RomFS folder {manifest["loose"]} that {romfs / "index.json"} reads is missing')
+    elif manifest.get('nup'):
+        missing = [p for p in manifest['nup'] if not Path(p).is_file()]
+        if missing or not (romfs / 'romfs-nup.bin').is_file():
+            sys.exit(f'romfs_index: the .nup file {missing[0] if missing else romfs / "romfs-nup.bin"} that '
+                     f'{romfs / "index.json"} reads is missing')
     elif not image.is_file() or image.stat().st_size != manifest['romfs_size']:
         sys.exit(f'romfs_index: {image} is missing or its size differs from index.json')
     index = build_index(manifest)

@@ -487,6 +487,9 @@
 # The extracted RomFS folder the game reads in place of romfs/romfs.bin. The setup writes it when "Use the RomFS where it
 # is" is ticked (--romfs-in-place); the folder must then stay where it is. Default: unset, the packed romfs.bin.
 # romfs_dir =
+# The map (romfs/romfs-nup.bin) of the .nup files the game reads its RomFS from in place. The setup
+# writes it when --romfs-in-place is given with --nup; the .nup files must then stay where they are. Default: unset.
+# romfs_nup =
 # amiibo (docs/amiibo.md): the tag file at the game's NFC reader, a dump of your own figure (.bin, or a Flipper Zero
 # .nfc). The menu's Amiibo tab (F1) sets it from the files of the amiibo folder. Default: unset, no NFC reader.
 # amiibo =

@@ -1336,6 +1336,10 @@ static uint64_t probe_romfs(void) {
     CHECK(RES(S_MOUNT_ROM, U("../x"), 0, 0) == FS_R_INVALID, "MountRom with a bad name");
     probe_paths();
 
+    if (romfs_in_place()) {   // no romfs.bin to compare the sampled files against
+        printf("romfs: read in place (romfs_dir or romfs_nup), so the comparison with romfs.bin is skipped\n");
+        return count;
+    }
     PlatFile *image = plat_file_open(romfs_image_path());
     if (!image) rt_fatal("probe-fs: cannot open the RomFS image");
     uint8_t *a = malloc(HEAD_BYTES), *b = malloc(HEAD_BYTES);

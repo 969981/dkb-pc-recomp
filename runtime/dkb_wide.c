@@ -55,7 +55,8 @@ float dkb_dlss_mode_ratio(const char *mode) {
 // control settles at 1.5 under the recomp, and 3.2.0 draws its 3D image at two thirds of the display, so the display
 // divided by 1.5 / (2/3) = 2.25 draws the scene at about the size the game settles on, and the upscaler then writes the
 // whole display instead of two thirds that the game stretches by 1.5 (issue #649). It assumes the game's control does
-// not move under the recomp: measured on #649, 0 size changes after the first in four heavy runs.
+// not move under the recomp: measured on #649, 0 size changes after the first in four heavy runs, and 40 ms forced
+// into every frame time of the GPU stress checker the controller averages left the scene size alone at an 8K output.
 #define DKB_AUTO_TEMPORAL_RATIO 2.25f
 
 // DKB_SCENE_RES: "auto" leaves the game's dynamic resolution alone. "full" (ratio 1.0) or a ratio from 1.0 to 4.0
