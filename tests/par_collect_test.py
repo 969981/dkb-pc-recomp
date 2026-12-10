@@ -87,7 +87,10 @@ static int g_usnap_calls = 0;
 
 int vk_fsr3_wanted(void) { return g_fsr_wanted; }
 int vk_fsr4_wanted(void) { return 0; }
+int vk_xess_wanted(void) { return 0; }
 int vk_dlss_wanted(void) { return g_dlss_wanted; }
+int vk_gtao_wanted(void) { return 0; }   /* DKB_AO off: the occlusion's size filter (ao_w) stays 0 */
+static uint32_t ao_w, ao_h;
 static uint64_t frames_now(void) { return 100; }
 const char *cfg_value(const char *k) { (void)k; return "dlss"; }
 void rt_log(const char *fmt, ...) { (void)fmt; }

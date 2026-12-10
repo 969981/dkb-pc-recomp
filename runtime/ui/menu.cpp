@@ -827,7 +827,10 @@ static void rows_render_options(const MenuTarget &target) {
 #if CFG_HAS_DLSS
         {"dlss", UI_MENU_UPSCALER_DLSS},
 #endif
-        {"fsr3", UI_MENU_UPSCALER_FSR3}, {"fsr4", UI_MENU_UPSCALER_FSR4}
+        {"fsr3", UI_MENU_UPSCALER_FSR3}, {"fsr4", UI_MENU_UPSCALER_FSR4},
+#ifdef _WIN32
+        {"xess", UI_MENU_UPSCALER_XESS},
+#endif
     };
     enum { N = sizeof choices / sizeof *choices };
     const char *up_vals[N], *up_names[N];
@@ -899,6 +902,15 @@ static void rows_render_options(const MenuTarget &target) {
     static const UiTextId smaa[] = {UI_MENU_OFF, UI_MENU_SMAA_LOW, UI_MENU_SMAA_MEDIUM, UI_MENU_SMAA_HIGH,
                                     UI_MENU_SMAA_FXAA};
     opt_choice("DKB_SMAA", UI_MENU_SMAA, smaa, 5, UI_MENU_SMAA_DESC);
+    static const UiTextId ao[] = {UI_MENU_OFF, UI_MENU_SMAA_MEDIUM, UI_MENU_SMAA_HIGH};
+    opt_choice("DKB_AO", UI_MENU_AO, ao, 3, UI_MENU_AO_DESC);
+    if (!rt_game_version) {   // romfs.c draw_overlay, at the next start
+        static const char *const dd[] = {"50", "75", "100", "150", "200"};
+        static const char *const dn[] = {"50 %", "75 %", "100 %", "150 %", "200 %"};
+        opt_choice_list("DKB_DRAW_DISTANCE", UI_MENU_DRAW_DISTANCE, dd, dn, 5, UI_MENU_DRAW_DISTANCE_DESC);
+        opt_toggle("DKB_SHADOW_HIGH", UI_MENU_SHADOW_HIGH, UI_MENU_SHADOW_HIGH_DESC);   // patch set shadowhi, at the next start
+        opt_toggle("DKB_SHADOW_FAR", UI_MENU_SHADOW_FAR, UI_MENU_SHADOW_FAR_DESC);      // patch set shadowfar, at the next start
+    }
     // CRT filter and CRT lines after SMAA, the order of the present chain (vk_crt.c); the game's own HDR picture
     // bypasses them (SDR shaders), which the note says
     static const UiTextId crt[] = {UI_MENU_OFF, UI_MENU_CRT_LOTTES_GRILLE, UI_MENU_CRT_LOTTES_TV, UI_MENU_CRT_HYLLIAN,

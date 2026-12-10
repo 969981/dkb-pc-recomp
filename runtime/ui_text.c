@@ -171,10 +171,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_SCENE_RES_AUTO] = "Auto (game)", [UI_MENU_SCENE_RES_FULL] = "Full",
     [UI_MENU_UPSCALER] = "Upscaling method",
     [UI_MENU_UPSCALER_DESC] = "What scales the game's 3D scene up. Game's own keeps the game's upscaler. NVIDIA DLSS (Windows build, RTX GPU, "
-                              "nvngx_dlss.dll next to dkb.exe), AMD FSR 3.1 and AMD FSR 4 replace it; DLSS applies at the next start. "
+                              "nvngx_dlss.dll next to dkb.exe), AMD FSR 3.1, AMD FSR 4 and Intel XeSS (libxess.dll next to dkb.exe) replace it; DLSS applies at the next start. "
                               "How the finished picture is then fitted to the window is the Window scaling filter's.",
     [UI_MENU_UPSCALER_GAME] = "Game's own", [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
-    [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3.1", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
+    [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3.1", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4", [UI_MENU_UPSCALER_XESS] = "Intel XeSS",
     [UI_MENU_DLSS_WINDOWS_ONLY] = "DLSS requires the Windows build",
     [UI_MENU_PRESET] = "Performance preset",
     [UI_MENU_PRESET_DESC] = "Sets the render resolution, upscaler, texture compression and frame generation "
@@ -224,6 +224,14 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_SMAA] = "Anti-aliasing",
     [UI_MENU_SMAA_DESC] = "Smooths jagged edges in the game image and HUD. Higher settings use more GPU time; FXAA is the cheapest and softest.",
     [UI_MENU_SMAA_LOW] = "Low", [UI_MENU_SMAA_MEDIUM] = "Medium", [UI_MENU_SMAA_HIGH] = "High", [UI_MENU_SMAA_FXAA] = "FXAA (fastest)",
+    [UI_MENU_AO] = "Ambient occlusion",
+    [UI_MENU_AO_DESC] = "Soft contact shadows in corners, under objects and in grooves, from the scene depth. Medium works at half resolution; High costs more GPU time.",
+    [UI_MENU_DRAW_DISTANCE] = "Decoration distance",
+    [UI_MENU_DRAW_DISTANCE_DESC] = "How far grass, weeds, flowers and small rocks are drawn. Lower is lighter on the CPU and GPU (at half the distance, about 40 percent fewer draws), with decoration appearing nearer; higher shows it farther.\n\nApplies after a restart.",
+    [UI_MENU_SHADOW_HIGH] = "High-resolution shadows",
+    [UI_MENU_SHADOW_HIGH_DESC] = "Draws the sun's shadows into a shadow map twice as wide and tall (four times the detail): sharper shadow edges and less shimmering, for a little GPU time and about 50 MB more video memory.\n\nApplies after a restart.",
+    [UI_MENU_SHADOW_FAR] = "Far shadows",
+    [UI_MENU_SHADOW_FAR_DESC] = "Doubles the distance the sun's shadow map covers, from 350 to 700 metres. The same shadow map then covers twice the distance, so shadows past 40 metres get softer: pair it with high-resolution shadows.\n\nApplies after a restart.",
     [UI_MENU_CRT] = "CRT filter",
     [UI_MENU_CRT_DESC] = "Gives the finished picture, the game's HUD included, the look of a CRT screen. This menu and the overlay stay clean. "
                          "Changes at once.\n\n"
@@ -725,7 +733,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_SCENE_RES_AUTO] = "Авто (игра)", [UI_MENU_SCENE_RES_FULL] = "Полное",
     [UI_MENU_UPSCALER] = "Метод апскейла",
     [UI_MENU_UPSCALER_DESC] = "Чем увеличивается 3D-сцена игры. «Апскейлер игры» оставляет встроенный апскейлер игры. NVIDIA DLSS "
-                              "(сборка для Windows, видеокарта RTX, nvngx_dlss.dll рядом с dkb.exe), AMD FSR 3.1 и AMD FSR 4 заменяют его; DLSS "
+                              "(сборка для Windows, видеокарта RTX, nvngx_dlss.dll рядом с dkb.exe), AMD FSR 3.1, AMD FSR 4 и Intel XeSS (libxess.dll рядом с dkb.exe) заменяют его; DLSS "
                               "применяется при следующем запуске. Как готовая картинка потом подгоняется под окно, определяет "
                               "фильтр масштабирования под окно.",
     [UI_MENU_DLSS_WINDOWS_ONLY] = "DLSS требует сборку для Windows",
@@ -755,7 +763,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_PRE_TONEMAP_DOF_PRE] = "До DLSS",
     [UI_MENU_DLSS_PRE_TONEMAP_DOF_POST] = "После DLSS",
     [UI_MENU_UPSCALER_GAME] = "Апскейлер игры", [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
-    [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3.1", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
+    [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3.1", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4", [UI_MENU_UPSCALER_XESS] = "Intel XeSS",
     [UI_MENU_FILTER] = "Фильтр масштабирования под окно",
     [UI_MENU_FILTER_DESC] = "Как готовая картинка масштабируется под окно, с любым методом апскейла. AMD FSR 1, по умолчанию, "
                             "увеличивает картинку адаптивным к краям апскейлером AMD, когда окно больше картинки, как и раньше. "
@@ -782,6 +790,14 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_SMAA_DESC] = "Сглаживает лесенки на готовой картинке после масштабирования под окно и до отрисовки этого "
                           "меню. Интерфейс игры тоже сглаживается. Чем выше качество, тем больше нагрузка на GPU; FXAA самое быстрое и мягкое.",
     [UI_MENU_SMAA_LOW] = "Низкое", [UI_MENU_SMAA_MEDIUM] = "Среднее", [UI_MENU_SMAA_HIGH] = "Высокое", [UI_MENU_SMAA_FXAA] = "FXAA (быстрее всего)",
+    [UI_MENU_AO] = "Фоновое затенение",
+    [UI_MENU_AO_DESC] = "Мягкие контактные тени в углах, под предметами и в бороздах по глубине сцены. Среднее считается в половинном разрешении; высокое нагружает GPU сильнее.",
+    [UI_MENU_DRAW_DISTANCE] = "Дальность декораций",
+    [UI_MENU_DRAW_DISTANCE_DESC] = "Как далеко рисуются трава, сорняки, цветы и мелкие камни. Меньше — легче для CPU и GPU (на половине дальности примерно на 40 процентов меньше вызовов отрисовки), декорации появляются ближе; больше — видны дальше.\n\nПрименяется после перезапуска.",
+    [UI_MENU_SHADOW_HIGH] = "Тени высокого разрешения",
+    [UI_MENU_SHADOW_HIGH_DESC] = "Рисует тени от солнца в карту теней вдвое шире и выше (в четыре раза детальнее): чётче края теней и меньше мерцания, ценой небольшого времени GPU и примерно 50 МБ видеопамяти.\n\nПрименяется после перезапуска.",
+    [UI_MENU_SHADOW_FAR] = "Дальние тени",
+    [UI_MENU_SHADOW_FAR_DESC] = "Удваивает расстояние, которое покрывает карта теней от солнца, с 350 до 700 метров. Та же карта теней покрывает вдвое большее расстояние, поэтому тени дальше 40 метров становятся мягче: включайте вместе с тенями высокого разрешения.\n\nПрименяется после перезапуска.",
     [UI_MENU_CRT] = "Фильтр ЭЛТ",
     [UI_MENU_CRT_DESC] = "Придаёт готовой картинке вместе с интерфейсом игры вид экрана с кинескопом. Это меню и оверлей остаются "
                          "чистыми. Меняется сразу.\n\n"
@@ -1308,11 +1324,11 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_SCENE_RES_FULL] = "完整",
     [UI_MENU_UPSCALER] = "超分方式",
     [UI_MENU_UPSCALER_DESC] = "用什么把游戏的 3D 场景放大。游戏自带保留游戏自身的超分。NVIDIA DLSS（Windows 版、RTX 显卡、nvngx_dlss.dll 位于 dkb.exe 旁）、AMD FSR "
-        "3.1 和 AMD FSR 4 会取代它；DLSS 下次启动生效。成品画面如何适配窗口由“窗口缩放滤镜”决定。",
+        "3.1、AMD FSR 4 和 Intel XeSS（libxess.dll 位于 dkb.exe 旁）会取代它；DLSS 下次启动生效。成品画面如何适配窗口由“窗口缩放滤镜”决定。",
     [UI_MENU_UPSCALER_GAME] = "游戏自带",
     [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
     [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3.1",
-    [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
+    [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4", [UI_MENU_UPSCALER_XESS] = "Intel XeSS",
     [UI_MENU_DLSS_WINDOWS_ONLY] = "DLSS 需要 Windows 版本",
     [UI_MENU_PRESET] = "性能预设",
     [UI_MENU_PRESET_DESC] = "为一类电脑设定渲染分辨率、超分、纹理压缩和帧生成。推荐会按显存、内存和处理器数量选择档位。手动设置的选项优先于预设。下次启动生效。",
@@ -1362,6 +1378,14 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_SMAA_MEDIUM] = "中",
     [UI_MENU_SMAA_HIGH] = "高",
     [UI_MENU_SMAA_FXAA] = "FXAA（最快）",
+    [UI_MENU_AO] = "环境光遮蔽",
+    [UI_MENU_AO_DESC] = "根据场景深度在角落、物体下方和凹槽中加上柔和的接触阴影。中以一半分辨率计算；高占用更多 GPU 时间。",
+    [UI_MENU_DRAW_DISTANCE] = "装饰物距离",
+    [UI_MENU_DRAW_DISTANCE_DESC] = "草、杂草、花和小石头绘制到多远。越低 CPU 和 GPU 负担越轻（一半距离时绘制调用约少四成），装饰物在更近处出现；越高则显示得更远。\n\n重启后生效。",
+    [UI_MENU_SHADOW_HIGH] = "高分辨率阴影",
+    [UI_MENU_SHADOW_HIGH_DESC] = "把太阳阴影画进宽高各两倍的阴影贴图（细节为四倍）：阴影边缘更清晰、闪烁更少，只多用一点 GPU 时间和约 50 MB 显存。\n\n重启后生效。",
+    [UI_MENU_SHADOW_FAR] = "远处阴影",
+    [UI_MENU_SHADOW_FAR_DESC] = "把太阳阴影贴图覆盖的距离加倍，从 350 米到 700 米。同一张阴影贴图要覆盖两倍的距离，所以 40 米以外的阴影会更柔和：建议同时开启高分辨率阴影。\n\n重启后生效。",
     [UI_MENU_CRT] = "CRT 滤镜",
     [UI_MENU_CRT_DESC] = "让成品画面（包括游戏 HUD）呈现 CRT 屏幕的观感。本菜单和浮层保持干净。立即生效。\n\n关：不增加额外通道和内存。Lottes 栅格式：Timothy Lottes 的 crt-lottes，"
         "平面栅格荫罩（类似 PVM 的观感，不是标定模型）。Lottes 家用电视：同一着色器，带弧面、荫罩和光束光晕。Hyllian Fast：Hyllian 的 crt-hyllian-fast，"
@@ -2004,10 +2028,10 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_SCENE_RES_AUTO] = "Auto (jogo)", [UI_MENU_SCENE_RES_FULL] = "Completa",
     [UI_MENU_UPSCALER] = "Método de upscaling",
     [UI_MENU_UPSCALER_DESC] = "O que amplia a cena 3D do jogo. Do próprio jogo mantém o upscaler do jogo. NVIDIA DLSS (versão para Windows, GPU RTX, "
-                              "nvngx_dlss.dll ao lado do dkb.exe), AMD FSR 3.1 e AMD FSR 4 o substituem; o DLSS vale na próxima inicialização. "
+                              "nvngx_dlss.dll ao lado do dkb.exe), AMD FSR 3.1, AMD FSR 4 e Intel XeSS (libxess.dll ao lado do dkb.exe) o substituem; o DLSS vale na próxima inicialização. "
                               "Como a imagem pronta é ajustada à janela depois fica a cargo do Filtro de escala da janela.",
     [UI_MENU_UPSCALER_GAME] = "Do próprio jogo", [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
-    [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3.1", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4",
+    [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3.1", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4", [UI_MENU_UPSCALER_XESS] = "Intel XeSS",
     [UI_MENU_DLSS_WINDOWS_ONLY] = "O DLSS requer a versão para Windows",
     [UI_MENU_PRESET] = "Predefinição de desempenho",
     [UI_MENU_PRESET_DESC] = "Define a resolução de renderização, o upscaler, a compressão de texturas e a geração de quadros "
@@ -2058,6 +2082,14 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_SMAA] = "Antisserrilhado",
     [UI_MENU_SMAA_DESC] = "Suaviza serrilhados na imagem do jogo e na HUD. Opções mais altas usam mais tempo de GPU; FXAA é a mais rápida e a mais suave.",
     [UI_MENU_SMAA_LOW] = "Baixo", [UI_MENU_SMAA_MEDIUM] = "Médio", [UI_MENU_SMAA_HIGH] = "Alto", [UI_MENU_SMAA_FXAA] = "FXAA (mais rápido)",
+    [UI_MENU_AO] = "Oclusão de ambiente",
+    [UI_MENU_AO_DESC] = "Sombras de contato suaves em cantos, sob objetos e em sulcos, a partir da profundidade da cena. Médio calcula em meia resolução; Alto usa mais tempo de GPU.",
+    [UI_MENU_DRAW_DISTANCE] = "Distância das decorações",
+    [UI_MENU_DRAW_DISTANCE_DESC] = "Até onde grama, ervas, flores e pedrinhas são desenhadas. Menor alivia a CPU e a GPU (na metade da distância, cerca de 40 por cento menos chamadas de desenho), com as decorações surgindo mais perto; maior mostra mais longe.\n\nVale após reiniciar.",
+    [UI_MENU_SHADOW_HIGH] = "Sombras em alta resolução",
+    [UI_MENU_SHADOW_HIGH_DESC] = "Desenha as sombras do sol num mapa de sombra com o dobro de largura e altura (quatro vezes o detalhe): bordas de sombra mais nítidas e menos cintilação, por um pouco de tempo de GPU e cerca de 50 MB a mais de memória de vídeo.\n\nVale após reiniciar.",
+    [UI_MENU_SHADOW_FAR] = "Sombras distantes",
+    [UI_MENU_SHADOW_FAR_DESC] = "Dobra a distância que o mapa de sombra do sol cobre, de 350 para 700 metros. O mesmo mapa de sombra passa a cobrir o dobro da distância, então as sombras além de 40 metros ficam mais suaves: use junto com as sombras em alta resolução.\n\nVale depois de reiniciar.",
     [UI_MENU_CRT] = "Filtro CRT",
     [UI_MENU_CRT_DESC] = "Dá à imagem pronta, inclusive à HUD do jogo, o visual de uma tela CRT. Este menu e o painel continuam limpos. "
                          "Muda na hora.\n\n"

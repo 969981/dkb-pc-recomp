@@ -41,6 +41,7 @@
 #include "host.h"
 #include "nvn_api.h"
 #include "nvn_tex.h"
+#include "platform/platform.h"
 #include "tex.h"
 #include "vk.h"
 #include "vk_exec.h"
@@ -106,11 +107,104 @@ static void write_counter(uint64_t addr, uint64_t counter) {
 // interval. For a Switch 2 game the report keeps that existing entry-tick approximation, copied into its callback
 // payload before work can complete. It does not measure GPU execution: TOP and END in one submit still share a tick.
 // Concurrent callers may capture entry ticks in a different order from queueing; no global monotonicity is implied.
-typedef struct { uint64_t addr, submitted_ticks; } CounterWrite;
+//
+// DKB_GPU_TIMESTAMPS=1 (Bananza, off by default) makes them a clock of GPU busy time, as on the console where the GPU
+// runs a submission at once. Each TIMESTAMP and TIMESTAMP_TOP report also writes a Vulkan timestamp (bottom and top of
+// pipe) into a ring of queries, and every submission part is timed (vk_sync.c vk_sync_busy_at). A TIMESTAMP_TOP report
+// is the entry tick (never before the previous report); a later report is that value plus the GPU busy time between
+// the two, overlap of parts counted once. The time between two reports is then what the GPU worked, not the CPU's gap
+// between the submissions, and a report is never later than the entry tick unless the GPU falls behind. Bananza's GPU
+// stress checker (agl::fctr::GPUStressChecker, fed by gsys::SystemTask::calcPerf_ from a TIMESTAMP_TOP report at the start of the
+// frame's GPU work and a TIMESTAMP at its end) then sees a GPU time instead of 0, and the game's dynamic resolution
+// (main+3c12b4 on 1.0.0) can lower the 3D scene when the GPU is busy. With the entry tick alone its ring of 20 frame
+// times stays 0 and the scene keeps its largest size. Super Odyssey fixed the same with GPU busy time (its #51).
+// A report whose slot is still in use, in an untimed part or in the first half of a DKB_FENCE_EARLY split keeps the
+// entry tick, raised to the last value given so that no difference of two reports goes negative. A timestamp written
+// inside a render pass takes one query per view under multiview and can split the pass on a tiled GPU; the knob is
+// for measuring, not for handhelds. Helper parts (DKB_REPLAY_PAR) and upload batches are untimed, so their GPU time is
+// missing from the busy clock.
+typedef struct { uint64_t addr, submitted_ticks; int q, pair, top, stamp; } CounterWrite;
+#define TS_N 1024
+static VkQueryPool ts_pool;
+static volatile int ts_state;              // 0 not set up, 1 on, -1 off
+static uint64_t ts_mask;
+static uint32_t ts_next;
+static volatile uint8_t ts_busy[TS_N];     // from the write until the completion thread read and reset the slot
+static PlatMutex ts_lock = PLAT_MUTEX_INIT;
+static uint64_t ts_last;                   // the last timestamp value given (completion thread, or the replay thread
+                                           // through vk_fe_effect)
+
+static uint64_t ts_raise(uint64_t t) {     // t, never below ts_last; ts_last becomes the larger
+    uint64_t l = __atomic_load_n(&ts_last, __ATOMIC_RELAXED);
+    while (l < t && !__atomic_compare_exchange_n(&ts_last, &l, t, 1, __ATOMIC_RELAXED, __ATOMIC_RELAXED)) {}
+    return t > l ? t : l;
+}
+
+static int ts_ready(void) {
+    int st = __atomic_load_n(&ts_state, __ATOMIC_ACQUIRE);
+    if (st) return st > 0;
+    plat_mutex_lock(&ts_lock);
+    if (!ts_state) {
+        int on = -1;
+        if (!rt_game_version && rt_knob("GPU_TIMESTAMPS", "0")) {
+            VkCtx *v = vk_ctx();
+            VkPhysicalDeviceVulkan12Features f12 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES};
+            VkPhysicalDeviceFeatures2 f2 = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &f12};
+            vkGetPhysicalDeviceFeatures2(v->phys, &f2);
+            uint32_t nq = 0, bits = 0;
+            vkGetPhysicalDeviceQueueFamilyProperties(v->phys, &nq, NULL);
+            VkQueueFamilyProperties *qp = calloc(nq ? nq : 1, sizeof *qp);
+            if (qp) {
+                vkGetPhysicalDeviceQueueFamilyProperties(v->phys, &nq, qp);
+                bits = v->gfx_family < nq ? qp[v->gfx_family].timestampValidBits : 0;
+                free(qp);
+            }
+            VkQueryPoolCreateInfo qi = {.sType = VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO,
+                                        .queryType = VK_QUERY_TYPE_TIMESTAMP, .queryCount = TS_N};
+            if (!f12.hostQueryReset || !bits || v->props.limits.timestampPeriod <= 0)
+                rt_log("vk: DKB_GPU_TIMESTAMPS: no host query reset or no timestamps on this queue; timestamps stay entry ticks");
+            else if (vkCreateQueryPool(v->device, &qi, NULL, &ts_pool) != VK_SUCCESS)
+                rt_log("vk: DKB_GPU_TIMESTAMPS: query pool creation failed; timestamps stay entry ticks");
+            else {
+                vkResetQueryPool(v->device, ts_pool, 0, TS_N);
+                ts_mask = bits >= 64 ? ~0ull : (1ull << bits) - 1;
+                on = 1;
+                vk_sync_busy_clock_on();
+                rt_log("vk: DKB_GPU_TIMESTAMPS: timestamp reports follow the GPU busy time");
+            }
+        }
+        __atomic_store_n(&ts_state, on, __ATOMIC_RELEASE);
+    }
+    plat_mutex_unlock(&ts_lock);
+    return ts_state > 0;
+}
+
 static void counter_cb(void *arg) {
     CounterWrite *w = arg;
-    if (!rt_game_version) write_counter_at(w->addr, 0, w->submitted_ticks);
-    else write_counter(w->addr, 0);
+    if (!rt_game_version) {
+        uint64_t t = w->submitted_ticks;
+        int timed = 0;
+        if (w->q >= 0) {
+            // completion thread, in submission order: the anchor (a TOP report's value and the busy time at it)
+            static uint64_t anchor, anchor_busy;
+            static int anchored;
+            VkDevice dev = vk_ctx()->device;
+            uint64_t v[2], busy;   // value, availability
+            if (vkGetQueryPoolResults(dev, ts_pool, (uint32_t)w->q, 1, sizeof v, v, sizeof v,
+                                      VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT) == VK_SUCCESS && v[1] &&
+                vk_sync_busy_at(w->pair, v[0] & ts_mask, &busy)) {
+                if (w->top || !anchored) {
+                    t = ts_raise(t);
+                    anchor = t, anchor_busy = busy, anchored = 1;
+                } else t = ts_raise(anchor + (busy > anchor_busy ? rt_ns_to_ticks(busy - anchor_busy) : 0));
+                timed = 1;
+            }
+            vkResetQueryPool(dev, ts_pool, (uint32_t)w->q, 1);
+            __atomic_store_n(&ts_busy[w->q], 0, __ATOMIC_RELEASE);
+        }
+        if (!timed && w->stamp && __atomic_load_n(&ts_state, __ATOMIC_ACQUIRE) > 0) t = ts_raise(t);
+        write_counter_at(w->addr, 0, t);
+    } else write_counter(w->addr, 0);
     free(w);
 }
 
@@ -241,6 +335,9 @@ void vk_exec_xfer_shutdown(void) {
     oq_pool = VK_NULL_HANDLE, oq_state = 0, oq_next = 0, oq_counting = oq_reported = oq_keep = 0, oq_open = -1;
     oq_nseg = 0, oq_lost = 0, oq_count = 0;
     memset((void *)oq_busy, 0, sizeof oq_busy);
+    if (ts_state > 0) vkDestroyQueryPool(vk_ctx()->device, ts_pool, NULL);
+    ts_pool = VK_NULL_HANDLE, ts_state = 0, ts_next = 0, ts_last = 0;
+    memset((void *)ts_busy, 0, sizeof ts_busy);
 }
 
 static void oq_cb(void *arg) {
@@ -329,7 +426,18 @@ static void report_counter(VkExec *ex, const p_report_counter *p) {
     else {
         CounterWrite *a = malloc(sizeof *a);
         if (!a) rt_fatal("vk: out of memory");
-        *a = (CounterWrite){p->addr, ex->submitted_ticks};
+        int top = p->type == NVN_COUNTER_TYPE_TIMESTAMP_TOP, stamp = top || p->type == NVN_COUNTER_TYPE_TIMESTAMP;
+        // ts_ready before the pair: it turns the busy clock on, which times the parts from then on
+        int on = stamp && !rt_game_version && ts_ready(), pair = vk_sync_part_pair();
+        *a = (CounterWrite){p->addr, ex->submitted_ticks, -1, pair, top, stamp};
+        if (on && pair >= 0 && !(vk_fe_tail && vk_fe_first)) {
+            uint32_t k = __atomic_fetch_add(&ts_next, 1, __ATOMIC_RELAXED) % TS_N;
+            if (!__atomic_exchange_n(&ts_busy[k], 1, __ATOMIC_ACQ_REL)) {
+                vkCmdWriteTimestamp(ex->cb, top ? VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT : VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                                    ts_pool, k);
+                a->q = (int)k;
+            }
+        }
         if (__builtin_expect(vk_fe_tail, 0) && vk_fe_first) vk_fe_effect(counter_cb, a);   // DKB_FENCE_EARLY: at the first half's value
         else vk_completion_add(ex->fence, counter_cb, a);
     }

@@ -597,8 +597,10 @@ void vk_dlss_jitter(VkImage depth, float j[2]) {
     jitter_of(depth, j);
 }
 
+static uint32_t ao_w, ao_h;   // the input size vk_scene_depth was last asked for (the occlusion's)
+
 int vk_dlss_scene_draw(const VkExec *ex) {
-    if (state < 0 && !vk_fsr_wanted()) return 1;
+    if (state < 0 && !vk_fsr_wanted() && !vk_gtao_wanted()) return 1;
     // DLSS on and the scene drawn, but no upscale of the game's for half a minute: the game draws its 3D scene at the
     // output size (its dynamic resolution at full on a fast GPU), so DLSS has nothing to replace. One line per run,
     // where the log would otherwise show only that NGX started.
@@ -613,7 +615,9 @@ int vk_dlss_scene_draw(const VkExec *ex) {
     if ((s->have && s->serial == ex->pass_serial) || !z->img || z->img->image != z->image ||
         z->is3d || z->samples > 1 || !ex->color[0].image || !(z->aspect & VK_IMAGE_ASPECT_DEPTH_BIT))
         return 1;
-    if (J.w && (z->width != J.w || z->height != J.h)) return 1;   // a shadow map, a probe, a half-size pass
+    // a shadow map, a probe, a half-size pass: not the size the upscaler (or, without one, the occlusion) last took
+    uint32_t sw = J.w ? J.w : __atomic_load_n(&ao_w, __ATOMIC_RELAXED), sh = J.w ? J.h : __atomic_load_n(&ao_h, __ATOMIC_RELAXED);
+    if (sw && (z->width != sw || z->height != sh)) return 1;
     if (b->size != CAM_BLOCK || !b->addr) return 0;   // a later draw in this pass may bind the camera block
     // The block as of the submit call (vk_usnap.c): the game rewrites its uniform blocks soon after submitting, and a
     // GPU-side update never shows in guest memory. Not snapshotted (or dropped by such an update): no scene noted, so
@@ -628,6 +632,23 @@ int vk_dlss_scene_draw(const VkExec *ex) {
     s->have = 1, s->serial = ex->pass_serial;
     vk_texture_unlock();
     return 1;
+}
+
+// The ambient occlusion's input (vk_gtao.c): the scene noted since the last evaluation when its depth is w x h, as a
+// depth view (kept for the image's life, vk_exec_target_view) and the projection rows. Without a temporal upscaler
+// nothing else takes the note, so it is used up here and a frame without the scene (a menu) finds none.
+int vk_scene_depth(uint32_t w, uint32_t h, VkImageView *zv, float proj[16]) {
+    __atomic_store_n(&ao_w, w, __ATOMIC_RELAXED), __atomic_store_n(&ao_h, h, __ATOMIC_RELAXED);
+    vk_texture_lock();
+    int ok = S.have && S.z.width == w && S.z.height == h && (S.z.usage & VK_IMAGE_USAGE_SAMPLED_BIT);
+    if (ok) {
+        *zv = vk_exec_target_view(&S.z, S.zfmt, VK_IMAGE_VIEW_TYPE_2D, VK_IMAGE_ASPECT_DEPTH_BIT, S.zlevel, S.zlayer, 1, 0);
+        memcpy(proj, S.cam + 28, 16 * sizeof *proj);
+        ok = *zv != VK_NULL_HANDLE;
+    }
+    if (!vk_temporal_wanted()) S.have = 0;
+    vk_texture_unlock();
+    return ok;
 }
 
 void vk_dlss_part_begin(int k) {
@@ -1062,15 +1083,16 @@ void vk_temporal_idle_tick(uint64_t fence) {
     if (f == Idle.frame) return;
     Idle.frame = f;
     int dlss = vk_dlss_wanted() && !strcmp(cfg_value("DKB_UPSCALER"), "dlss");
-    int fsr3 = vk_fsr3_wanted(), fsr4 = vk_fsr4_wanted();
+    int fsr3 = vk_fsr3_wanted(), fsr4 = vk_fsr4_wanted(), xess = vk_xess_wanted();
+    if (xess) vk_xess_tick();   // (this thread: XeSS's early context is made here, once)
     if (dlss) Idle.dlss_at = f;
     if (fsr3) Idle.fsr3_at = f;
     if (fsr4) Idle.fsr4_at = f;
-    if (dlss || fsr3 || fsr4) Idle.any_at = f;
+    if (dlss || fsr3 || fsr4 || xess) Idle.any_at = f;
     if (temporal_idle_due(f, Idle.dlss_at, dlss, dlss_holding())) dlss_idle_release(fence);
     if (temporal_idle_due(f, Idle.fsr3_at, fsr3, vk_fsr3_holding())) vk_fsr3_idle_release();
     if (temporal_idle_due(f, Idle.fsr4_at, fsr4, vk_fsr4_holding())) vk_fsr4_idle_release(fence);
-    if (temporal_idle_due(f, Idle.any_at, dlss || fsr3 || fsr4, F.mv || F.depth)) inputs_idle_release();
+    if (temporal_idle_due(f, Idle.any_at, dlss || fsr3 || fsr4 || xess, F.mv || F.depth)) inputs_idle_release();
 }
 
 void vk_dlss_release(void) {   // device idle

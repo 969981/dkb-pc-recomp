@@ -64,6 +64,9 @@ static volatile uint8_t ts_busy[TS_PAIRS]; // written until the completion threa
 static int ts_cur = -1;                    // the pair of the part being recorded, -1 untimed
 static uint64_t ts_last_end;               // completion thread: end of the latest part read (ticks)
 static volatile int64_t ts_busy_ns, ts_parts, ts_missed;
+static volatile int ts_for_busy;           // DKB_GPU_TIMESTAMPS: every part is timed, also without perf timing
+static uint64_t ts_busy_total;             // completion thread: GPU busy ns since the start, overlap counted once
+static int ts_timing(void) { return perf_gpu_timing() || __atomic_load_n(&ts_for_busy, __ATOMIC_RELAXED); }
 
 // On the first submission that wants timing (perf_gpu_timing: DKB_TRACE=perf or the full performance overlay).
 static void ts_setup(VkCtx *c) {
@@ -120,7 +123,8 @@ static PartNote note;   // the part being recorded (sub_lock, like ts_cur)
 static _Thread_local int note_in_slice;
 static _Thread_local PartNote *note_slice;
 
-static PartNote *note_cur(void) { return note_in_slice ? note_slice : ts_cur >= 0 ? &note : NULL; }
+// The part notes are the perf trace's: DKB_GPU_TIMESTAMPS times the parts without them.
+static PartNote *note_cur(void) { return note_in_slice ? note_slice : ts_cur >= 0 && perf_gpu_timing() ? &note : NULL; }
 
 int vk_sync_noting(void) { return note_cur() != NULL; }
 
@@ -378,6 +382,7 @@ static void ts_read_cb(void *arg) {   // completion thread, in submission order
             if (e > from) {
                 int64_t ns = (int64_t)((double)(e - from) * ts_period);
                 plat_add64(&ts_busy_ns, ns);
+                ts_busy_total += (uint64_t)ns;
                 perf_gpu_busy((uint64_t)ns);
             }
             if (e > ts_last_end) ts_last_end = e;
@@ -390,10 +395,28 @@ static void ts_read_cb(void *arg) {   // completion thread, in submission order
     free(t);
 }
 
+// The GPU busy clock of DKB_GPU_TIMESTAMPS (vk_exec_xfer.c counter_cb). vk_sync_busy_clock_on times every part from
+// then on; vk_sync_part_pair is the pair of the part being recorded (recording thread), -1 untimed. vk_sync_busy_at
+// (completion thread, in a callback of that part, so before its ts_read_cb) gives the GPU busy ns up to the GPU
+// timestamp g taken inside the part: the busy time of the parts before it plus the part's own time up to g.
+void vk_sync_busy_clock_on(void) { __atomic_store_n(&ts_for_busy, 1, __ATOMIC_RELAXED); }
+int vk_sync_part_pair(void) { return ts_cur; }
+int vk_sync_busy_at(int pair, uint64_t g, uint64_t *ns) {
+    uint64_t s;
+    if (pair < 0 || ts_state != 1 ||
+        vkGetQueryPoolResults(vk_ctx()->device, ts_pool, 2 * (uint32_t)pair, 1, sizeof s, &s, sizeof s,
+                              VK_QUERY_RESULT_64_BIT) != VK_SUCCESS)
+        return 0;
+    s &= ts_mask, g &= ts_mask;
+    uint64_t from = s > ts_last_end ? s : ts_last_end;
+    *ns = ts_busy_total + (g > from ? (uint64_t)((double)(g - from) * ts_period) : 0);
+    return 1;
+}
+
 // The pair a new command buffer times, claimed (sub_lock held), -1 untimed. The commands that write it are ts_open's.
 static int ts_pick(void) {
-    if (ts_state != 1 || !perf_gpu_timing()) {
-        if (ts_state || !perf_gpu_timing()) return -1;
+    if (ts_state != 1 || !ts_timing()) {
+        if (ts_state || !ts_timing()) return -1;
         ts_setup(vk_ctx());   // the overlay turned full: timestamps from now on
         if (ts_state != 1) return -1;
     }
@@ -597,7 +620,7 @@ void vk_sync_start(void) {
                                       .flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT,
                                       .queueFamilyIndex = c->gfx_family};
         if (vkCreateCommandPool(c->device, &pi, NULL, &cmd_pool) != VK_SUCCESS) rt_fatal("vk: submission command pool");
-        if (!ts_state && perf_gpu_timing()) ts_setup(c);
+        if (!ts_state && ts_timing()) ts_setup(c);
         perf_gpu_stats = gpu_stats;
         uint64_t now = 0;
         vkGetSemaphoreCounterValue(c->device, c->timeline, &now);

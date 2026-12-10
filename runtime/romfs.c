@@ -39,6 +39,7 @@
 #include <zstd.h>
 
 #include "cfg.h"
+#include "draw_distance.h"
 #include "fs.h"
 #include "host.h"
 #include "input.h"
@@ -591,16 +592,16 @@ static void added_init(void) {
     rt_log("RomFS overlay: %zu files added to the RomFS", nadded);
 }
 
-// The HeapDef table a bigger game resolution needs (resolution.c): its texture heap and that heap's parent grow. The
-// base is an overlay that replaces the table (a mod's heap sizes stay), else the RomFS original; the grown table is
-// written to <profile>/resolution/ and served in the base's place.
-static void heapdef_overlay(void) {
-    if (!res_heap_extra_kib()) return;
-    const char *HEAPDEF = res_heapdef_path(), *name = strrchr(HEAPDEF, '/') + 1;
-    uint64_t i = lower(HEAPDEF);
-    if (i >= file_count || strcmp(entry_name(entry(i)), HEAPDEF)) {
-        rt_log("RomFS: %s missing; the game keeps its own resolution", HEAPDEF);
-        return;
+// A RomFS file built at start from its base: an overlay that replaces it (a mod's values stay), else the original. The
+// built file is written to <profile>/<sub>/ and served in the base's place. build returns 0 when the base is not what
+// it expects; keeps ends the log line then. 1 when the built file is served.
+static int derived_overlay(const char *path, const char *sub, const char *what, const char *keeps,
+                           int (*build)(const void *in, size_t n, void **out, size_t *out_n)) {
+    const char *name = strrchr(path, '/') + 1;
+    uint64_t i = lower(path);
+    if (i >= file_count || strcmp(entry_name(entry(i)), path)) {
+        rt_log("RomFS: %s missing; %s", path, keeps);
+        return 0;
     }
     Overlay *base = NULL;
     for (size_t k = 0; k < noverlay; k++)
@@ -619,19 +620,23 @@ static void heapdef_overlay(void) {
     if (f && own) plat_file_close(f);
     void *out = NULL;
     size_t out_n = 0;
-    ok = ok && res_heapdef_build(in, (size_t)n, &out, &out_n);
+    ok = ok && build(in, (size_t)n, &out, &out_n);
     free(in);
-    if (!ok) return;
+    if (!ok) {
+        free(out);
+        rt_log("RomFS: %s is not what %s expects; %s", path, what, keeps);
+        return 0;
+    }
     char dir[2100], file[2200];
-    need(snprintf(dir, sizeof dir, "%s/resolution", rt_config()->profile) < (int)sizeof dir, "resolution path");
-    need(snprintf(file, sizeof file, "%s/%s", dir, name) < (int)sizeof file, "resolution path");
+    need(snprintf(dir, sizeof dir, "%s/%s", rt_config()->profile, sub) < (int)sizeof dir, "derived file path");
+    need(snprintf(file, sizeof file, "%s/%s", dir, name) < (int)sizeof file, "derived file path");
     plat_file_mkdir_p(dir);
     ok = plat_file_write(file, out, out_n);
     free(out);
     PlatFile *r = ok ? open_read(file) : NULL;
     if (!r) {
-        rt_log("RomFS: cannot write %s; the game keeps its own resolution", file);
-        return;
+        rt_log("RomFS: cannot write %s; %s", file, keeps);
+        return 0;
     }
     Identity id = identity_of(r);
     plat_file_close(r);
@@ -648,12 +653,43 @@ static void heapdef_overlay(void) {
             overlays = realloc(overlays, overlay_cap * sizeof *overlays);
             need(overlays != NULL, "overlay table");
         }
-        char *rel = strdup(HEAPDEF);
+        char *rel = strdup(path);
         need(rel != NULL, "overlay path copy");
         overlays[noverlay++] = (Overlay){i, out_n, copy, rel, id};
     }
-    rt_log("RomFS overlay: %s (%zu bytes, grown heaps) replaces %s", file, out_n, base ? "the mod's table" : "the original");
-    res_heapdef_served();
+    rt_log("RomFS overlay: %s (%zu bytes, %s) replaces %s", file, out_n, what, base ? "the mod's file" : "the original");
+    return 1;
+}
+
+// The HeapDef table a bigger game resolution needs (resolution.c): its texture heap and that heap's parent grow.
+static void heapdef_overlay(void) {
+    if (res_heap_extra_kib() &&
+        derived_overlay(res_heapdef_path(), "resolution", "grown heaps", "the game keeps its own resolution",
+                        res_heapdef_build))
+        res_heapdef_served();
+}
+
+// Bananza's decoration draw distance (draw_distance.c): draw_distance = 25..400 percent, 100 the game's own.
+static int draw_percent;
+static int draw_models(const void *in, size_t n, void **out, size_t *out_n) {
+    return dd_build(in, n, draw_percent, 0, out, out_n) > 0;
+}
+static int draw_system(const void *in, size_t n, void **out, size_t *out_n) {
+    return dd_build(in, n, draw_percent, 1, out, out_n) > 0;
+}
+
+static void draw_overlay(void) {
+    if (rt_game_version) return;
+    draw_percent = cfg_int("DKB_DRAW_DISTANCE");
+    if (!draw_percent || draw_percent == 100) return;
+    if (draw_percent < 25 || draw_percent > 400) {
+        rt_log("RomFS: draw_distance = %d is outside 25..400; the game's own distance stays", draw_percent);
+        return;
+    }
+    const char *keeps = "the game's own decoration distance stays";
+    if (derived_overlay("ClusteredRendering/ModelSettings.alsarc.zs", "draw", "decoration distance", keeps, draw_models) &&
+        draw_percent < 100)
+        derived_overlay("ClusteredRendering/SystemSettings.alsarc.zs", "draw", "decoration margin", keeps, draw_system);
 }
 
 static int xbox_prompts_ready;    // romfs-patches-xbox/manifest.tsv was next to romfs-index.bin at start
@@ -915,6 +951,7 @@ static void overlay_init(void) {
         keys_prompts_init();
     }
     heapdef_overlay();
+    draw_overlay();
     added_init();
     if (noverlay) qsort(overlays, noverlay, sizeof *overlays, overlay_order);
     for (size_t k = 1; k < noverlay; k++)

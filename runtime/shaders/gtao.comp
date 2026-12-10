@@ -1,0 +1,92 @@
+#version 450
+// Ambient occlusion, step 1 (runtime/vk_gtao.c, DKB_AO): the visibility of each pixel from the scene depth alone,
+// XeGTAO-style horizon search (Jimenez et al. 2016, "Practical Real-Time Strategies for Accurate Indirect Occlusion";
+// Intel's XeGTAO, MIT, Copyright (C) 2016-2021 Intel Corporation). Adapted from Super Odyssey PC Recomp
+// (https://github.com/Simon3Sarkis/super-odyssey-pc-recomp @ 51da1eeb3804a3759270693135d953a72f88f2c3,
+// runtime/nvn/vulkan/gtao.c gtao_cs; MIT: Copyright (c) 2026 Peiikai (LAS Recomp), Copyright (c) 2026 Power Moon Recomp
+// contributors, Copyright (c) 2026 Super Odyssey PC Recomp contributors). View space: x right, y up, z the distance in front of the camera. The projection is the
+// game's (OpenGL style, row-major, depth = ndc z * 0.5 + 0.5).
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(binding = 0) uniform sampler2D depthTex;
+layout(binding = 1, rg16f) uniform writeonly image2D aoOut;
+// proj: p0 p5 p2 p6; zp: p10 p11 radius falloff-range; misc: width height max-radius-px power; opt.y: step
+layout(push_constant) uniform P { vec4 proj; vec4 zp; vec4 misc; vec4 opt; } pc;
+const float PI = 3.14159265, HALF_PI = 1.57079633;
+float dist(float d) { return abs(pc.zp.y / ((d * 2.0 - 1.0) + pc.zp.x)); }
+vec3 viewPos(vec2 uv, float z) {
+    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    return vec3((ndc.x + pc.proj.z) / pc.proj.x * z, (ndc.y + pc.proj.w) / pc.proj.y * z, z);
+}
+vec3 at(ivec2 q) {
+    ivec2 s = textureSize(depthTex, 0);
+    q = clamp(q, ivec2(0), s - 1);
+    return viewPos((vec2(q) + 0.5) / vec2(s), dist(texelFetch(depthTex, q, 0).r));
+}
+float fastAcos(float x) {
+    float r = -0.156583 * abs(x) + HALF_PI;
+    r *= sqrt(1.0 - abs(x));
+    return x >= 0.0 ? r : PI - r;
+}
+void main() {
+    ivec2 o = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(o, imageSize(aoOut)))) return;
+    ivec2 size = textureSize(depthTex, 0), p = min(o * int(pc.opt.y), size - 1);
+    float d = texelFetch(depthTex, p, 0).r;
+    if (d >= 0.999999) { imageStore(aoOut, o, vec4(1, 0, 0, 0)); return; }   // the sky
+    vec2 px = 1.0 / vec2(size), uv = (vec2(p) + 0.5) * px;
+    vec3 P = viewPos(uv, dist(d));
+    // the normal from the nearer neighbours (the G-buffer's encoding is the game's own)
+    vec3 l = at(p - ivec2(1, 0)), r = at(p + ivec2(1, 0)), u = at(p - ivec2(0, 1)), b = at(p + ivec2(0, 1));
+    vec3 dx = abs(r.z - P.z) < abs(P.z - l.z) ? r - P : P - l;
+    vec3 dy = abs(b.z - P.z) < abs(P.z - u.z) ? b - P : P - u;
+    vec3 V = normalize(-P);
+    vec3 N = normalize(cross(dx, dy));
+    if (dot(N, V) < 0.0) N = -N;
+    float radius = pc.zp.z;
+    float screenR = radius * abs(pc.proj.y) * 0.5 * float(size.y) / P.z;   // pixels
+    if (screenR < 1.0) { imageStore(aoOut, o, vec4(1, P.z, 0, 0)); return; }
+    screenR = min(screenR, pc.misc.z);
+    float falloffRange = pc.zp.w * radius, falloffFrom = radius - falloffRange;
+    float falloffMul = -1.0 / falloffRange, falloffAdd = falloffFrom / falloffRange + 1.0;
+    // interleaved gradient noise for the slice angle and the step offsets (step 2 averages it away)
+    float n0 = fract(52.9829189 * fract(dot(vec2(p), vec2(0.06711056, 0.00583715))));
+    float n1 = fract(n0 * 0.618034 + 0.5 * fract(dot(vec2(p), vec2(0.7548777, 0.5698403))));
+    const int SLICES = 3, STEPS = 4;
+    float vis = 0.0;
+    for (int s = 0; s < SLICES; s++) {
+        float phi = (float(s) + n0) / float(SLICES) * PI;
+        vec2 omega = vec2(cos(phi), -sin(phi));   // screen: y down
+        vec3 dirV = normalize(vec3(omega.x / (pc.proj.x * float(size.x)), -omega.y / (pc.proj.y * float(size.y)), 0.0));
+        vec3 ortho = dirV - dot(dirV, V) * V;
+        vec3 axis = normalize(cross(ortho, V));
+        vec3 projN = N - axis * dot(N, axis);
+        float projLen = length(projN);
+        float signN = sign(dot(ortho, projN));
+        float cosN = clamp(dot(projN, V) / max(projLen, 1e-4), 0.0, 1.0);
+        float n = signN * fastAcos(cosN);
+        float low0 = cos(n + HALF_PI), low1 = cos(n - HALF_PI);
+        float h0c = low0, h1c = low1;
+        for (int j = 0; j < STEPS; j++) {
+            float t = (float(j) + n1) / float(STEPS);
+            t = t * t;
+            vec2 off = round(omega * max(t * screenR, float(j) + 1.0)) * px;
+            vec2 uv0 = uv + off, uv1 = uv - off;
+            vec3 d0 = viewPos(uv0, dist(textureLod(depthTex, uv0, 0.0).r)) - P;
+            vec3 d1 = viewPos(uv1, dist(textureLod(depthTex, uv1, 0.0).r)) - P;
+            float l0 = length(d0), l1 = length(d1);
+            float w0 = clamp(l0 * falloffMul + falloffAdd, 0.0, 1.0), w1 = clamp(l1 * falloffMul + falloffAdd, 0.0, 1.0);
+            float c0 = mix(low0, dot(d0 / l0, V), w0), c1 = mix(low1, dot(d1 / l1, V), w1);
+            h0c = max(h0c, c0);
+            h1c = max(h1c, c1);
+        }
+        projLen = mix(projLen, 1.0, 0.05);
+        float h0 = -fastAcos(h1c), h1 = fastAcos(h0c);
+        h0 = n + clamp(h0 - n, -HALF_PI, HALF_PI);
+        h1 = n + clamp(h1 - n, -HALF_PI, HALF_PI);
+        float a0 = (cosN + 2.0 * h0 * sin(n) - cos(2.0 * h0 - n)) / 4.0;
+        float a1 = (cosN + 2.0 * h1 * sin(n) - cos(2.0 * h1 - n)) / 4.0;
+        vis += projLen * (a0 + a1);
+    }
+    vis = clamp(pow(max(vis / float(SLICES), 0.0), pc.misc.w), 0.03, 1.0);   // (a0 + a1 can dip below 0)
+    imageStore(aoOut, o, vec4(vis, P.z, 0, 0));
+}

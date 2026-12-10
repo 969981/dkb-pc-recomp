@@ -156,6 +156,15 @@ void vk_fsr_destroy(void);
 // swapchain image dst, which is in TRANSFER_DST and holds the scaled picture, and leaves it there; 0 = nothing recorded.
 int vk_smaa_record(VkCommandBuffer cb, VkImage dst, const int to[4]);
 void vk_smaa_release(void);   // before the device goes away
+// Ambient occlusion (vk_gtao.c, DKB_AO): vk_gtao_wanted says the scene's depth and camera are to be noted (as for the
+// temporal upscalers); vk_gtao_record multiplies the occlusion into color, the game's upscaler input, and returns 1
+// when it recorded (the caller's bound state is then gone). vk_scene_depth (vk_dlss.c): the noted scene's depth view
+// and row-major projection when its depth is w x h.
+int vk_gtao_wanted(void);
+struct VkTexImage;
+int vk_gtao_record(VkCommandBuffer cb, const struct VkTexImage *color);
+void vk_gtao_release(void);
+int vk_scene_depth(uint32_t w, uint32_t h, VkImageView *zv, float proj[16]);
 // The scene inputs of one frame for AMD FSR 3.1's frame interpolation (vk_fsr3fi.c), as a temporal upscaler was given
 // them (VkTemporalIn, below): depth, a sampled view of the game's depth image, and motion, a sampled view of the motion
 // vector image in render pixels (previous position minus this one, no jitter), both in GENERAL at the render size, and
@@ -785,6 +794,19 @@ void vk_fsr4_descriptor_buffer(int enabled);
 void vk_fsr4_linear_derivatives(int enabled);
 #endif
 void vk_fsr4_release(void);
+// FSR 4's input pass for another upscaler (XeSS): vk_fsr4_prep_init makes it once (1 when it can be used);
+// vk_fsr4_prep writes scene, zv and mv as vk_fsr4.c's own evaluation does into color (RGBA16F), depth (R32F, 1 - d)
+// and motion (RG16F), storage views of images in GENERAL at w x h.
+int vk_fsr4_prep_init(void);
+void vk_fsr4_prep(VkCommandBuffer cb, VkImageView scene, VkImageView zv, VkImageView mv, uint32_t w, uint32_t h,
+                  VkImageView color, VkImageView depth, VkImageView motion);
+// Intel XeSS through Intel's libxess.dll (vk_xess.c, upscaler = xess, Windows), over the same inputs. vk_xess_wanted:
+// the setting asks for it, the library is there and nothing has failed; when not, upscaler = xess runs vk_fsr3.c
+// (vk_fsr3_wanted). vk_xess_record and vk_xess_release as the FSR 3.1 ones.
+int vk_xess_wanted(void);
+void vk_xess_tick(void);   // once a frame from vk_temporal_idle_tick while XeSS is chosen (the replay thread)
+int vk_xess_record(VkCommandBuffer cb, uint64_t fence, const VkTexImage *in, const VkTexImage *out);
+void vk_xess_release(void);
 // An upscaler the setting no longer chooses gives back what it holds (temporal_idle.h for the rule).
 // vk_temporal_idle_tick (vk_dlss.c) asks once per presented frame, on the replay thread, from op_dispatch; fence is
 // the submission being recorded, which everything that may still use the released objects was recorded in or before.
@@ -797,10 +819,13 @@ int vk_fsr3_holding(void);
 void vk_fsr3_idle_release(void);
 int vk_fsr4_holding(void);
 void vk_fsr4_idle_release(uint64_t fence);
-// An FSR upscaler (3.1 or 4) is chosen: the scene's draws are jittered and noted for it.
-static inline int vk_fsr_wanted(void) { return vk_fsr3_wanted() || vk_fsr4_wanted(); }
+// An FSR upscaler (3.1 or 4) or XeSS is chosen: the scene's draws are jittered and noted for it.
+static inline int vk_fsr_wanted(void) { return vk_fsr3_wanted() || vk_fsr4_wanted() || vk_xess_wanted(); }
 // Any temporal upscaler is chosen.
 static inline int vk_temporal_wanted(void) { return vk_dlss_wanted() || vk_fsr_wanted(); }
+// The scene's depth and camera are noted at its draws (vk_dlss_scene_draw) for a temporal upscaler or the ambient
+// occlusion (vk_gtao.c).
+static inline int vk_scene_wanted(void) { return vk_temporal_wanted() || vk_gtao_wanted(); }
 
 // ---- submission, synchronisation, completion (vk_sync.c, vk_backend.c)
 // Fence values are ctx->timeline values: each submission signals the next one, in submit order. A value counts as done
@@ -898,6 +923,9 @@ void vk_sync_split_finish(void (*tail)(VkCommandBuffer cb, void *arg), void *arg
 // stage named `stage` stores into [addr, addr+size) of guest memory, so a slow part can tell which shader of the part
 // wrote its largest indirect draw's arguments.
 int vk_sync_noting(void);
+void vk_sync_busy_clock_on(void);                          // DKB_GPU_TIMESTAMPS: time every submission part
+int vk_sync_part_pair(void);                               // the timed pair of the part being recorded, -1 none
+int vk_sync_busy_at(int pair, uint64_t g, uint64_t *ns);   // completion thread: GPU busy ns up to timestamp g of pair
 void vk_sync_mark(VkCommandBuffer cb, uint64_t key);   // DKB_PASS_GPU: a timestamp at a pass edge (vk_sync.c)
 void vk_sync_note(int kind, uint64_t a, uint64_t b, uint64_t work);
 void vk_sync_note_args(uint64_t addr);

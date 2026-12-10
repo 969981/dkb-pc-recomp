@@ -329,3 +329,25 @@ set zstd     DKB_ZSTD_NATIVE    0
 site zstd   main 3ce44c 940000b9 94820799   # bl ZSTD_decompressContinue -> page+0x2b0
 site zstd   main 3ce4dc 94000095 94820775   # bl ZSTD_decompressContinue -> page+0x2b0
 site zstd   main 3ce708 9442edf2 948206ee   # bl ZSTD_decompressBegin_usingDDict -> page+0x2c0
+
+# Shadow resolution (shadow_high, F1 Display; off by default). The sun's cascaded shadow map ("shadow_map_depth",
+# a 2-layer depth array) is sized each time it is made by main+0x71cbc (3.2.0 main+0x8186c): width and height = the
+# dynamic resolution's ratio times the shadow setting's base size (2048, ints at +0x1868/+0x1888 of the graphics
+# settings), at most that base size, at least 32, rounded up to 8, stored in the shadow parameters (+0x3d8/+0x3f8 of the
+# shadow object) that the texture, its viewports and the shadow lookups all read. The two loads of the base size are
+# followed by a shift that doubles it (4096 at a ratio of 1): four times the texels, a quarter of the shadow aliasing.
+set shadowhi DKB_SHADOW_HIGH 0
+site shadowhi main 71d18 b958690a b958690a 531f794a   # ldr w10, [x8, #0x1868]; lsl w10, w10, #1 (width)
+site shadowhi main 71d1c b9588908 b9588908 531f7908   # ldr w8, [x8, #0x1888]; lsl w8, w8, #1 (height)
+
+# Shadow reach (shadow_far, F1 Display; off by default). Each view's cascade split list (+0x308 of the view's shadow
+# state, cascade count at +0x228) is filled from the graphics settings: entry 0 the first cascade's start (+0x1a68),
+# entry 1 the split (+0x1a88, 40 m), entry 2 +0x1aa8, and entry [count] the shadows' far end (+0x1ae8, 350 m; with the
+# usual 2 cascades it overwrites entry 2). Three functions fill it, with the loads below; each load of the far end
+# is followed by an add that doubles it, so the last cascade ends at 700 m instead of 350. Measured on 1.0.0
+# with the split forced to 3 m: a far end of 5 m drops Donkey Kong's shadow on the Hilltop, 20 m keeps it, and 5 m
+# doubled twice keeps it too.
+set shadowfar DKB_SHADOW_FAR 0
+site shadowfar main 7e1c4 bd5ae940 bd5ae940 1e202800   # ldr s0, [x10, #0x1ae8]; fadd s0, s0, s0
+site shadowfar main 1d1b74 bd5ae900 bd5ae900 1e202800   # ldr s0, [x8, #0x1ae8]; fadd s0, s0, s0
+site shadowfar main 5727cc bd5aeb60 bd5aeb60 1e202800   # ldr s0, [x27, #0x1ae8]; fadd s0, s0, s0

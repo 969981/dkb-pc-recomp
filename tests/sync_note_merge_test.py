@@ -30,6 +30,7 @@ def source():
 typedef void *VkCommandBuffer;
 typedef struct VkSyncNote VkSyncNote;   // vk.h
 static int ts_cur = -1;                 // vk_sync.c: the pair of the part being recorded, -1 untimed
+static int perf_gpu_timing(void) { return 1; }   // perf.c: the part notes are the perf trace's
 static unsigned checks, failures;
 #define CHECK(c, message) do { checks++; if (!(c)) { failures++; fprintf(stderr, "FAIL: %s\n", message); } } while (0)
 '''

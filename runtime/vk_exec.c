@@ -3249,7 +3249,7 @@ static int par_take(VkExec *ex, const op_hdr *h, const void *a) {
         // DLSS takes the scene's depth and camera from the first scene draw of a pass, in draw order. The slices are
         // recorded at once, so the collection notes it here from ex, which has the draw's targets and binds: a draw
         // the slice later skips (a pipeline still building) may note it, with the same targets and camera.
-        if (!PC.dlss_done && ex->depth.image && vk_temporal_wanted())
+        if (!PC.dlss_done && ex->depth.image && vk_scene_wanted())
             PC.dlss_done = (uint8_t)vk_dlss_scene_draw(ex);
         // DKB_OBJMV notes the slices' draws here, in draw order
         if (__builtin_expect(vk_objmv_on, 0)) vk_objmv_draw(ex, h->op, a);
@@ -4284,7 +4284,7 @@ static const op_hdr *par_collect_walk(VkExec *ex, const op_hdr *h, int d0, int *
             slice_draws++, draws++;
             vk_exec_frame.draws_seen++;
             draws_total++, pass_draws++;
-            if (__builtin_expect(!dlss_done && ex->depth.image && vk_temporal_wanted(), 0))
+            if (__builtin_expect(!dlss_done && ex->depth.image && vk_scene_wanted(), 0))
                 dlss_done = (uint8_t)vk_dlss_scene_draw(ex);
             if (__builtin_expect(vk_objmv_on, 0)) {   // as in par_take
                 // The motion pass reads the draw's vertex attributes (vk_objmv.c geo_note, skin_note): the binds held

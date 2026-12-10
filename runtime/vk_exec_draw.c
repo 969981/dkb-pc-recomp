@@ -5679,7 +5679,7 @@ static int prepare_draw_impl(VkExec *ex, int prim, int32_t count, int restart) {
         dc->B.st_is_pm = dc->PM.valid && !dc->MR.want;
     }
     // Before the jitter in record_fixed. A slice's draws were noted when the pass was collected (vk_exec.c par_take).
-    if (ex->depth.image && !IN_SLICE(dc) && vk_temporal_wanted() &&
+    if (ex->depth.image && !IN_SLICE(dc) && vk_scene_wanted() &&
         (!vk_pre_tonemap_active() ||
          (!dof_is_replaying() && ex->upscale_stage == VK_UPSCALE_STAGE_PRE && vk_exec_pre_tonemap_armed())))
         vk_dlss_scene_draw(ex);
@@ -6859,6 +6859,16 @@ static void blit_image_general(VkCommandBuffer cb, VkImage src, uint32_t sw, uin
                        VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT);
 }
 
+// The ambient occlusion (vk_gtao.c) on the game's upscaler input (texture slot 0), a single-sampled 2D image.
+static int gtao_on_input(VkExec *ex) {
+    uint64_t hs = ex->tex[NVN_STAGE_CS][0];
+    view_t vs;
+    int hvs = 0;
+    const VkTexImage *s = hs ? vk_texture_by_id(&ex->tex_pool, NVN_HANDLE_TEX(hs), &vs, &hvs) : NULL;
+    if (!s || s->samples > 1 || s->type != VK_IMAGE_TYPE_2D || (hvs && vs.set_levels && vs.base_level)) return 0;
+    return vk_gtao_record(ex->cb, s);
+}
+
 static int dlss_upscale(VkExec *ex, const GfxShader *cs, const VkPipeInfo *info, const p_dispatch *d) {
     if (!vk_temporal_wanted()) return 0;
     if (!game_upscaler(ex, cs, info, d)) {
@@ -6918,6 +6928,7 @@ static int dlss_upscale(VkExec *ex, const GfxShader *cs, const VkPipeInfo *info,
         return 0;
     }
     if (vk_fsr4_wanted()) return vk_fsr4_record(ex->cb, ex->fence, s, t);   // AMD FSR 4 (vk_fsr4.c)
+    if (vk_xess_wanted()) return vk_xess_record(ex->cb, ex->fence, s, t);   // Intel XeSS (vk_xess.c)
     return vk_fsr3_wanted() ? vk_fsr3_record(ex->cb, ex->fence, s, t) : vk_dlss_record(ex->cb, ex->fence, s, t);
 }
 
@@ -6988,6 +6999,11 @@ static void op_dispatch(VkExec *ex, const p_dispatch *d) {
     // DKB_REPLAY_PAR helper translating a dispatch leaves it to the replay thread.
     if (!OFF_MAIN(dc) && vk_dlss_wanted() && vk_dlss_warm(ex->cb, ex->fence)) vk_exec_draw_new_cb(ex), ex->dirty = VK_EXEC_DIRTY_ALL;
     if (!OFF_MAIN(dc)) vk_temporal_idle_tick(ex->fence), seen_log();   // once a frame: an upscaler not chosen lets go (vk_dlss.c)
+    // DKB_AO (vk_gtao.c): the occlusion goes into the game's upscaler input before anything reads it. Its passes leave
+    // their own pipeline and descriptors bound, so the dispatch binds its own again below.
+    if (!OFF_MAIN(dc) && vk_gtao_wanted() && !vk_pre_tonemap_active() && game_upscaler(ex, cs, info, d) &&
+        gtao_on_input(ex))
+        vk_exec_draw_new_cb(ex), ex->dirty = VK_EXEC_DIRTY_ALL;
     bind_pipeline(ex, VK_PIPELINE_BIND_POINT_COMPUTE, p);
     dc->c0_dim[0] = (uint32_t)d->x, dc->c0_dim[1] = (uint32_t)d->y, dc->c0_dim[2] = (uint32_t)d->z;
     c0_lay_set(ex, cs);

@@ -462,6 +462,7 @@ typedef struct {
     VkPhysicalDevicePipelineExecutablePropertiesFeaturesKHR pei;
     VkPhysicalDevicePrimitiveTopologyListRestartFeaturesEXT lrs;
     VkPhysicalDeviceDescriptorBufferFeaturesEXT dbuf;
+    VkPhysicalDeviceMutableDescriptorTypeFeaturesEXT mdt;
 #ifdef VK_AMD_anti_lag
     VkPhysicalDeviceAntiLagFeaturesAMD antilag;
 #endif
@@ -541,6 +542,14 @@ static int create_device(void) {
         }
         else vk_fsr4_descriptor_buffer(0);
     }
+    // Intel XeSS (vk_xess.c, upscaler = xess) asks for mutable descriptor types; enabled wherever the device has them,
+    // so the upscaler can be chosen while the game runs (nothing of ours uses them). Windows only, as XeSS is.
+#ifdef _WIN32
+    if (has_ext(ep, ne, VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME)) {
+        ext[n_ext++] = VK_EXT_MUTABLE_DESCRIPTOR_TYPE_EXTENSION_NAME;
+        CHAIN(mdt, VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MUTABLE_DESCRIPTOR_TYPE_FEATURES_EXT);
+    }
+#endif
     if (has_ext(ep, ne, VK_EXT_MEMORY_BUDGET_EXTENSION_NAME)) { g_vk.has_memory_budget = 1; ext[n_ext++] = VK_EXT_MEMORY_BUDGET_EXTENSION_NAME; }
     if (vk_hdr_wanted() && has_ext(ep, ne, VK_EXT_HDR_METADATA_EXTENSION_NAME)) {   // the display's peak (vk_hdr_metadata)
         g_vk.has_hdr_metadata = 1;
@@ -741,9 +750,11 @@ static void destroy_all(void) {
     if (g_vk.device) vk_clear_shutdown(g_vk.device);
     if (g_vk.device) vk_dlss_release();
     if (g_vk.device) vk_sidecar_release();
+    if (g_vk.device) vk_gtao_release();   // DKB_AO's passes (vk_gtao.c)
     if (g_vk.device) vk_fsr_destroy();   // the window scaling's passes, which FSR 3.1's RCAS shares (vk_fsr.c)
     if (g_vk.device) vk_fsr3_release();
     if (g_vk.device) vk_fsr4_release();
+    if (g_vk.device) vk_xess_release();
     if (g_vk.device) vk_objmv_release();   // DKB_OBJMV's motion pass
     if (g_vk.device) vk_astc_release();
     if (g_vk.device) vk_crumbs_release();

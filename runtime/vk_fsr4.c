@@ -523,15 +523,17 @@ static int make_prep(void) {
 
 // The input pass: scene (the upscaler's input), zv (the scene depth) and mv (the camera motion vectors, in an image
 // that may be larger than the render size) into color (RGBA16F), depth (R32F, 1 - d) and motion (RG16F), storage views
-// of images in GENERAL at the render size w x h. The recorder takes the push like vk_fsr3.c's passes.
-static void prep(VkCommandBuffer cb, VkImageView scene, VkImageView zv, VkImageView mv, uint32_t w, uint32_t h) {
+// of images in GENERAL at the render size w x h. The recorder takes the push like vk_fsr3.c's passes. XeSS
+// (vk_xess.c) takes the same inputs through vk_fsr4_prep.
+static void prep_into(VkCommandBuffer cb, VkImageView scene, VkImageView zv, VkImageView mv, uint32_t w, uint32_t h,
+                      VkImageView color, VkImageView depth, VkImageView motion) {
     const int32_t size[2] = {(int32_t)w, (int32_t)h};
     VkDescriptorImageInfo ii[6] = {{VK_NULL_HANDLE, scene, VK_IMAGE_LAYOUT_GENERAL},
                                    {VK_NULL_HANDLE, zv, VK_IMAGE_LAYOUT_GENERAL},
                                    {VK_NULL_HANDLE, mv, VK_IMAGE_LAYOUT_GENERAL},
-                                   {VK_NULL_HANDLE, G.color.view, VK_IMAGE_LAYOUT_GENERAL},
-                                   {VK_NULL_HANDLE, G.depth.view, VK_IMAGE_LAYOUT_GENERAL},
-                                   {VK_NULL_HANDLE, G.motion.view, VK_IMAGE_LAYOUT_GENERAL}};
+                                   {VK_NULL_HANDLE, color, VK_IMAGE_LAYOUT_GENERAL},
+                                   {VK_NULL_HANDLE, depth, VK_IMAGE_LAYOUT_GENERAL},
+                                   {VK_NULL_HANDLE, motion, VK_IMAGE_LAYOUT_GENERAL}};
     VkWriteDescriptorSet wr[6];
     for (uint32_t i = 0; i < 6; i++)
         wr[i] = (VkWriteDescriptorSet){.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstBinding = i, .descriptorCount = 1,
@@ -541,6 +543,17 @@ static void prep(VkCommandBuffer cb, VkImageView scene, VkImageView zv, VkImageV
     rec_push(G.push, cb, VK_PIPELINE_BIND_POINT_COMPUTE, G.prep_layout, 0, 6, wr);
     vkCmdPushConstants(cb, G.prep_layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof size, size);
     vkCmdDispatch(cb, (w + 7) / 8, (h + 7) / 8, 1);
+}
+
+static void prep(VkCommandBuffer cb, VkImageView scene, VkImageView zv, VkImageView mv, uint32_t w, uint32_t h) {
+    prep_into(cb, scene, zv, mv, w, h, G.color.view, G.depth.view, G.motion.view);
+}
+
+int vk_fsr4_prep_init(void) { return make_prep(); }
+
+void vk_fsr4_prep(VkCommandBuffer cb, VkImageView scene, VkImageView zv, VkImageView mv, uint32_t w, uint32_t h,
+                  VkImageView color, VkImageView depth, VkImageView motion) {
+    prep_into(cb, scene, zv, mv, w, h, color, depth, motion);
 }
 
 // A view of one of the game's images for this frame only (it goes when the submission is done).

@@ -72,7 +72,7 @@ static float dkb_scene_ratio(void) {
     char tail;
     // dlss_mode names a ratio for the temporal upscalers, and applies only while scene_res is auto
     const char *up = cfg_value("DKB_UPSCALER");
-    int temporal = !strcmp(up, "dlss") || !strcmp(up, "fsr3") || !strcmp(up, "fsr4");
+    int temporal = !strcmp(up, "dlss") || !strcmp(up, "fsr3") || !strcmp(up, "fsr4") || !strcmp(up, "xess");
     if (!strcmp(value, "auto") && temporal && (ratio = dkb_dlss_mode_ratio(cfg_value("DKB_DLSS_MODE"))) != 0) {
         static int logged;
         if (!logged++) rt_log("Bananza resolution: dlss_mode = %s sets the 3D scene ratio %.3f (scene_res is auto)",
@@ -252,7 +252,7 @@ void dkb_native_aa_live(void) {
     if (native_set < 0) return;
     const char *up = cfg_value("DKB_UPSCALER");
     int want = scene_ratio_now > 0 && scene_ratio_now < 1.0005f &&
-               (!strcmp(up, "fsr4") || !strcmp(up, "fsr3") || !strcmp(up, "dlss"));
+               (!strcmp(up, "fsr4") || !strcmp(up, "fsr3") || !strcmp(up, "dlss") || !strcmp(up, "xess"));
     if (want == native_on) return;
     __atomic_store_n(&native_on, want, __ATOMIC_RELAXED);
     rt_patch_switch(native_set, want);

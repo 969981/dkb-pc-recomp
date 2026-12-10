@@ -14,6 +14,7 @@
 #include "host.h"
 #include "platform/platform.h"
 #include "spirv_hdr_shoulder.h"
+#include "spirv_inline.h"
 #include "spirv_lq_fold.h"
 #include "spirv_nan_guard.h"
 #include "spirv_precise_fma.h"
@@ -263,6 +264,24 @@ static uint32_t *precise_fma(const uint32_t *w, uint64_t words, uint64_t *out_n)
     return o;
 }
 
+// DKB_SPIRV_INLINE=1 (off by default): the calls to the translator's small helper functions are inlined
+// (spirv_inline.c), after Super Odyssey's trivial-inline post-pass; the driver then gets one function per small helper
+// fewer to decide about. Last, on the module every other rewrite has made.
+static uint32_t *inline_calls(const uint32_t *w, uint64_t words, uint64_t *out_n) {
+    static int on = -1;
+    if (on < 0) {
+        const char *e = cfg_get("DKB_SPIRV_INLINE");
+        on = e && *e && strcmp(e, "0") != 0;
+        if (on) rt_log("vk: DKB_SPIRV_INLINE: calls to trivial functions are inlined");
+    }
+    if (!on) return NULL;
+    unsigned calls = 0;
+    uint64_t n = 0;
+    uint32_t *o = spirv_inline(w, words, &n, &calls);
+    if (o) *out_n = n;
+    return o;
+}
+
 uint32_t *gfx_spirv_final(const GfxShader *src, const uint32_t *w, uint64_t words, int geometry_chain,
                           uint32_t clip_cull_limit, uint64_t *out_words) {
     uint64_t lq_n = 0;
@@ -324,13 +343,16 @@ uint32_t *gfx_spirv_final(const GfxShader *src, const uint32_t *w, uint64_t word
     if (nan) w = nan;
     uint32_t *pf = precise_fma(w, words, &words);   // last: the rewrites before it may add multiplies
     if (pf) w = pf;
+    uint32_t *inl = inline_calls(w, words, &words);
+    if (inl) w = inl;
     spv_dump(w, words, src);
     uint64_t ov_n = 0;
     uint32_t *ov = spv_override(w, words, &ov_n);
     if (ov) w = ov, words = ov_n;
     // w is the last copy made, or still the caller's module: that copy is the result, the earlier ones go
-    uint32_t *last = ov ? ov : pf ? pf : nan ? nan : hs ? hs : fmz ? fmz : suv ? suv : fixed ? fixed : lq;
+    uint32_t *last = ov ? ov : inl ? inl : pf ? pf : nan ? nan : hs ? hs : fmz ? fmz : suv ? suv : fixed ? fixed : lq;
     if (ov != last) free(ov);
+    if (inl != last) free(inl);
     if (pf != last) free(pf);
     if (nan != last) free(nan);
     if (hs != last) free(hs);

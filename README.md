@@ -123,7 +123,10 @@ passes for the MoltenVK terrain (#697), the pre-tonemap DLSS follow-ups (#693, #
 (#702), Quit game closing at once on Intel GPUs (#3), DLSS on update 3.2.0 at the default `dlss_mode = auto` and at
 `ultra_performance`, where 0.6.0 fell back to the game's own upscaler, the RomFS read straight from your `.nup` files, without
 the 9 GB `romfs.bin` (#545), a "Match monitor" frame rate limit (72 fps on a 144 Hz monitor, with "Allow higher frame
-rates") and frame pacing held to 59.94 Hz monitors, which dropped a frame every 17 s.
+rates") and frame pacing held to 59.94 Hz monitors, which dropped a frame every 17 s. New in F1 Display:
+ambient occlusion, FXAA, Intel XeSS (`upscaler = xess`, with Intel's `libxess.dll`), a decoration draw distance (50 %
+draws about 45 % fewer objects a frame) high-resolution shadows (a 4096 shadow map) and far shadows (the shadow map covers 700 m instead of 350). For testers, off by default:
+GPU timestamps that follow the GPU busy time (`DKB_GPU_TIMESTAMPS=1`) and inlined shader helpers (`DKB_SPIRV_INLINE=1`).
 
 Progress: [roadmap #10](https://github.com/Lucas-blip-png/dkb-pc-recomp/issues/10). If you own a handheld, the
 [tester guide](docs/tester-guide.md) says what to measure.
