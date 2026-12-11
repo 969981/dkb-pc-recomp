@@ -31,6 +31,7 @@
 #include <string.h>
 
 #include "cfg.h"
+#include "fi_sequence.h"
 #include "host.h"
 #include "platform/platform.h"
 #include "vk.h"
@@ -272,7 +273,7 @@ static const VkImageSubresourceRange ALL_LEVELS = {VK_IMAGE_ASPECT_COLOR_BIT, 0,
 // The inputs of the frame being presented, noted by the upscaler and taken at the present (see the top).
 static PlatMutex nl = PLAT_MUTEX_INIT;
 static VkFiInputs noted;
-static uint64_t note_count;
+static FiSequence note_seq;   // under nl
 
 // The upscaled pictures before the HUD (vk_fsr3fi_note_picture), a ring of copies (nl): the present thread reads frame
 // N's copy while the replay thread may already be recording frame N + 1, so the copy is not written again until two
@@ -430,10 +431,10 @@ int vk_fsr3fi_wanted(void) {
     return !strcmp(cfg_value("DKB_FRAME_GEN_BY"), "fsr3") && capable() && !G.failed;
 }
 
-// The frame's inputs are noted for AMD's interpolation, or for DLSS Frame Generation (vk_dlssg.cpp), which takes the
-// same depth, motion and picture before the HUD.
+// The frame's inputs are noted for AMD's interpolation, or for AMD's machine-learning frame generation (vk_fsr4fi.c)
+// or DLSS Frame Generation (vk_dlssg.cpp), which take the same depth, motion and picture before the HUD.
 static int inputs_wanted(void) {
-    return vk_fsr3fi_wanted() || vk_dlssg_wanted();
+    return vk_fsr3fi_wanted() || vk_fsr4fi_wanted() || vk_dlssg_wanted();
 }
 
 // The sampler, the counters, the constants buffer and the pipelines, once per device.
@@ -658,7 +659,7 @@ void vk_fsr3fi_note(const VkTemporalIn *t, uint32_t w, uint32_t h) {
             noted = (VkFiInputs){.valid = 1, .depth = t->depth, .motion = t->mv, .render_width = w, .render_height = h,
                                  .tan_half_fov_x = dtv[2], .jitter = {t->jx, t->jy},
                                  .frame_ms = last_ns && now - last_ns < 250000000ull ? (float)(now - last_ns) / 1e6f : 16.667f,
-                                 .reset = t->reset, .sequence = ++note_count, .motion_image = t->mv_image,
+                                 .reset = t->reset, .sequence = fi_sequence_noted(&note_seq), .motion_image = t->mv_image,
                                  .has_to_prev = !t->reset};
             memcpy(noted.device_to_view_depth, dtv, sizeof dtv);
             memcpy(noted.proj, t->proj, sizeof noted.proj);
@@ -765,6 +766,8 @@ void vk_fsr3fi_note_picture(VkCommandBuffer cb, const VkTexImage *out) {
 int vk_fsr3fi_take(VkFiInputs *out) {
     plat_mutex_lock(&nl);
     *out = noted;
+    // a present without inputs comes between the frames around it: the next inputs' number says so (fi_sequence.h)
+    fi_sequence_taken(&note_seq, noted.valid);
     noted.valid = 0;   // once: a present never interpolates with another frame's depth and motion
     plat_mutex_unlock(&nl);
     return out->valid;

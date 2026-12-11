@@ -67,6 +67,7 @@ typedef struct Mixer {
     uint64_t *sink_address; uint32_t *sink_size, *sink_offset, *sink_old, *sink_written;
     unsigned reported;                             // one-time reports
     float voice_scratch[6][MAX_FRAME], filter_scratch[MAX_FRAME], output_scratch[MAX_FRAME * OUT_MAX];
+    double mix_energy[256]; uint64_t mix_frames;   // DKB_AUDIO_MIX_LOG: each submix's summed square, since the last line
     double level_sum[2], level_peak[2]; uint64_t level_frames; int first_sound_logged;   // front left [0], front right [1]
     int prefill;                                   // render blocks
 } Mixer;
@@ -82,6 +83,35 @@ static float host_volume(void) {
     if (ver == seen) return v;
     seen = ver;
     double pct = cfg_double("DKB_VOLUME");
+    v = (float)((pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100);
+    return v;
+}
+// DKB_MUSIC_VOLUME (music_volume): the music alone, in percent (0..100), live. Bananza (1.0.0 and 3.2.0) opens one
+// renderer with 15 submixes in two chains: 1 -> 4 -> 3 -> 0, the only one with sound at the title screen, where only
+// the music plays, and back once a stage's music starts; and 10, 11, 12 -> 13 -> 0, silent at the title screen and
+// active in play (effects, voices). Measured with DKB_AUDIO_MIX_LOG. The gain goes on submix 3's way into the final
+// mix, and only while the renderer has that layout; another layout keeps the music at the game's level, said once
+// when it lasts 1000 renders (5 s at 48 kHz in blocks of 240), since the game sets its submixes up over its first ones.
+static int music_mix(AudioRenderer *r) {
+    static int said;
+    static unsigned misses;
+    int ok = r->param.submix_count == 15 && r->mixes[3].in_use && r->mixes[3].dest_mix_id == 0 &&
+             r->mixes[4].in_use && r->mixes[4].dest_mix_id == 3;
+    misses = ok ? 0 : misses + 1;
+    if (misses == 1000 && !said) {
+        said = 1;
+        rt_log("audio: music_volume: this renderer's submixes are not the layout it knows (music in submix 3): "
+               "the music stays at the game's level");
+    }
+    return ok ? 3 : -1;
+}
+static float music_volume(void) {
+    static float v = 1.0f;
+    static unsigned seen = ~0u;
+    unsigned ver = cfg_version();
+    if (ver == seen) return v;
+    seen = ver;
+    double pct = cfg_double("DKB_MUSIC_VOLUME");
     v = (float)((pct < 0 ? 0 : pct > 100 ? 100 : pct) / 100);
     return v;
 }
@@ -971,23 +1001,48 @@ void audio_mixer_render(AudioRenderer *r, double seconds) {
     }
     /* Every direct or splitter-fed source precedes its destination submix. */
     int order[256], n = mix_order(r, order);
+    static int mix_log = -1;
+    if (mix_log < 0) { const char *e = cfg_get("DKB_AUDIO_MIX_LOG"); mix_log = e && *e == '1'; }
+    const int music = music_volume() < 1.0f ? music_mix(r) : -1;
     for (int a = 0; a < n; a++) {
         mix_effects(r, order[a]);
         const AudrenMixIn *x = &r->mixes[order[a]]; int src = m->offset[order[a]];
+        const float xv = x->volume * (order[a] == music ? music_volume() : 1.0f);
+        if (mix_log) for (int c = 0; c < x->buffer_count && c < 24; c++) {
+            const float *b = mixbuf(m, src + c);
+            for (int k = 0; k < frames; k++) m->mix_energy[order[a]] += (double)b[k] * b[k];
+        }
         if (x->dest_splitter_id != SPLITTER_UNUSED && x->dest_splitter_id < (uint32_t)m->nsplit) {
             const SplitInfo *s = &m->split[x->dest_splitter_id];
             for (int c = 0; c < x->buffer_count && c < 24; c++) for (int k = c; k < s->ndest; k += x->buffer_count) {
                 SplitDest *d = &m->dest[s->ids[k]];
                 if (!d->used || !mix_valid(r, d->dest)) continue;
                 const float *source=splitter_filter(d,mixbuf(m,src+c),filtered,frames);
-                for (int b = 0; b < r->mixes[d->dest].buffer_count && b < 24; b++) accumulate(m, m->offset[d->dest] + b, source, d->vol[b] * x->volume, frames);
+                for (int b = 0; b < r->mixes[d->dest].buffer_count && b < 24; b++) accumulate(m, m->offset[d->dest] + b, source, d->vol[b] * xv, frames);
             }
         } else if (mix_valid(r, x->dest_mix_id)) {
             for (int c = 0; c < x->buffer_count && c < 24; c++)
-                for (int b = 0; b < r->mixes[x->dest_mix_id].buffer_count && b < 24; b++) accumulate(m, m->offset[x->dest_mix_id] + b, mixbuf(m, src + c), x->mix[c][b] * x->volume, frames);
+                for (int b = 0; b < r->mixes[x->dest_mix_id].buffer_count && b < 24; b++) accumulate(m, m->offset[x->dest_mix_id] + b, mixbuf(m, src + c), x->mix[c][b] * xv, frames);
         }
     }
     if (r->mixes[0].in_use) mix_effects(r, 0);
+    if (mix_log && r->mixes[0].in_use) for (int c = 0; c < r->mixes[0].buffer_count && c < 24; c++) {
+        const float *b = mixbuf(m, m->offset[0] + c);
+        for (int k = 0; k < frames; k++) m->mix_energy[0] += (double)b[k] * b[k];
+    }
+    // DKB_AUDIO_MIX_LOG=1 (diagnostic): about every 5 s, each submix's level (RMS over its buffers, in dB) and where it
+    // goes, to tell which of the game's submixes carries the music, the voices or the effects; 0 is the final mix.
+    if (mix_log && (m->mix_frames += (uint64_t)frames) >= (uint64_t)r->param.sample_rate * 5) {
+        char line[2048]; int len = 0;
+        for (int i = 0; i < mc && len < (int)sizeof line - 64; i++) if (r->mixes[i].in_use) {
+            double e = m->mix_energy[i] / ((double)m->mix_frames * (r->mixes[i].buffer_count ? r->mixes[i].buffer_count : 1));
+            len += snprintf(line + len, sizeof line - (size_t)len, " %d->%d %.0f dB vol %.2f;", i,
+                            r->mixes[i].dest_mix_id, e > 1e-12 ? 10 * log10(e) : -120.0, r->mixes[i].volume);
+        }
+        rt_log("audio: submix levels:%s", line);
+        memset(m->mix_energy, 0, sizeof m->mix_energy);
+        m->mix_frames = 0;
+    }
     /* device sink */
     const AudrenSinkIn *sink = NULL;int circular=0;
     for (int i = 0; i < r->param.sink_count; i++) if (r->sinks[i].in_use) {

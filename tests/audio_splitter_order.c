@@ -20,6 +20,9 @@ void rt_fatal(const char *format, ...) {
 }
 static float host_volume(void) { return 1.0f; }
 static const char *cfg_get(const char *name) { (void)name; return NULL; }   // DKB_AUDIO_DUMP stays off
+// DKB_MUSIC_VOLUME (audio_mixer.c music_mix): left at 100 here, so the music submix keeps the game's volume
+static int music_mix(void *r) { (void)r; return -1; }
+static float music_volume(void) { return 1.0f; }
 static void level_note(AudioRenderer *r,Mixer *m,const float *lr,int frames) {
     (void)r;(void)m;(void)lr;(void)frames; // output metering has no routing effect
 }

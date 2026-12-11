@@ -57,6 +57,7 @@ static Nits nits(void) {
 
 // The paper white the game is told with native HDR, and the lifted picture's white otherwise (hdr_game_nits).
 float vk_hdr_game_nits(void) { return nits().game; }
+float vk_hdr_peak_nits(void) { return nits().peak; }
 
 // ---- swapchain
 

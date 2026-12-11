@@ -21,6 +21,11 @@
 extern char **environ;
 #define ENV_LIST environ
 #endif
+#ifdef __linux__
+#include <dlfcn.h>
+
+#include "ngx_model.h"
+#endif
 
 #define PREFIX "DKB_"
 #define PREFIX_LEN 4
@@ -38,7 +43,7 @@ static int save_ok = 1;                         // the last cfg_save_to wrote (o
 // logged as unknown. A new variable goes here too, or its ini key logs a harmless "unknown key" line.
 static const char *const known[] = {
     "GS_FALLBACK", "GS_DEPTH", "GS_BATCH", "PUSH_SSBO", "CS_SSBO_LEN", "PRECISE_FMA",
-    "AB", "AMIIBO", "AO", "AO_DEBUG", "AO_FADE", "AO_POWER", "AO_RADIUS", "AO_STRENGTH", "AMIIBO_DIR", "AMIIBO_FOLDER", "ANTILAG", "AP_FAULT", "AP_SAFE", "APP_POOL", "ASPECT", "ASPECT_PATCH", "ASSUME_FOCUS", "ASTC", "ASTC_BC", "ASTC_BC1", "ASTC_TIME", "ASYNC_PREEMPT", "AUDIO", "AUDIO_CHANNELS", "AUDIO_DUMP", "AUDIO_OFF", "AUDIO_PERIOD", "AUDIO_PREFILL_MS", "AUDIO_SRC",
+    "AB", "AMIIBO", "AO", "AO_DEBUG", "AO_FADE", "AO_POWER", "AO_RADIUS", "AO_STRENGTH", "AMIIBO_DIR", "AMIIBO_FOLDER", "ANTILAG", "AP_FAULT", "AP_SAFE", "APP_POOL", "ASPECT", "ASPECT_PATCH", "ASSUME_FOCUS", "ASTC", "ASTC_BC", "ASTC_BC1", "ASTC_TIME", "ASYNC_PREEMPT", "AUDIO", "AUDIO_CHANNELS", "AUDIO_DUMP", "AUDIO_MIX_LOG", "AUDIO_OFF", "AUDIO_PERIOD", "AUDIO_PREFILL_MS", "AUDIO_SRC",
     "BACKGROUND_WINDOW", "BIND_A", "BIND_B", "BIND_DOWN", "BIND_L", "BIND_LCLICK", "BIND_LEFT", "BIND_LSTICK_DOWN", "BIND_LSTICK_LEFT",
     "BIND_LSTICK_RIGHT", "BIND_LSTICK_UP", "BIND_MINUS",
     "BIND_PLUS", "BIND_R", "BIND_RCLICK", "BIND_RIGHT", "BIND_RSTICK_DOWN", "BIND_RSTICK_LEFT", "BIND_RSTICK_RIGHT", "BIND_RSTICK_UP",
@@ -48,40 +53,40 @@ static const char *const known[] = {
     "BIND_MAP_ZL", "BIND_MAP_ZR", "BIND_MAP_PLUS", "BIND_MAP_MINUS", "BIND_MAP_LEFT", "BIND_MAP_UP", "BIND_MAP_RIGHT",
     "BIND_MAP_DOWN", "BIND_MAP_LSTICK_LEFT", "BIND_MAP_LSTICK_UP", "BIND_MAP_LSTICK_RIGHT", "BIND_MAP_LSTICK_DOWN",
     "BIND_MAP_RSTICK_LEFT", "BIND_MAP_RSTICK_UP", "BIND_MAP_RSTICK_RIGHT", "BIND_MAP_RSTICK_DOWN",
-    "BIND_ZL", "BIND_ZR", "BLOCK_VIEWS_3D", "CLOTH_REALTIME", "CMD_REC_FAST", "CMD_TRACK_FAST", "COLOR_BRIGHTNESS", "COLOR_CONTRAST", "COLOR_GAMMA", "COLOR_PRESET", "COLOR_SATURATION", "COPY_SHARDS", "DRAW_DISTANCE", "CORE_DIAG", "CORE_WAITS", "CRIT", "CRUMB_BIND", "CRIT_OUT", "CRT_FILTER", "CUBEMAP_RATE", "CRT_LINES", "DEBUG_MENU", "DESC_C0_SERIAL", "DESC_KEEP", "DESC_SAMP_GEN", "DESC_STAGE_ORIGIN", "DESC_TD_HASH", "DESC_TEMPLATE", "DEVICE_PROFILE", "DLSS_LOG", "DLSS_MODE", "DLSS_PRE_TONEMAP", "DLSS_PRE_TONEMAP_DOF", "PRESET", "DLSS_PRESET", "DLSS_WARM_FULL", "DRAW_FAST", "DRAW_MERGE", "DRAW_PROFILE", "DUMP", "DUMP_BUF", "DUMP_DIR", "DUMP_LOG", "DUMP_UBO", "DYN_KEEP", "DYN_UBO",
-    "EXEFS", "EXPERIMENTAL_GEOMETRY", "FEEDBACK", "FIXED_STEP", "FIX_C0", "FIX_INDIRECT_RESET", "FIX_LQ_FOLD", "FIX_SCREEN_UV", "FIX_VS_FAULT", "FIX_ZERO", "FLIGHT", "FLIGHT_AT", "FLIGHT_DIR", "FNPROF", "FNPROF_OUT", "FLIGHT_FRAMES", "FLIGHT_SPIKE_MS",
-    "FLIGHT_THUMBS", "CONSOLE", "COOP", "COOP_PAD_DEVICE", "FMZ", "FMZ_SEL", "FOV", "FOV_PATCH", "FPS60", "FPS_LIMIT", "FRAME_GEN", "FRAME_GEN_BY", "FREEZE_IDLE", "FRZ_LAZY", "FRZ_WHOLE", "FSR3_SHADING_CHANGE", "FSR3_SHARPNESS", "FSR4_LDR", "FSR_DIR", "FREE_CORES", "FULLSCREEN", "GPL", "GPL_DRAW_BUILD", "GPU", "GPU_CHECKPOINTS", "GPU_HANG_S",
+    "BIND_ZL", "BIND_ZR", "BLOCK_VIEWS_3D", "CLOTH_REALTIME", "CMD_REC_FAST", "CMD_TRACK_FAST", "COLOR_BRIGHTNESS", "COLOR_CONTRAST", "COLOR_GAMMA", "COLOR_PRESET", "COLOR_SATURATION", "COPY_SHARDS", "DRAW_DISTANCE", "CORE_DIAG", "CORE_WAITS", "CRIT", "CRUMB_BIND", "CRIT_OUT", "CRT_FILTER", "CUBEMAP_RATE", "CRT_LINES", "DEBUG_MENU", "DESC_C0_SERIAL", "DESC_KEEP", "DESC_SAMP_GEN", "DESC_STAGE_ORIGIN", "DESC_TD_HASH", "DESC_TEMPLATE", "DEVICE_PROFILE", "DLSS_LOG", "DLSS_MODE", "DLSS_PRE_TONEMAP", "DLSS_PRE_TONEMAP_DOF", "MUSIC_VOLUME", "PRESET", "DLSS_PRESET", "DLSS_WARM_FULL", "DRAW_FAST", "DRAW_MERGE", "DRAW_PROFILE", "DUMP", "DUMP_BUF", "DUMP_DIR", "DUMP_LOG", "DUMP_UBO", "DYN_KEEP", "DYN_UBO",
+    "EXEFS", "EXPERIMENTAL_GEOMETRY", "FEEDBACK", "FG_DUMP", "FIXED_STEP", "FIX_C0", "FIX_INDIRECT_RESET", "FIX_LQ_FOLD", "FIX_SCREEN_UV", "FIX_VS_FAULT", "FIX_ZERO", "FLIGHT", "FLIGHT_AT", "FLIGHT_DIR", "FNPROF", "FNPROF_OUT", "FLIGHT_FRAMES", "FLIGHT_SPIKE_MS",
+    "FLIGHT_THUMBS", "CONSOLE", "COOP", "COOP_PAD_DEVICE", "FMZ", "FMZ_SEL", "FOV", "FOV_PATCH", "FPS60", "FPS_LIMIT", "FRAME_GEN", "FRAME_GEN_BY", "FREEZE_IDLE", "FRZ_LAZY", "FRZ_WHOLE", "FSR3_SHADING_CHANGE", "FSR3_SHARPNESS", "FSR4FI_PACK", "FSR4_LDR", "FSR_DIR", "FREE_CORES", "FULLSCREEN", "GPL", "GPL_DRAW_BUILD", "GPU", "GPU_CHECKPOINTS", "GPU_HANG_S",
     "GPU_INDEX", "GPU_NAME", "GPU_TIMESTAMPS", "GPU_WRITE_SNAP", "GS_STORAGE_WRITEBACK", "GYRO_AUTO_BIAS", "GYRO_BIAS_PAD", "GYRO_BIAS_X", "GYRO_BIAS_Y", "GYRO_BIAS_Z", "GYRO_CALIBRATION", "HDR", "HDR_GAME_NITS", "HDR_NATIVE", "HDR_PEAK_NITS", "HDR_SHOULDER", "HDR_TRACE", "HDR_UI_NITS", "HEADLESS", "HEAP_LAZY", "HIGHFPS_FIX", "HOLD_TAKEBACK", "HOSTFN_FAST", "HOST_PROPS_CACHE", "INPUT", "INPUT_RECORD", "INPUT_SCRIPT", "LANG", "LAZY_CHUNK_KB", "LIB_PREBUILD",
     "LIB_PREBUILD_KEEP", "LIB_PREBUILD_THREADS", "LIST_RESTART", "LOCALE", "LOCK_HOLDS", "LOD_BIAS", "LOD_GUARD", "LOOKAHEAD", "MAP_STATE", "MEMORY", "MEM_AVAIL_RESERVE_MB", "MEM_COMMIT_RESERVE_MB", "MEM_FAST", "MEM_REPORT", "MEM_TRIM", "MENU_HINT", "MENU_LANG", "MENU_SCALE", "MENU_THEME", "MENU_TEST", "MODS_DISABLED", "MODS_ORDER",
     "MENU_TEST_DIR", "MENU_TEST_SET", "MERGE_STATS", "MINIMAL_LAYOUT", "MIRROR_BUDGET", "MIRROR_DIFF", "MIRROR_GAP", "MIRROR_OWN", "MIRROR_PRESNAP", "MIRROR_STAGED", "MOTION", "MOUSE_CAMERA", "MOUSE_SENS", "MOVIE_HOST", "MOVIE_PACE", "MTL_DUMP", "MUTEX_SPIN", "MVK_UPSCALE_BLIT", "NAN_GUARD", "NATIVE_GS", "NX2_READ_NOWAIT",
     "NVN2_MODE_TRACE", "NVN2_MODE_TRACE_START_MS", "NVN2_MODE_TRACE_DURATION_MS", "OBJMV", "OBJMV_PROGS", "OBJMV_READ", "ONE_PER_CORE", "OPERATION_MODE", "OUTPUT_RES", "PAD_BACKGROUND", "PAD_DEVICE", "PAD2_DEVICE", "PAD_FULLSCREEN_HOLD", "PAD_LAYOUT", "PAD_LIBUSB", "PAD_SHORTCUTS", "PAD_PROMPTS", "PAR_COLLECT_WALK", "PAR_DEFER", "PAR_DEFER_DEPTH", "PAR_FB", "PAR_FB_CHECK", "PAR_INDIRECT", "PASS_GPU", "PATCH_OUTPUT", "PATCH_SCENE", "PCACHE_GATE", "PCACHE_QUIET", "PERF_OVERLAY", "PERF_SLOW_GPU_MS", "PERF_SLOW_MS", "PIPELINE_CACHE", "PIPE_MEMO", "PIPE_PREBUILD", "PIPE_SKIP", "PIPE_SYNC", "PIPE_WAIT", "POOL_FINI_WAIT", "POOL_IMPORT_LOG", "POOL_LAZY",
     "PRESENT_HOLD", "PREWARM_XLATE", "PROBE_MOVIE", "PROBE_MOVIE_SHOT", "PROFILE", "PROFILE_CHAINS", "PROFILE_DIR", "PROFILE_FRAMES",
-    "PROFILE_MAIN", "PROFILE_RENDER", "PROFILE_REPLAY", "PROFILE_SLOW", "PROFILE_VQ", "PUSH_SKIP", "PUSH_STAGE", "RDOC", "RDOC_DIR", "RDOC_DLL", "REACTIVE_MASK", "REALTIME", "REALTIME_MAX_FPS", "REC_BEGIN", "REC_END", "REC_SUBMIT", "REEXEC",
+    "PROFILE_MAIN", "PROFILE_RENDER", "PROFILE_REPLAY", "PROFILE_SLOW", "PROFILE_VQ", "PUSH_SKIP", "PUSH_STAGE", "RDOC", "RDOC_DIR", "RDOC_DLL", "REACTIVE_MASK", "REALTIME", "REALTIME_MAX_FPS", "REC_BEGIN", "REC_END", "REC_SUBMIT", "REEXEC", "REFLEX",
     "RENDER_SCALE", "RENHDRUM", "SCENE_RES", "SCHED_HANDOFF", "REPLAY_ASYNC", "REPLAY_HELPERS", "REPLAY_PAR", "REPLAY_THREADS", "CALL_REF", "RESET_BATCH", "RESET_CPU_LIST", "RESET_FAST",
     "REPLAY_CHECK", "RESOLVE_CHECK", "ROMFS", "ROMFS_DIR", "ROMFS_INDEX", "ROMFS_MMAP", "ROMFS_MODS", "ROMFS_NUP", "ROMFS_PATCHES",
     "ROMFS_PROOF_DIR", "ROMFS_VERIFY", "RUMBLE", "RUMBLE_CURVE", "RUMBLE_HD", "RUMBLE_STRENGTH", "RUMBLE_TRIGGERS", "SHADER_CACHE",
     "SHADER_LOAD_QUEUE", "SHADER_MEMO", "SHADOW", "SHADOW_CMP", "SHADOW_CHECK", "SHADOW_FAR", "SHADOW_HIGH", "SHADOW_RATE", "SHADOW_RESYNC", "SHADOW_SNAP", "SHARED_FONTS", "SHARPNESS", "SHOTS", "SHOT_ASYNC", "SHOTS_DIR", "SHOTS_FULL", "SKIP_CS", "SKIP_FS", "SKIP_VS", "SMAA", "SMAA_BYPASS", "SPARSE_MIRROR_COPY", "SPEED_PROBE", "SPIRV_INLINE", "STALL_DUMP", "SPIN", "SPIN_HANDOFF_US", "SPLASH", "SPLASH_SHOTS", "SPLASH_TEST", "SPLASH_WATCH", "SPLIT_DRAWS", "SPLIT_US", "STAGED_BLK_CHECK", "STAGED_FETCH_TEST", "STAGED_INJECT", "STAGED_READ_PROBE", "STAGED_WB", "STAMP_BATCH", "STICK_DEADZONE", "SVC_SLOW", "SWITCH2", "SWKBD_ANSWER",
     "SWKBD_TEST", "TEST_PAD", "TEST_PREPARE_SHADERS", "TEX_ALIAS", "TEX_CHECK_SHARE", "TEX_FRAME_EPOCH", "TEX_HASH", "TEX_MEMO", "TEX_REPEAT", "TEX_UMA_HOST", "CS_BARRIER", "TEX_VRAM_PRESSURE", "TIMER_1MS", "TOOLS_VERSION", "TOUCH_MAP", "REC_BATCH", "TRACE", "UBO_SNAPSHOT", "UPSCALER", "USNAP_DROP_LOCAL", "USNAP_FAST", "USNAP_LIST", "USNAP_LIST_CHECK", "USNAP_OPT", "VK_DYN_A2C", "VK_DYN_VERTEX", "VK_NO_FLOAT64",
     "VK_PRESENT", "VK_RECORDER", "VK_SSBO_ALIGN", "VK_SUBGROUP", "VK_SUBGROUP_PIN", "VK_VALIDATION", "VOLUME", "VULKAN_DRIVER", "VRAM_HEADROOM", "VRAM_LIMIT", "VS_OUTS",
-    "ULTRAWIDE", "HUD_POSITION", "FENCE_EARLY", "WB_AHEAD", "WB_ASYNC", "WB_EARLY", "WB_EXACT", "WB_FENCE_LIMIT", "WB_LAZY", "WB_SAME", "WARM_THREADS", "WB_UNLOCKED", "WINDOW_FILTER", "WINDOW_MODE", "WINDOW_SIZE", "WW_SLOW_MS", "WW_FAST", "XLATE", "XLATE_ID", "XLATE_PROCS", "ZSTD_CHECK", "ZSTD_NATIVE",
+    "ULTRAWIDE", "HUD_MINIMAL", "HUD_POSITION", "FENCE_EARLY", "WB_AHEAD", "WB_ASYNC", "WB_EARLY", "WB_EXACT", "WB_FENCE_LIMIT", "WB_LAZY", "WB_SAME", "WARM_THREADS", "WB_UNLOCKED", "WINDOW_FILTER", "WINDOW_MODE", "WINDOW_SIZE", "WW_SLOW_MS", "WW_FAST", "XLATE", "XLATE_ID", "XLATE_PROCS", "ZSTD_CHECK", "ZSTD_NATIVE",
 };
 
 // The dkb.ini section a key cfg_set may write goes to when the file lacks it (dkb.ini.example's sections).
 static const struct { const char *key, *section; } sections[] = {
     {"FPS_LIMIT", "frame rate"}, {"FPS60", "frame rate"},
-    {"REALTIME", "frame rate"}, {"CLOTH_REALTIME", "frame rate"}, {"ANTILAG", "frame rate"}, {"HIGHFPS_FIX", "frame rate"},
+    {"REALTIME", "frame rate"}, {"CLOTH_REALTIME", "frame rate"}, {"ANTILAG", "frame rate"}, {"REFLEX", "frame rate"}, {"HIGHFPS_FIX", "frame rate"},
     {"FULLSCREEN", "display"}, {"CONSOLE", "display"}, {"WINDOW_MODE", "display"}, {"WINDOW_SIZE", "display"}, {"PERF_OVERLAY", "display"}, {"VK_PRESENT", "display"}, {"HEADLESS", "display"},
     {"GPU_INDEX", "display"}, {"VULKAN_DRIVER", "display"}, {"OUTPUT_RES", "display"}, {"RENDER_SCALE", "display"}, {"UPSCALER", "display"}, {"REACTIVE_MASK", "display"}, {"FSR3_SHADING_CHANGE", "display"}, {"FSR3_SHARPNESS", "display"}, {"WINDOW_FILTER", "display"}, {"DLSS_MODE", "display"}, {"DLSS_PRE_TONEMAP", "display"}, {"DLSS_PRE_TONEMAP_DOF", "display"}, {"PRESET", "display"}, {"DLSS_PRESET", "display"}, {"FSR_DIR", "display"}, {"FSR4_LDR", "display"}, {"SCENE_RES", "display"},
     {"ULTRAWIDE", "display"}, {"HUD_POSITION", "display"},
     {"LOD_BIAS", "display"}, {"OBJMV", "display"},
-    {"SHARPNESS", "display"}, {"SMAA", "display"}, {"AO", "display"}, {"DRAW_DISTANCE", "display"}, {"SHADOW_HIGH", "display"}, {"SHADOW_FAR", "display"}, {"CRT_FILTER", "display"}, {"CRT_LINES", "display"}, {"FRAME_GEN", "display"}, {"FRAME_GEN_BY", "display"}, {"ASPECT", "display"}, {"FOV", "display"}, {"COLOR_PRESET", "display"},
+    {"SHARPNESS", "display"}, {"SMAA", "display"}, {"AO", "display"}, {"DRAW_DISTANCE", "display"}, {"SHADOW_HIGH", "display"}, {"SHADOW_FAR", "display"}, {"HUD_MINIMAL", "display"}, {"CRT_FILTER", "display"}, {"CRT_LINES", "display"}, {"FRAME_GEN", "display"}, {"FRAME_GEN_BY", "display"}, {"FSR4FI_PACK", "display"}, {"ASPECT", "display"}, {"FOV", "display"}, {"COLOR_PRESET", "display"},
     {"COLOR_BRIGHTNESS", "display"}, {"COLOR_CONTRAST", "display"}, {"COLOR_SATURATION", "display"},
     {"COLOR_GAMMA", "display"}, {"HDR", "display"}, {"HDR_PEAK_NITS", "display"}, {"HDR_GAME_NITS", "display"},
     {"HDR_UI_NITS", "display"}, {"HDR_NATIVE", "display"},
     {"DEVICE_PROFILE", "display"}, {"ASSUME_FOCUS", "display"}, {"SPLASH", "display"},
     {"MODS_ORDER", "files"}, {"MODS_DISABLED", "files"}, {"AMIIBO", "files"}, {"AMIIBO_DIR", "files"}, {"AMIIBO_FOLDER", "files"},
     {"MENU_THEME", "menu"}, {"MENU_HINT", "menu"}, {"MENU_SCALE", "menu"}, {"DEBUG_MENU", "menu"}, {"MENU_LANG", "language"}, {"LANG", "language"}, {"OPERATION_MODE", "language"},
-    {"VOLUME", "audio"}, {"AUDIO_CHANNELS", "audio"}, {"AUDIO_PERIOD", "audio"},
+    {"VOLUME", "audio"}, {"MUSIC_VOLUME", "audio"}, {"AUDIO_CHANNELS", "audio"}, {"AUDIO_PERIOD", "audio"},
     {"MOTION", "input"}, {"GYRO_CALIBRATION", "input"}, {"GYRO_AUTO_BIAS", "input"}, {"GYRO_BIAS_X", "input"},
     {"GYRO_BIAS_Y", "input"}, {"GYRO_BIAS_Z", "input"}, {"GYRO_BIAS_PAD", "input"}, {"RUMBLE_STRENGTH", "input"}, {"RUMBLE_CURVE", "input"}, {"RUMBLE_TRIGGERS", "input"}, {"RUMBLE_HD", "input"}, {"RENHDRUM", "input"}, {"SWITCH2", "input"}, {"COOP", "input"}, {"COOP_PAD_DEVICE", "input"},
     {"PAD_BACKGROUND", "input"}, {"PAD_DEVICE", "input"}, {"PAD2_DEVICE", "input"}, {"PAD_FULLSCREEN_HOLD", "input"}, {"PAD_SHORTCUTS", "input"}, {"PAD_LAYOUT", "input"}, {"PAD_LIBUSB", "input"}, {"PAD_PROMPTS", "input"}, {"STICK_DEADZONE", "input"}, {"MOUSE_CAMERA", "input"}, {"MOUSE_SENS", "input"}, {"INPUT_RECORD", "input"},
@@ -158,10 +163,18 @@ static const CfgMeta metas[] = {
     {"SHADOW_HIGH", "0", "0|1", RESTART},
     // patches shadowfar: the sun's last shadow cascade ends at twice the far setting (700 m), read at start
     {"SHADOW_FAR", "0", "0|1", RESTART},
+    // patches hudmin: the HUD counters (gold, chips, items, return balloons, life bottles) kept off, read at start
+    {"HUD_MINIMAL", "0", "0|1", RESTART},
     // vk_crt.c: a CRT look on the finished SDR picture (Hookshot's filters); lines: the virtual raster's
     {"CRT_FILTER", "off", "off|lottes_grille|lottes_tv|hyllian|zfast", LIVE}, {"CRT_LINES", "240", "240|480|720", LIVE},
     {"FRAME_GEN", "off", "off|auto|2x|3x|4x|5x|6x|7x|8x", LIVE},   // vk_framegen.c, experimental
-    {"FRAME_GEN_BY", "builtin", "builtin|fsr3|dlss", LIVE},   // 2x, opt-in: AMD FSR 3.1 (vk_fsr3fi.c), NVIDIA DLSS-G (vk_dlssg.cpp)
+    // 2x, opt-in: AMD FSR 3.1 (vk_fsr3fi.c), NVIDIA DLSS-G (vk_dlssg.cpp), AMD's ML frame generation from a pack
+    // (vk_fsr4fi.c; the device is made for it only when it is chosen as the game starts). fsr4 is developer-only and
+    // not offered in the menu (menu.cpp rows_frame_gen), because no one can make a pack from this repository alone yet:
+    // it is last in the values so the menu's names keep matching the first ones, as PRESET does with lowspec.
+    {"FRAME_GEN_BY", "builtin", "builtin|fsr3|dlss|fsr4", LIVE},
+    // The pack folder of frame_gen_by = fsr4 ("~" expands); empty: fsr4fi-pack beside the executable. Read once.
+    {"FSR4FI_PACK", "", NULL, RESTART},
     {"ASPECT", "fit", "fit|stretch", LIVE}, {"FOV", "100", "70..140", LIVE},
     {"ULTRAWIDE", "0", "0|1", RESTART},
     {"HUD_POSITION", "edges", "edges|centered", RESTART},
@@ -181,12 +194,14 @@ static const CfgMeta metas[] = {
     {"FPS_LIMIT", "60", "30|40|45|60|90|120|144|display|match|unlimited", LIVE}, {"FPS60", "1", "0|1", LIVE},
     {"REALTIME", "1", "0|1", RESTART}, {"CLOTH_REALTIME", "1", "0|1", RESTART},
     {"ANTILAG", "0", "0|1", LIVE},   // vk_antilag.c: AMD Anti-Lag 2, where the device has VK_AMD_anti_lag
+    {"REFLEX", "0", "0|1|2", LIVE},   // vk_reflex.c: NVIDIA Reflex (off|on|on + boost), where the device has VK_NV_low_latency2
     {"HIGHFPS_FIX", "1", "0|1", RESTART},
     {"LANG", "", "ja|en-US|fr|de|it|es|zh-CN|ko|nl|pt|ru|zh-TW|en-GB|fr-CA|es-419|zh-Hans|zh-Hant|pt-BR|pl|th", RESTART},
     {"OPERATION_MODE", "docked", "docked|handheld", RESTART},
     {"ASSUME_FOCUS", "1", "0|1", LIVE},   // read on every focus change (ov_system.c)
     // Sound, Controls, Menu
-    {"VOLUME", "100", "0..100", LIVE}, {"AUDIO_CHANNELS", "auto", "auto|stereo|5.1", RESTART},
+    {"VOLUME", "100", "0..100", LIVE}, {"MUSIC_VOLUME", "100", "0..100", LIVE},   // audio_mixer.c music_mix
+    {"AUDIO_CHANNELS", "auto", "auto|stereo|5.1", RESTART},
     {"AUDIO_PERIOD", "0", "0..8192", RESTART},   // audio_mixer.c output_open: the device period in frames, 0 automatic
     {"MOTION", "1", "0|1", LIVE}, {"GYRO_CALIBRATION", "1", "0|1", LIVE}, {"GYRO_AUTO_BIAS", "0", "0|1", LIVE},
     // Written by the Calibrate gyro row (motion_fusion.c save_bias), not by hand; read by input.c pad_bias_select when a
@@ -458,8 +473,9 @@ int vk_driver_env_apply(void) { return 0; }
 // A NULL cell leaves the key at the built-in default. On Bananza OUTPUT_RES is the game's virtual display (built-in
 // 2880x1620); the game draws its 3D smaller and upscales it unless SCENE_RES = full (level 4: DLAA with DLSS). No
 // frame limit here: below or above 60 it needs the experimental real-time step (frame_rate.c frame_limit_live).
-// "dlss|fsr3" is DLSS in the Windows build on an NVIDIA GPU with nvngx_dlss.dll next to dkb.exe, FSR 3.1
-// otherwise (cfg_preset_resolve). Not applied under a device profile, which has its own table.
+// "dlss|fsr3" is DLSS in the Windows and Linux builds on an NVIDIA GPU with its model next to the executable
+// (nvngx_dlss.dll, libnvidia-ngx-dlss.so.<version>), FSR 3.1 otherwise (cfg_preset_resolve). Not applied under a
+// device profile, which has its own table.
 static const struct { const char *key, *level[5]; } PRESETS[] = {
     {"OUTPUT_RES", {"1280x720", "1920x1080", NULL, "2560x1440", "3840x2160"}},
     {"SCENE_RES", {"auto", "auto", "auto", "full", "auto"}},
@@ -503,7 +519,8 @@ void cfg_preset_resolve(void) {
     if (probe) vk_driver_env_apply();
     if (probe) ok = vk_hw_probe(&vram, &integrated, &nvidia);   // the Vulkan device is not up yet here
     preset_nvidia = CFG_HAS_DLSS && nvidia;
-    if (preset_nvidia) {   // DLSS only with its model next to dkb.exe, where vk_dlss.c init looks for it
+    if (preset_nvidia) {   // DLSS only with its model next to the executable, where vk_dlss.c init looks for it
+#ifdef _WIN32
         char path[1024] = "";
         char *cut = plat_exe_path(path, sizeof path - 16) ? strrchr(path, '\\') : NULL;
         if (!cut) cut = strrchr(path, '/');
@@ -511,6 +528,14 @@ void cfg_preset_resolve(void) {
         if (cut) strcpy(cut + 1, "nvngx_dlss.dll"), f = fopen(path, "rb");
         if (f) fclose(f);
         else preset_nvidia = 0;
+#elif defined(__linux__)
+        // and with the NGX core of the proprietary driver: NVK and nouveau report an NVIDIA GPU too, but have none,
+        // and there DLSS would leave the game's own upscaler running where FSR 3.1 could.
+        char path[PLAT_PATH_MAX + 64];
+        void *core = ngx_model_path("dlss", path, sizeof path) ? dlopen("libnvidia-ngx.so.1", RTLD_LAZY | RTLD_LOCAL) : NULL;
+        if (core) dlclose(core);
+        else preset_nvidia = 0;
+#endif
     }
     if (recommended) {
         float used, total, proc;

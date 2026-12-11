@@ -17,7 +17,9 @@ typedef struct { const char *lang; const char *const *text; } Row;
     [UI_MENU_LANGNAME_DE] = "Deutsch", [UI_MENU_LANGNAME_IT] = "Italiano", [UI_MENU_LANGNAME_ES] = "Español", \
     [UI_MENU_LANGNAME_NL] = "Nederlands", [UI_MENU_LANGNAME_RU] = "Русский", \
     [UI_MENU_LANGNAME_ZH_HANS] = "简体中文", [UI_MENU_LANGNAME_ZH_HANT] = "繁體中文", [UI_MENU_LANGNAME_KO] = "한국어", \
-    [UI_MENU_LANGNAME_PT_BR] = "Português (Brasil)", [UI_MENU_LANGNAME_PL] = "Polski"
+    [UI_MENU_LANGNAME_PT_BR] = "Português (Brasil)", [UI_MENU_LANGNAME_PL] = "Polski", \
+    [UI_MENU_LANGNAME_EN_GB] = "English (UK)", [UI_MENU_LANGNAME_FR_CA] = "Français (Canada)", \
+    [UI_MENU_LANGNAME_ES_419] = "Español (Latinoamérica)", [UI_MENU_LANGNAME_TH] = "ไทย"
 
 // SWKBD: TITLE, PROMPT, DEFAULT_NAME (at most 9 UTF-16 units, no '@' '%' '\'), OK, CANCEL, PAD_HINT.
 #define SWKBD(title, prompt, name, ok, cancel, hint) \
@@ -170,12 +172,12 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                "sharper picture at a higher GPU cost, and the upscaler and DLSS are not used. Applies at the next start.",
     [UI_MENU_SCENE_RES_AUTO] = "Auto (game)", [UI_MENU_SCENE_RES_FULL] = "Full",
     [UI_MENU_UPSCALER] = "Upscaling method",
-    [UI_MENU_UPSCALER_DESC] = "What scales the game's 3D scene up. Game's own keeps the game's upscaler. NVIDIA DLSS (Windows build, RTX GPU, "
-                              "nvngx_dlss.dll next to dkb.exe), AMD FSR 3.1, AMD FSR 4 and Intel XeSS (libxess.dll next to dkb.exe) replace it; DLSS applies at the next start. "
+    [UI_MENU_UPSCALER_DESC] = "What scales the game's 3D scene up. Game's own keeps the game's upscaler. NVIDIA DLSS (Windows or Linux build, RTX GPU, "
+                              "its model next to the game: nvngx_dlss.dll, or libnvidia-ngx-dlss.so.<version> on Linux), AMD FSR 3.1, AMD FSR 4 and Intel XeSS (libxess.dll next to dkb.exe) replace it; DLSS applies at the next start. "
                               "How the finished picture is then fitted to the window is the Window scaling filter's.",
     [UI_MENU_UPSCALER_GAME] = "Game's own", [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
     [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3.1", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4", [UI_MENU_UPSCALER_XESS] = "Intel XeSS",
-    [UI_MENU_DLSS_WINDOWS_ONLY] = "DLSS requires the Windows build",
+    [UI_MENU_DLSS_NOT_IN_BUILD] = "DLSS requires the Windows or Linux build",
     [UI_MENU_PRESET] = "Performance preset",
     [UI_MENU_PRESET_DESC] = "Sets the render resolution, upscaler, texture compression and frame generation "
                             "for a class of PC. Recommended picks the level from your GPU memory, RAM and processor count. "
@@ -232,6 +234,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_SHADOW_HIGH_DESC] = "Draws the sun's shadows into a shadow map twice as wide and tall (four times the detail): sharper shadow edges and less shimmering, for a little GPU time and about 50 MB more video memory.\n\nApplies after a restart.",
     [UI_MENU_SHADOW_FAR] = "Far shadows",
     [UI_MENU_SHADOW_FAR_DESC] = "Doubles the distance the sun's shadow map covers, from 350 to 700 metres. The same shadow map then covers twice the distance, so shadows past 40 metres get softer: pair it with high-resolution shadows.\n\nApplies after a restart.",
+    [UI_MENU_HUD_MINIMAL] = "Minimal HUD",
+    [UI_MENU_HUD_MINIMAL_DESC] = "Hides the counters (gold, chips, items, return balloons and life bottles) and keeps the hearts, the objective and the prompts, for less on screen and less risk of burn-in on OLED and plasma screens.\n\nApplies after a restart.",
     [UI_MENU_CRT] = "CRT filter",
     [UI_MENU_CRT_DESC] = "Gives the finished picture, the game's HUD included, the look of a CRT screen. This menu and the overlay stay clean. "
                          "Changes at once.\n\n"
@@ -297,6 +301,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2 (experimental)",
     [UI_MENU_ANTILAG_DESC] = "AMD GPUs: each frame starts as late as it can, for less input delay. Shown only where the "
                              "driver supports it.",
+    [UI_MENU_REFLEX] = "NVIDIA Reflex",
+    [UI_MENU_REFLEX_DESC] = "NVIDIA GPUs: each frame starts as late as it can, for less input delay. Not used with frame "
+                            "generation. Shown only where the driver supports it.",
+    [UI_MENU_REFLEX_ON] = "On", [UI_MENU_REFLEX_BOOST] = "On + Boost",
     [UI_MENU_CLOTH_REALTIME] = "Cloth on the clock",
     [UI_MENU_CLOTH_REALTIME_DESC] = "Steps cloth and hair by real time as well.",
     [UI_MENU_HIGHFPS_FIX] = "High frame rate fixes",
@@ -326,7 +334,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                  "The setup program's home screen can copy files or a whole folder into it too.\n\n"
                                  "amiibo_dir in dkb.ini names another folder.",
 
-    [UI_MENU_VOLUME] = "Volume", [UI_MENU_VOLUME_DESC] = "Adjusts the overall game volume. Set it to 0% to mute the game.",
+    [UI_MENU_VOLUME] = "Volume", [UI_MENU_VOLUME_DESC] = "Adjusts the overall game volume. Set it to 0% to mute the game.", [UI_MENU_MUSIC_VOLUME] = "Music volume", [UI_MENU_MUSIC_VOLUME_DESC] = "The music alone, under the volume above. At 0 the music is off and the effects and voices stay.",
     [UI_MENU_AUDIO_CHANNELS] = "Audio output",
     [UI_MENU_AUDIO_CHANNELS_DESC] = "Choose Stereo or 5.1 surround. Automatic uses 5.1 when your default audio device supports at least six channels.",
     [UI_MENU_CHANNELS_AUTO] = "Automatic", [UI_MENU_CHANNELS_STEREO] = "Stereo", [UI_MENU_CHANNELS_51] = "5.1 surround",
@@ -733,10 +741,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_SCENE_RES_AUTO] = "Авто (игра)", [UI_MENU_SCENE_RES_FULL] = "Полное",
     [UI_MENU_UPSCALER] = "Метод апскейла",
     [UI_MENU_UPSCALER_DESC] = "Чем увеличивается 3D-сцена игры. «Апскейлер игры» оставляет встроенный апскейлер игры. NVIDIA DLSS "
-                              "(сборка для Windows, видеокарта RTX, nvngx_dlss.dll рядом с dkb.exe), AMD FSR 3.1, AMD FSR 4 и Intel XeSS (libxess.dll рядом с dkb.exe) заменяют его; DLSS "
+                              "(сборка для Windows или Linux, видеокарта RTX, модель рядом с игрой: nvngx_dlss.dll или libnvidia-ngx-dlss.so.<версия> в Linux), AMD FSR 3.1, AMD FSR 4 и Intel XeSS (libxess.dll рядом с dkb.exe) заменяют его; DLSS "
                               "применяется при следующем запуске. Как готовая картинка потом подгоняется под окно, определяет "
                               "фильтр масштабирования под окно.",
-    [UI_MENU_DLSS_WINDOWS_ONLY] = "DLSS требует сборку для Windows",
+    [UI_MENU_DLSS_NOT_IN_BUILD] = "DLSS требует сборку для Windows или Linux",
     [UI_MENU_PRESET] = "Набор настроек производительности",
     [UI_MENU_PRESET_DESC] = "Задаёт разрешение рендеринга, апскейлер, сжатие текстур и генерацию кадров для "
                             "класса ПК. «Рекомендуемый» выбирает уровень по видеопамяти, ОЗУ и числу процессоров. "
@@ -798,6 +806,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_SHADOW_HIGH_DESC] = "Рисует тени от солнца в карту теней вдвое шире и выше (в четыре раза детальнее): чётче края теней и меньше мерцания, ценой небольшого времени GPU и примерно 50 МБ видеопамяти.\n\nПрименяется после перезапуска.",
     [UI_MENU_SHADOW_FAR] = "Дальние тени",
     [UI_MENU_SHADOW_FAR_DESC] = "Удваивает расстояние, которое покрывает карта теней от солнца, с 350 до 700 метров. Та же карта теней покрывает вдвое большее расстояние, поэтому тени дальше 40 метров становятся мягче: включайте вместе с тенями высокого разрешения.\n\nПрименяется после перезапуска.",
+    [UI_MENU_HUD_MINIMAL] = "Минимальный HUD",
+    [UI_MENU_HUD_MINIMAL_DESC] = "Скрывает счётчики (золото, фишки, предметы, воздушные шары возврата и бутылки жизни) и оставляет сердца, цель и подсказки: меньше элементов на экране и меньше риск выгорания OLED и плазменных экранов.\n\nПрименяется после перезапуска.",
     [UI_MENU_CRT] = "Фильтр ЭЛТ",
     [UI_MENU_CRT_DESC] = "Придаёт готовой картинке вместе с интерфейсом игры вид экрана с кинескопом. Это меню и оверлей остаются "
                          "чистыми. Меняется сразу.\n\n"
@@ -863,6 +873,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2 (экспериментально)",
     [UI_MENU_ANTILAG_DESC] = "Видеокарты AMD: каждый кадр начинается как можно позже, задержка ввода меньше. "
                              "Показывается только там, где это поддерживает драйвер.",
+    [UI_MENU_REFLEX] = "NVIDIA Reflex",
+    [UI_MENU_REFLEX_DESC] = "Видеокарты NVIDIA: каждый кадр начинается как можно позже, задержка ввода меньше. Не работает "
+                            "с генерацией кадров. Показывается только там, где это поддерживает драйвер.",
+    [UI_MENU_REFLEX_ON] = "Вкл.", [UI_MENU_REFLEX_BOOST] = "Вкл. + Boost",
     [UI_MENU_CLOTH_REALTIME] = "Ткань по часам",
     [UI_MENU_CLOTH_REALTIME_DESC] = "Ткань и волосы тоже идут по реальному времени.",
     [UI_MENU_HIGHFPS_FIX] = "Исправления для высокого FPS",
@@ -878,7 +892,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                   "когда окно теряет фокус, как на Switch при нажатии Home; прерванная так загрузка "
                                   "может остановиться насовсем.",
 
-    [UI_MENU_VOLUME] = "Громкость", [UI_MENU_VOLUME_DESC] = "Общая громкость игры.",
+    [UI_MENU_VOLUME] = "Громкость", [UI_MENU_VOLUME_DESC] = "Общая громкость игры.", [UI_MENU_MUSIC_VOLUME] = "Громкость музыки", [UI_MENU_MUSIC_VOLUME_DESC] = "Только музыка, в пределах общей громкости. При 0 музыка выключена, а эффекты и голоса остаются.",
     [UI_MENU_AUDIO_CHANNELS] = "Вывод звука",
     [UI_MENU_AUDIO_CHANNELS_DESC] = "Стерео или объёмный звук 5.1. Автоматически выбирается 5.1, если у устройства "
                                     "вывода по умолчанию шесть каналов или больше.",
@@ -1323,13 +1337,13 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_SCENE_RES_AUTO] = "自动（游戏）",
     [UI_MENU_SCENE_RES_FULL] = "完整",
     [UI_MENU_UPSCALER] = "超分方式",
-    [UI_MENU_UPSCALER_DESC] = "用什么把游戏的 3D 场景放大。游戏自带保留游戏自身的超分。NVIDIA DLSS（Windows 版、RTX 显卡、nvngx_dlss.dll 位于 dkb.exe 旁）、AMD FSR "
+    [UI_MENU_UPSCALER_DESC] = "用什么把游戏的 3D 场景放大。游戏自带保留游戏自身的超分。NVIDIA DLSS（Windows 或 Linux 版、RTX 显卡、模型位于游戏旁：nvngx_dlss.dll，Linux 上为 libnvidia-ngx-dlss.so.<版本>）、AMD FSR "
         "3.1、AMD FSR 4 和 Intel XeSS（libxess.dll 位于 dkb.exe 旁）会取代它；DLSS 下次启动生效。成品画面如何适配窗口由“窗口缩放滤镜”决定。",
     [UI_MENU_UPSCALER_GAME] = "游戏自带",
     [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
     [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3.1",
     [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4", [UI_MENU_UPSCALER_XESS] = "Intel XeSS",
-    [UI_MENU_DLSS_WINDOWS_ONLY] = "DLSS 需要 Windows 版本",
+    [UI_MENU_DLSS_NOT_IN_BUILD] = "DLSS 需要 Windows 或 Linux 版本",
     [UI_MENU_PRESET] = "性能预设",
     [UI_MENU_PRESET_DESC] = "为一类电脑设定渲染分辨率、超分、纹理压缩和帧生成。推荐会按显存、内存和处理器数量选择档位。手动设置的选项优先于预设。下次启动生效。",
     [UI_MENU_PRESET_CUSTOM] = "自定义",
@@ -1386,6 +1400,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_SHADOW_HIGH_DESC] = "把太阳阴影画进宽高各两倍的阴影贴图（细节为四倍）：阴影边缘更清晰、闪烁更少，只多用一点 GPU 时间和约 50 MB 显存。\n\n重启后生效。",
     [UI_MENU_SHADOW_FAR] = "远处阴影",
     [UI_MENU_SHADOW_FAR_DESC] = "把太阳阴影贴图覆盖的距离加倍，从 350 米到 700 米。同一张阴影贴图要覆盖两倍的距离，所以 40 米以外的阴影会更柔和：建议同时开启高分辨率阴影。\n\n重启后生效。",
+    [UI_MENU_HUD_MINIMAL] = "精简 HUD",
+    [UI_MENU_HUD_MINIMAL_DESC] = "隐藏计数器（金币、筹码、道具、返回气球和生命瓶），保留爱心、目标和按键提示：画面更干净，也减少 OLED 和等离子屏幕烙印的风险。\n\n重启后生效。",
     [UI_MENU_CRT] = "CRT 滤镜",
     [UI_MENU_CRT_DESC] = "让成品画面（包括游戏 HUD）呈现 CRT 屏幕的观感。本菜单和浮层保持干净。立即生效。\n\n关：不增加额外通道和内存。Lottes 栅格式：Timothy Lottes 的 crt-lottes，"
         "平面栅格荫罩（类似 PVM 的观感，不是标定模型）。Lottes 家用电视：同一着色器，带弧面、荫罩和光束光晕。Hyllian Fast：Hyllian 的 crt-hyllian-fast，"
@@ -1449,6 +1465,9 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_DKB_REALTIME_DESC] = "解锁“帧率上限”设置，包括高于 60 FPS 的帧率。游戏计时会随 FPS 变化自适应。此模式属实验性。",
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2（实验性）",
     [UI_MENU_ANTILAG_DESC] = "AMD 显卡：每帧尽可能晚开始，以降低输入延迟。仅在驱动支持时显示。",
+    [UI_MENU_REFLEX] = "NVIDIA Reflex",
+    [UI_MENU_REFLEX_DESC] = "NVIDIA 显卡：每帧尽可能晚开始，以降低输入延迟。不与帧生成同时使用。仅在驱动支持时显示。",
+    [UI_MENU_REFLEX_ON] = "开", [UI_MENU_REFLEX_BOOST] = "开 + Boost",
     [UI_MENU_CLOTH_REALTIME] = "布料跟随真实时间",
     [UI_MENU_CLOTH_REALTIME_DESC] = "布料和头发也按真实时间推进。",
     [UI_MENU_HIGHFPS_FIX] = "高帧率修正",
@@ -1463,7 +1482,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_ASSUME_FOCUS] = "后台继续运行",
     [UI_MENU_ASSUME_FOCUS_DESC] = "使用其他窗口时让游戏继续运行。关闭后切走即暂停。\n\n在加载过程中暂停可能导致加载无法完成。",
     [UI_MENU_VOLUME] = "音量",
-    [UI_MENU_VOLUME_DESC] = "调整游戏总音量。设为 0% 即静音。",
+    [UI_MENU_VOLUME_DESC] = "调整游戏总音量。设为 0% 即静音。", [UI_MENU_MUSIC_VOLUME] = "音乐音量", [UI_MENU_MUSIC_VOLUME_DESC] = "只调整音乐，在总音量之下。设为 0 时关闭音乐，音效和语音保留。",
     [UI_MENU_AUDIO_CHANNELS] = "音频输出",
     [UI_MENU_AUDIO_CHANNELS_DESC] = "选择立体声或 5.1 环绕声。默认音频设备支持至少六个声道时，自动会使用 5.1。",
     [UI_MENU_CHANNELS_AUTO] = "自动",
@@ -2027,12 +2046,12 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
                                "imagem mais nítida com custo maior de GPU, e o upscaler e o DLSS não são usados. Vale na próxima inicialização.",
     [UI_MENU_SCENE_RES_AUTO] = "Auto (jogo)", [UI_MENU_SCENE_RES_FULL] = "Completa",
     [UI_MENU_UPSCALER] = "Método de upscaling",
-    [UI_MENU_UPSCALER_DESC] = "O que amplia a cena 3D do jogo. Do próprio jogo mantém o upscaler do jogo. NVIDIA DLSS (versão para Windows, GPU RTX, "
-                              "nvngx_dlss.dll ao lado do dkb.exe), AMD FSR 3.1, AMD FSR 4 e Intel XeSS (libxess.dll ao lado do dkb.exe) o substituem; o DLSS vale na próxima inicialização. "
+    [UI_MENU_UPSCALER_DESC] = "O que amplia a cena 3D do jogo. Do próprio jogo mantém o upscaler do jogo. NVIDIA DLSS (versão para Windows ou Linux, GPU RTX, "
+                              "modelo ao lado do jogo: nvngx_dlss.dll, ou libnvidia-ngx-dlss.so.<versão> no Linux), AMD FSR 3.1, AMD FSR 4 e Intel XeSS (libxess.dll ao lado do dkb.exe) o substituem; o DLSS vale na próxima inicialização. "
                               "Como a imagem pronta é ajustada à janela depois fica a cargo do Filtro de escala da janela.",
     [UI_MENU_UPSCALER_GAME] = "Do próprio jogo", [UI_MENU_UPSCALER_DLSS] = "NVIDIA DLSS",
     [UI_MENU_UPSCALER_FSR3] = "AMD FSR 3.1", [UI_MENU_UPSCALER_FSR4] = "AMD FSR 4", [UI_MENU_UPSCALER_XESS] = "Intel XeSS",
-    [UI_MENU_DLSS_WINDOWS_ONLY] = "O DLSS requer a versão para Windows",
+    [UI_MENU_DLSS_NOT_IN_BUILD] = "O DLSS requer a versão para Windows ou Linux",
     [UI_MENU_PRESET] = "Predefinição de desempenho",
     [UI_MENU_PRESET_DESC] = "Define a resolução de renderização, o upscaler, a compressão de texturas e a geração de quadros "
                             "para uma classe de PC. Recomendada escolhe o nível pela memória da GPU, pela RAM e pelo número de processadores. "
@@ -2090,6 +2109,8 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_SHADOW_HIGH_DESC] = "Desenha as sombras do sol num mapa de sombra com o dobro de largura e altura (quatro vezes o detalhe): bordas de sombra mais nítidas e menos cintilação, por um pouco de tempo de GPU e cerca de 50 MB a mais de memória de vídeo.\n\nVale após reiniciar.",
     [UI_MENU_SHADOW_FAR] = "Sombras distantes",
     [UI_MENU_SHADOW_FAR_DESC] = "Dobra a distância que o mapa de sombra do sol cobre, de 350 para 700 metros. O mesmo mapa de sombra passa a cobrir o dobro da distância, então as sombras além de 40 metros ficam mais suaves: use junto com as sombras em alta resolução.\n\nVale depois de reiniciar.",
+    [UI_MENU_HUD_MINIMAL] = "HUD mínimo",
+    [UI_MENU_HUD_MINIMAL_DESC] = "Esconde os contadores (ouro, fichas, itens, balões de retorno e garrafas de vida) e mantém os corações, o objetivo e os avisos de botão: menos coisa na tela e menos risco de marcar telas OLED e de plasma.\n\nVale depois de reiniciar.",
     [UI_MENU_CRT] = "Filtro CRT",
     [UI_MENU_CRT_DESC] = "Dá à imagem pronta, inclusive à HUD do jogo, o visual de uma tela CRT. Este menu e o painel continuam limpos. "
                          "Muda na hora.\n\n"
@@ -2154,6 +2175,10 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2 (experimental)",
     [UI_MENU_ANTILAG_DESC] = "GPUs AMD: cada quadro começa o mais tarde possível, para menos atraso nos comandos. Aparece só onde o "
                              "driver oferece suporte.",
+    [UI_MENU_REFLEX] = "NVIDIA Reflex",
+    [UI_MENU_REFLEX_DESC] = "GPUs NVIDIA: cada quadro começa o mais tarde possível, para menos atraso nos comandos. Não é usado "
+                            "com geração de quadros. Aparece só onde o driver oferece suporte.",
+    [UI_MENU_REFLEX_ON] = "Ligado", [UI_MENU_REFLEX_BOOST] = "Ligado + Boost",
     [UI_MENU_CLOTH_REALTIME] = "Tecidos pelo relógio",
     [UI_MENU_CLOTH_REALTIME_DESC] = "Avança tecidos e cabelos também pelo tempo real.",
     [UI_MENU_HIGHFPS_FIX] = "Correções de taxa de quadros alta",
@@ -2183,7 +2208,7 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
                                  "A tela inicial do programa de instalação também pode copiar arquivos ou uma pasta inteira para ela.\n\n"
                                  "amiibo_dir no dkb.ini indica outra pasta.",
 
-    [UI_MENU_VOLUME] = "Volume", [UI_MENU_VOLUME_DESC] = "Ajusta o volume geral do jogo. Defina 0% para silenciar o jogo.",
+    [UI_MENU_VOLUME] = "Volume", [UI_MENU_VOLUME_DESC] = "Ajusta o volume geral do jogo. Defina 0% para silenciar o jogo.", [UI_MENU_MUSIC_VOLUME] = "Volume da música", [UI_MENU_MUSIC_VOLUME_DESC] = "Só a música, abaixo do volume acima. Em 0 a música some e os efeitos e vozes continuam.",
     [UI_MENU_AUDIO_CHANNELS] = "Saída de áudio",
     [UI_MENU_AUDIO_CHANNELS_DESC] = "Escolha Estéreo ou surround 5.1. Automático usa 5.1 quando seu dispositivo de áudio padrão tem pelo menos seis canais.",
     [UI_MENU_CHANNELS_AUTO] = "Automático", [UI_MENU_CHANNELS_STEREO] = "Estéreo", [UI_MENU_CHANNELS_51] = "Surround 5.1",

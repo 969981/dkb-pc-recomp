@@ -1,15 +1,19 @@
-"""NVIDIA DLSS for upscaler = dlss (docs/dkb-dlss.md): nvngx_dlss.dll, the DLSS model, and nvngx_dlssg.dll, DLSS
-Frame Generation's, fetched from NVIDIA's own repository (NVIDIA/DLSS) when the user asks for them and accepts
-NVIDIA's license, never shipped with this project.
+"""NVIDIA DLSS for upscaler = dlss (docs/dkb-dlss.md): the DLSS model, and on Windows DLSS Frame Generation's, fetched
+from NVIDIA's own repository (NVIDIA/DLSS) when the user asks for them and accepts NVIDIA's license, never shipped
+with this project.
 
-runtime/vk_dlss.c loads nvngx_dlss.dll from the folder of dkb.exe (Windows only); NGX looks for nvngx_dlssg.dll in
-the same folder when frame generation is asked for (runtime/vk_dlssg.cpp). The release is pinned (TAG) and so is each
+runtime/vk_dlss.c loads the DLSS model from the game's folder: nvngx_dlss.dll next to dkb.exe on Windows,
+libnvidia-ngx-dlss.so.<version> next to dkb on Linux. On Windows NGX also looks for nvngx_dlssg.dll in that folder when
+frame generation is asked for (runtime/vk_dlssg.cpp). FILES is this OS's row of FILES_BY_OS, empty where NVIDIA
+publishes no DLSS (macOS), which turns the setup's step off (supported). The release is pinned (TAG) and so is each
 file's SHA-256, the license among them: the setup shows that text and asks the user to accept it before anything is
 fetched, and a new release means new hashes here and a new acceptance. The files are read from
-raw.githubusercontent.com at the tag, a public download that needs no login. The license is saved next to the DLLs.
+raw.githubusercontent.com at the tag, a public download that needs no login. The license is saved next to the models.
 The download and hash check are installer/fsr4.py's.
 """
 import hashlib
+import os
+import sys
 import urllib.request
 from pathlib import Path
 
@@ -20,12 +24,31 @@ REPO = 'https://raw.githubusercontent.com/NVIDIA/DLSS/' + TAG + '/'
 PAGE = 'https://github.com/NVIDIA/DLSS/blob/' + TAG + '/LICENSE.txt'
 LICENSE = ('LICENSE.txt', 'NVIDIA-DLSS-license.txt', 26620,
            'd4216e39ebef5f9b50a6712ebb37beeb5379862a67733a9999c651f21592aaf0')
-FILES = (
-    ('lib/Windows_x86_64/rel/nvngx_dlss.dll', 'nvngx_dlss.dll', 58956912,
-     'd00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e'),
-    ('lib/Windows_x86_64/rel/nvngx_dlssg.dll', 'nvngx_dlssg.dll', 7506544,
-     '8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7'),
-)
+FILES_BY_OS = {
+    'windows': (
+        ('lib/Windows_x86_64/rel/nvngx_dlss.dll', 'nvngx_dlss.dll', 58956912,
+         'd00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e'),
+        ('lib/Windows_x86_64/rel/nvngx_dlssg.dll', 'nvngx_dlssg.dll', 7506544,
+         '8d59d49b36410dd6b62fef2503a5871d347415bd85d943fa0848563a95dd50c7'),
+    ),
+    'linux': (
+        ('lib/Linux_x86_64/rel/libnvidia-ngx-dlss.so.310.9.16', 'libnvidia-ngx-dlss.so.310.9.16', 59481944,
+         '30982c937afed85c96b8d313323de9a650a2eec6de1bb0f714b21750f4ce98f6'),
+    ),
+}
+
+
+def host_os():
+    """'windows', 'linux' or another name for an OS NVIDIA publishes no DLSS for."""
+    return 'windows' if os.name == 'nt' else 'linux' if sys.platform.startswith('linux') else sys.platform
+
+
+FILES = FILES_BY_OS.get(host_os(), ())
+
+
+def supported():
+    """True when NVIDIA publishes DLSS for this OS, where runtime/vk_dlss.c loads it."""
+    return bool(FILES)
 
 def license_text(repo=REPO):
     """NVIDIA's license of the pinned release as text, fetched and checked against its pinned SHA-256."""

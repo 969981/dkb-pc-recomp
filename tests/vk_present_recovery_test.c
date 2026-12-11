@@ -39,6 +39,14 @@ void vk_antilag_present(uint64_t frame) {
     if (frame) { markers++; marker = frame; }
 }
 void vk_sidecar_invalidate(void) {}   // pre-tonemap DLSS sidecars: none here
+// NVIDIA Reflex (vk_reflex.c): off here, so no latency mode, no present id and no markers
+void vk_reflex_swapchain_info(VkSwapchainCreateInfoKHR *ci) { (void)ci; }
+int vk_reflex_swapchain_stale(void) { return 0; }
+void vk_reflex_swapchain_created(VkSwapchainKHR sc) { (void)sc; }
+void vk_reflex_swapchain_destroyed(void) {}
+void vk_reflex_submit_ends(uint64_t id) { (void)id; }
+const void *vk_reflex_present_id(const void *next, uint64_t id) { (void)id; return next; }
+void vk_reflex_presented(uint64_t id) { (void)id; }
 VKAPI_ATTR VkResult VKAPI_CALL vkGetPhysicalDeviceSurfaceCapabilitiesKHR(VkPhysicalDevice pd, VkSurfaceKHR surface,
                                                                         VkSurfaceCapabilitiesKHR *caps) {
     (void)pd; (void)surface;
@@ -129,7 +137,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSemaphore(VkDevice dev, const VkSemaphore
 }
 
 static int blit(uint64_t frame, uint64_t anti) {
-    return vk_present_blit(HANDLE(VkImage, 1), VK_IMAGE_LAYOUT_GENERAL, g_sc_fmt, 16, 16, NULL, frame, anti);
+    return vk_present_blit(HANDLE(VkImage, 1), VK_IMAGE_LAYOUT_GENERAL, g_sc_fmt, 16, 16, NULL, frame, anti, 0);
 }
 static int made(void) {
     return vk_present_image(HANDLE(VkImage, 2), VK_IMAGE_LAYOUT_GENERAL, g_sc_fmt, 16, 16, NULL);

@@ -10,12 +10,16 @@
 // through vk_temporal_inputs / vk_temporal_done below. A frame without them (no scene noted, another size) runs spatially as before: zero motion,
 // a zero depth image, Reset = 1. Any NGX failure logs one "dlss: <reason>" line and the game's dispatch runs from then on.
 //
-// NGX itself: the core (_nvngx.dll) comes with the NVIDIA driver and is found through the registry keys NVIDIA's
-// header-only loader reads; the DLSS model (nvngx_dlss.dll) is the user's and sits next to dkb.exe (docs/dkb-dlss.md).
-// The core is called through its C exports. Its parameter object is a C++ class built by MSVC, so its virtual methods
-// go through the MSVC vtable layout (overloads in reverse declaration order: Set void* 0, int 3, unsigned 4, float 6;
-// Get int* 11). No NVIDIA header or binary is in this repository: the few declarations below carry the values of
-// NVIDIA's DLSS SDK 310.9 (nvsdk_ngx_defs.h, nvsdk_ngx_defs_vk.h, nvsdk_ngx_params.h).
+// NGX itself: the core comes with the NVIDIA driver and the DLSS model is the user's, next to the executable
+// (docs/dkb-dlss.md). On Windows the core (_nvngx.dll) is found through the registry keys NVIDIA's header-only loader
+// reads and the model is nvngx_dlss.dll; on Linux the core is the driver's libnvidia-ngx.so.1, which the dynamic loader
+// finds, and the model is libnvidia-ngx-dlss.so.<version> (ngx_model.h). The core is called through its C exports, the
+// same on both. Its parameter object is a C++ class, so its virtual methods go through the vtable layout of the
+// compiler that built the core (the SLOT_ enums below): MSVC on Windows (overloads in reverse declaration order: Set
+// void* 0, int 3, unsigned 4, float 6; Get int* 11), GCC's Itanium C++ ABI on Linux (declaration order: Set float 1,
+// unsigned 3, int 4, void* 7; Get int* 12). tests/ngx_vtable_test.py checks both. No NVIDIA header or binary is in
+// this repository: the few declarations below carry the values of NVIDIA's DLSS SDK 310.9 (nvsdk_ngx_defs.h,
+// nvsdk_ngx_defs_vk.h, nvsdk_ngx_params.h).
 //
 // Derived from the NGX-direct DLSS path of the Shadow of the Colossus PC fork (namespace Ngx in
 // gpu/shadps4/video_core/renderer_vulkan/vk_dlssg.cpp, https://github.com/Lucas-blip-png/ShadowOfTheColossus-PC
@@ -29,6 +33,7 @@
 
 #include "cfg.h"
 #include "host.h"
+#include "platform/platform.h"
 #include "temporal_idle.h"
 #include "vk.h"
 #include "vk_exec.h"
@@ -38,11 +43,30 @@
 
 #include "dlss_mv_spv.h"
 
-typedef struct NgxHandle NgxHandle;   // F.h below; only NGX (Windows) ever sets it
+typedef struct NgxHandle NgxHandle;   // F.h below; only NGX (Windows and Linux) ever sets it
 
+#if defined(_WIN32) || defined(__linux__)
+#define VK_DLSS_NGX 1   // NVIDIA ships NGX for Vulkan on Windows and Linux (cfg.h CFG_HAS_DLSS offers it there)
+#else
+#define VK_DLSS_NGX 0
+#endif
+
+#if VK_DLSS_NGX
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+typedef HMODULE NgxLib;
+// The parameter object's vtable slots (the top of this file): MSVC's layout.
+enum { SLOT_SET_PTR = 0, SLOT_SET_I = 3, SLOT_SET_U = 4, SLOT_SET_F = 6, SLOT_GET_I = 11 };
+#else
+#include <dlfcn.h>
+
+#include "ngx_model.h"
+typedef void *NgxLib;
+// The parameter object's vtable slots (the top of this file): the Itanium C++ ABI's layout, which GCC built
+// libnvidia-ngx.so.1 with.
+enum { SLOT_SET_PTR = 7, SLOT_SET_I = 4, SLOT_SET_U = 3, SLOT_SET_F = 1, SLOT_GET_I = 12 };
+#endif
 
 typedef uint32_t NgxResult;
 #define NGX_FAILED(r) (((r) & 0xFFF00000u) == 0xBAD00000u)
@@ -71,7 +95,8 @@ typedef NgxResult (*PfnRelease)(NgxHandle *);
 // _nvngx.dll's Shutdown1 takes a second argument that NVIDIA's header leaves out (its static library passes it): an
 // out pointer through which the DLL stores how many NGX instances are left, unconditionally. Called with the
 // device alone it writes through whatever the second argument register holds (dkb.exe crashed in the D3D12 one
-// writing address 0), so every call passes the address of a scratch value.
+// writing address 0), so every call passes the address of a scratch value. libnvidia-ngx.so.1 is called the same way:
+// a callee that takes no second argument leaves its register alone.
 typedef NgxResult (*PfnShutdown)(VkDevice, unsigned *left);
 typedef NgxResult (*PfnDestroy)(NgxParam *);
 
@@ -93,7 +118,7 @@ static void ngx_log(const char *message, int level, int feature) {
     rt_log("ngx: %.*s", (int)n, message);
 }
 
-static HMODULE dll;
+static NgxLib dll;
 static PfnInit ngx_init;
 static PfnParams ngx_caps, ngx_alloc;
 static PfnCreate ngx_create;
@@ -106,7 +131,7 @@ static unsigned n_inst_ext, n_dev_ext;
 static NgxParam *params;
 #define STATE_INIT 0
 #else
-#define STATE_INIT -1   // no NGX here: the temporal inputs below serve FSR 3.1 only
+#define STATE_INIT -1   // no NGX here (macOS): the temporal inputs below serve FSR 3.1 only
 #endif
 
 static int state = STATE_INIT;   // 0 not tried, 1 ready, -1 failed (the game's upscaler from then on)
@@ -170,19 +195,23 @@ static struct {
 
 // The motion-vector compute pass.
 static struct { int ok; VkDescriptorSetLayout dsl; VkPipelineLayout pl; VkPipeline pipe; VkSampler samp; } MV = {.ok = -1};
-#ifdef _WIN32
+#if VK_DLSS_NGX
 // Features replaced while the GPU may still run them: released once their submission's fence is done.
 #define GRAVE 8
 static struct { NgxHandle *h; uint64_t fence; } grave[GRAVE];
 
 static void *slot(const NgxParam *p, int i) { return (*(void *const *const *)p)[i]; }
-static void set_ptr(NgxParam *p, const char *n, void *v) { ((void (*)(NgxParam *, const char *, void *))slot(p, 0))(p, n, v); }
-static void set_i(NgxParam *p, const char *n, int v) { ((void (*)(NgxParam *, const char *, int))slot(p, 3))(p, n, v); }
-static void set_u(NgxParam *p, const char *n, unsigned v) { ((void (*)(NgxParam *, const char *, unsigned))slot(p, 4))(p, n, v); }
-static void set_f(NgxParam *p, const char *n, float v) { ((void (*)(NgxParam *, const char *, float))slot(p, 6))(p, n, v); }
+static void set_ptr(NgxParam *p, const char *n, void *v) {
+    ((void (*)(NgxParam *, const char *, void *))slot(p, SLOT_SET_PTR))(p, n, v);
+}
+static void set_i(NgxParam *p, const char *n, int v) { ((void (*)(NgxParam *, const char *, int))slot(p, SLOT_SET_I))(p, n, v); }
+static void set_u(NgxParam *p, const char *n, unsigned v) {
+    ((void (*)(NgxParam *, const char *, unsigned))slot(p, SLOT_SET_U))(p, n, v);
+}
+static void set_f(NgxParam *p, const char *n, float v) { ((void (*)(NgxParam *, const char *, float))slot(p, SLOT_SET_F))(p, n, v); }
 static int get_i(NgxParam *p, const char *n) {
     int v = 0;
-    ((NgxResult (*)(NgxParam *, const char *, int *))slot(p, 11))(p, n, &v);
+    ((NgxResult (*)(NgxParam *, const char *, int *))slot(p, SLOT_GET_I))(p, n, &v);
     return v;
 }
 
@@ -198,6 +227,7 @@ int vk_dlss_wanted(void) {
     return w && state >= 0;
 }
 
+#ifdef _WIN32
 // The driver's _nvngx.dll, found through the registry keys NVIDIA's header-only loader reads. Shared with the D3D12
 // side (vk_dlssg.cpp), so it is loaded once and never freed. Today its callers run one at a time (load at instance
 // creation on the boot thread, vk_dlssg.cpp start_on later on the present thread); the one-time init keeps it right for any caller.
@@ -234,7 +264,46 @@ void *vk_ngx_core(const char **why) {
     return ngx_core;
 }
 
-// Before the instance: finds _nvngx.dll and asks it for its extensions.
+static void *sym(const char *name) { return (void *)GetProcAddress(dll, name); }
+#else
+// The driver's libnvidia-ngx.so.1, which the proprietary NVIDIA driver installs with its other libraries, where the
+// dynamic loader finds it; another vendor's driver, nouveau and NVK have none. Loaded once and never closed, as on
+// Windows.
+static void *ngx_core;
+static char ngx_core_missing[320];
+
+static void find_ngx_core(void *arg) {
+    (void)arg;
+    ngx_core = dlopen("libnvidia-ngx.so.1", RTLD_NOW | RTLD_LOCAL);
+    if (!ngx_core) {
+        const char *e = dlerror();
+        snprintf(ngx_core_missing, sizeof ngx_core_missing,
+                 "the driver's libnvidia-ngx.so.1 does not load (%s; no proprietary NVIDIA driver?)", e ? e : "no reason given");
+    }
+}
+
+void *vk_ngx_core(const char **why) {
+    static PlatOnce once = PLAT_ONCE_INIT;
+    plat_once(&once, find_ngx_core, NULL);
+    if (!ngx_core && why) *why = ngx_core_missing;
+    return ngx_core;
+}
+
+static void *sym(const char *name) { return dlsym(dll, name); }
+
+// The executable's folder as the wide string NGX takes for its data path (UTF-32 here, see ngx_model.h ngx_utf8_wide).
+// 1 on success; 0 when the folder is unknown; -1 when its name is not valid UTF-8 or does not fit.
+static int exe_dir_wide(wchar_t *out, size_t cap) {
+    char dir[PLAT_PATH_MAX];
+    if (!plat_exe_path(dir, sizeof dir)) return 0;
+    char *sep = plat_last_sep(dir);
+    if (!sep) return 0;
+    *sep = 0;
+    return ngx_utf8_wide(dir, out, cap) ? 1 : -1;
+}
+#endif
+
+// Before the instance: finds the NGX core and asks it for its extensions.
 static int load(void) {
     static int tried;
     if (tried) return dll != NULL;
@@ -242,14 +311,18 @@ static int load(void) {
     const char *why = NULL;
     dll = vk_ngx_core(&why);
     if (!dll) return fail(why);
-#define GET(v, name) (v = (__typeof__(v))(void *)GetProcAddress(dll, name)) != NULL
+#define GET(v, name) (v = (__typeof__(v))sym(name)) != NULL
     PfnRequired required;
     if (!(GET(required, "NVSDK_NGX_VULKAN_RequiredExtensions") && GET(ngx_init, "NVSDK_NGX_VULKAN_Init_Ext2") &&
           GET(ngx_caps, "NVSDK_NGX_VULKAN_GetCapabilityParameters") && GET(ngx_alloc, "NVSDK_NGX_VULKAN_AllocateParameters") &&
           GET(ngx_create, "NVSDK_NGX_VULKAN_CreateFeature1") && GET(ngx_eval, "NVSDK_NGX_VULKAN_EvaluateFeature") &&
           GET(ngx_release, "NVSDK_NGX_VULKAN_ReleaseFeature"))) {
-        dll = NULL;   // the core stays loaded for vk_dlssg.cpp
+        dll = NULL;   // the core stays loaded (vk_dlssg.cpp uses it on Windows)
+#ifdef _WIN32
         return fail("_nvngx.dll lacks an export DLSS needs");
+#else
+        return fail("libnvidia-ngx.so.1 lacks an export DLSS needs");
+#endif
     }
     GET(ngx_shutdown, "NVSDK_NGX_VULKAN_Shutdown1");
     GET(ngx_destroy, "NVSDK_NGX_VULKAN_DestroyParameters");
@@ -282,6 +355,7 @@ static int init(void) {
     if (!dll) return fail("the NGX core was not loaded before the device");
     VkCtx *c = vk_ctx();
     if (c->props.vendorID != 0x10de) return fail("the Vulkan device is not an NVIDIA GPU");
+#ifdef _WIN32
     wchar_t dir[MAX_PATH + 32];
     DWORD n = GetModuleFileNameW(NULL, dir, MAX_PATH);
     wchar_t *cut = n ? wcsrchr(dir, L'\\') : NULL;
@@ -295,8 +369,21 @@ static int init(void) {
         return fail(why);
     }
     *cut = 0;
+#else
+    char model[PLAT_PATH_MAX + 64];
+    if (!ngx_model_path("dlss", model, sizeof model)) {   // the path in the line, so a copy elsewhere shows
+        char why[sizeof model + 96];
+        snprintf(why, sizeof why, "libnvidia-ngx-dlss.so.<version> is not next to dkb (looked for %s)",
+                 model[0] ? model : "the executable's folder, which is unknown");
+        return fail(why);
+    }
+    wchar_t dir[PLAT_PATH_MAX];
+    int dir_ok = exe_dir_wide(dir, sizeof dir / sizeof *dir);
+    if (dir_ok == 0) return fail("the executable's folder is unknown");
+    if (dir_ok < 0) return fail("the executable's folder name is not valid UTF-8 or too long for NGX's data path");
+#endif
     // 231313132: the application id of NVIDIA's DLSS samples, for applications without their own. The data path is
-    // where NGX looks for nvngx_dlss.dll first and writes its logs.
+    // where NGX looks for the model first (on Linux the executable's folder is where it looks) and writes its logs.
     // DKB_DLSS_LOG (1 on, 2 verbose): NGX's own log lines into dkb.log as "ngx: ...", where a failure such as
     // 0xbad00005 (an invalid parameter) names the parameter.
     int log_level = rt_knob("DLSS_LOG", "0");
@@ -335,7 +422,7 @@ static void reap(void) {
         if (grave[i].h && grave[i].fence <= done) ngx_release(grave[i].h), grave[i].h = NULL;
 }
 
-#endif   // _WIN32
+#endif   // VK_DLSS_NGX
 
 static void drop_inputs(void) {
     vk_defer_view(F.mv_v), vk_defer_view(F.depth_v);
@@ -676,7 +763,7 @@ void vk_dlss_image_gone(VkImage image) {
     if (image == jdepth()) jdepth_set(VK_NULL_HANDLE), J.prev_ok = 0;
 }
 
-#ifdef _WIN32
+#if VK_DLSS_NGX
 // The mode follows the scale: 1.5x quality, 1.7x balanced, 2x performance, 1x DLAA, and ultra performance below half
 // the output (feature(): no other mode takes such an input).
 static int quality(uint32_t w, uint32_t h, uint32_t ow, uint32_t oh) {
@@ -786,9 +873,7 @@ int vk_dlss_warm(VkCommandBuffer cb, uint64_t fence) {
     if (done || !vk_dlss_wanted() || strcmp(cfg_value("DKB_UPSCALER"), "dlss")) return 0;
     done = 1;
     if (F.h) return 0;   // the game's upscale got there first
-    LARGE_INTEGER f, t0, t1;
-    QueryPerformanceFrequency(&f);
-    QueryPerformanceCounter(&t0);
+    uint64_t t0 = plat_now_ns();
     if (!init()) return 0;
     unsigned out[2] = {0, 0};
     if (rt_knob("DLSS_WARM_FULL", "1") == 1) {
@@ -801,8 +886,7 @@ int vk_dlss_warm(VkCommandBuffer cb, uint64_t fence) {
         // The motion pass's pipeline too, which the first temporal frame made otherwise: 11 to 12 ms of "temporal
         // inputs" in the Hilltop Layer's first frame (DKB_TRACE=perf), once per process.
         if (made > 0) mv_init();
-        QueryPerformanceCounter(&t1);
-        double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
+        double ms = (double)(plat_now_ns() - t0) / 1e6;
         if (made > 0)
             rt_log("dlss: NGX initialised and the feature for a %ux%u output made in %.0f ms at the warm-up, ahead of the "
                    "game's first upscale (DKB_DLSS_WARM_FULL)", out[0], out[1], ms);
@@ -818,8 +902,7 @@ int vk_dlss_warm(VkCommandBuffer cb, uint64_t fence) {
     rec_drain();   // NGX records into cb on this thread
     NgxHandle *h = NULL;
     NgxResult r = ngx_create(vk_ctx()->device, cb, NGX_FEATURE_SUPER_SAMPLING, params, &h);
-    QueryPerformanceCounter(&t1);
-    double ms = (double)(t1.QuadPart - t0.QuadPart) * 1000.0 / (double)f.QuadPart;
+    double ms = (double)(plat_now_ns() - t0) / 1e6;
     if (NGX_FAILED(r) || !h) {
         rt_log("dlss: warm-up feature failed (%#x) after %.0f ms; the first upscale makes the first feature", r, ms);
         return 1;
@@ -829,7 +912,7 @@ int vk_dlss_warm(VkCommandBuffer cb, uint64_t fence) {
     return 1;
 }
 
-#endif   // _WIN32
+#endif   // VK_DLSS_NGX
 
 // The inputs of a temporal upscaler for this frame (DLSS in vk_dlss_record, FSR 3.1 in vk_fsr3.c): the jitter the
 // scene was drawn with, the scene's depth view and projection, and the camera motion vectors, recorded into cb through
@@ -907,7 +990,7 @@ void vk_dlss_reset_history(void) {
     jdepth_set(VK_NULL_HANDLE);
 }
 
-#ifdef _WIN32
+#if VK_DLSS_NGX
 static int dlss_eval_impl(VkCommandBuffer cb, uint64_t fence, const VkTexImage *in, const VkTexImage *out, int hdr,
                           int note_hudless) {
     // The setting is live: fsr or bilinear chosen while the game runs turns DLSS off here (the extensions stay).
@@ -1024,7 +1107,7 @@ int vk_dlss_record_pre_tonemap(VkCommandBuffer cb, uint64_t fence, const VkTexIm
     return r;
 }
 
-#endif   // _WIN32
+#endif   // VK_DLSS_NGX
 
 // ---- letting go of what an upscaler no longer chosen holds (temporal_idle.h)
 
@@ -1034,7 +1117,7 @@ static struct {
     uint64_t dlss_at, fsr3_at, fsr4_at, any_at;
 } Idle;
 
-#ifdef _WIN32
+#if VK_DLSS_NGX
 // DLSS has something to give back: its feature, or one still waiting in the grave for the GPU.
 static int dlss_holding(void) {
     if (F.h) return 1;
@@ -1096,7 +1179,7 @@ void vk_temporal_idle_tick(uint64_t fence) {
 }
 
 void vk_dlss_release(void) {   // device idle
-#ifdef _WIN32
+#if VK_DLSS_NGX
     for (int i = 0; i < GRAVE; i++)
         if (grave[i].h) ngx_release(grave[i].h), grave[i].h = NULL;
     if (F.h) ngx_release(F.h), F.h = NULL;
@@ -1109,7 +1192,7 @@ void vk_dlss_release(void) {   // device idle
         if (F.depth) vmaDestroyImage(c->vma, F.depth, F.depth_a);
         mv_release(c->device);
         vk_reactive_release();   // the reactive mask is made from these inputs
-#ifdef _WIN32
+#if VK_DLSS_NGX
         if (params && ngx_destroy) ngx_destroy(params);
         unsigned left;
         if (params && ngx_shutdown) ngx_shutdown(c->device, &left);
@@ -1121,16 +1204,16 @@ void vk_dlss_release(void) {   // device idle
     memset(used_h, 0, sizeof used_h);
     memset(&J, 0, sizeof J);
     memset(&Idle, 0, sizeof Idle);
-#ifdef _WIN32
+#if VK_DLSS_NGX
     params = NULL;
 #endif
     if (state > 0) state = 0;   // a new device initialises NGX again; a failure stays a failure
 }
 
-#ifndef _WIN32   // NGX is Windows-only here
+#if !VK_DLSS_NGX   // no NGX for this OS (macOS)
 
 int vk_dlss_wanted(void) { return 0; }
-void *vk_ngx_core(const char **why) { if (why) *why = "NGX is Windows only"; return NULL; }
+void *vk_ngx_core(const char **why) { if (why) *why = "NGX is for Windows and Linux only"; return NULL; }
 int vk_dlss_instance_exts(const char **out, int max) { (void)out, (void)max; return 0; }
 int vk_dlss_device_exts(const char **out, int max) { (void)out, (void)max; return 0; }
 int vk_dlss_record(VkCommandBuffer cb, uint64_t fence, const VkTexImage *in, const VkTexImage *out) {

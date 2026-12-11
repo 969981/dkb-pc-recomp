@@ -22,6 +22,27 @@ static inline int64_t fg_pace_interval(int64_t interval, int64_t gap) {
 // evenly spaced and the real frame is shown at the game's pace.
 static inline int64_t fg_pace_due(int64_t made_at, int64_t interval) { return made_at + interval / 2; }
 
+// 2x with a generator that takes long on the GPU (the FSR 4 passes: about 11 ms): the made frame is presented when
+// its work is done, and the game's frame is due half an interval after that. At a game frame time under twice the
+// generator's, the next game frame arrives before that moment. The present thread then takes the next frame at once
+// (the game is not held back) and owes the flip: it is made at its time while the thread waits for the next frame's
+// generator, and at the latest before anything else is presented. FgOwed is that one owed flip.
+//   fg_owed_set: the flip is owed, due at `due`.
+//   fg_owed_take: whether the owed flip is to be made now (it is owed and due, or `force`); it is no longer owed then.
+//   fg_owed_wait: how long a wait of at most `limit` may last before the owed flip is due (0: it is due).
+typedef struct { int owed; int64_t due; } FgOwed;
+static inline void fg_owed_set(FgOwed *o, int64_t due) { o->owed = 1, o->due = due; }
+static inline int fg_owed_take(FgOwed *o, int64_t now, int force) {
+    if (!o->owed || (!force && now < o->due)) return 0;
+    o->owed = 0;
+    return 1;
+}
+static inline int64_t fg_owed_wait(const FgOwed *o, int64_t now, int64_t limit) {
+    if (!o->owed) return limit;
+    const int64_t left = o->due - now;
+    return left <= 0 ? 0 : left < limit ? left : limit;
+}
+
 // 2x: whether the display is too slow for it: the shown rate 2 / interval exceeds the display's refresh by more than 5%, so
 // the made frames could not all be shown. refresh_hz <= 0 (unknown) counts as 60 Hz; interval <= 0 (none yet) is not over.
 static inline int fg_pace_over_refresh(int64_t interval, double refresh_hz) {

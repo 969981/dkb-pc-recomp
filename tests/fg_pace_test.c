@@ -1,4 +1,5 @@
 // The frame generation's pacing arithmetic (runtime/fg_pace.h) on a synthetic clock: no Vulkan, no game files.
+#include <stdint.h>
 #include <stdio.h>
 
 #include "fg_pace.h"
@@ -14,7 +15,97 @@ static int64_t run(int64_t interval, int64_t gap, int n) {
     return interval;
 }
 
+// vk_framegen.c wait_fence on the synthetic clock: waits from `now` for work that is done at `done`, making the owed
+// flip at its time meanwhile. Returns the time the wait ended, -1 for a timeout; *flip_at gets the flip's time.
+static int64_t sim_wait(FgOwed *o, int64_t now, int64_t done, int64_t *flip_at, int *flips) {
+    for (;;) {
+        if (fg_owed_take(o, now, 0)) *flip_at = now, (*flips)++;
+        const int owed = o->owed;
+        const int64_t wait = fg_owed_wait(owed ? o : &(FgOwed){0}, now, 5000 * MS);
+        if (now + wait >= done) return done;
+        if (!owed) return -1;
+        now += wait;
+    }
+}
+
+// The present thread's 2x loop for a generator that takes `gen` ns (vk_framegen.c vk_fg_show, the slow path), `n` game
+// frames `iv` ns apart: made[k] and real[k] get the times frame k's made frame and its own frame went out. Returns 0
+// when a game frame's flip was made twice or not at all, or a wait timed out.
+static int sim_show(int64_t iv, int64_t gen, int n, int64_t *made, int64_t *real) {
+    FgOwed o = {0};
+    int64_t t = 0, flip_at = 0;
+    int owed_frame = -1;
+    for (int k = 0; k < n; k++) {
+        const int64_t arrives = (int64_t)k * iv;
+        int flips = 0;
+        if (t < arrives) t = arrives;
+        t = sim_wait(&o, t, t + gen, &flip_at, &flips);   // the frame's parts, and the wait for the last one
+        if (t < 0) return 0;
+        if (o.owed) {   // still owed: at its time, before this frame's made frame
+            const int64_t left = fg_owed_wait(&o, t, INT64_MAX);
+            t += left;
+            if (fg_owed_take(&o, 0, 1)) flip_at = t, flips++;
+        }
+        if (flips != (owed_frame >= 0)) return 0;
+        if (owed_frame >= 0) real[owed_frame] = flip_at;
+        owed_frame = -1;
+        made[k] = t;
+        const int64_t due = fg_pace_due(t, iv), next = (int64_t)(k + 1) * iv;
+        if (k + 1 < n && next < due) {   // the next job waits before the flip is due
+            if (t < next) t = next;
+            fg_owed_set(&o, due), owed_frame = k;
+        } else {
+            real[k] = t = due;
+        }
+    }
+    return owed_frame < 0;
+}
+
 int main(void) {
+    // the owed flip, by its rows: not owed; owed and not due; owed and due; forced; the wait before it
+    {
+        FgOwed o = {0};
+        CHECK(!fg_owed_take(&o, 100, 0) && !fg_owed_take(&o, 100, 1) && fg_owed_wait(&o, 100, 77) == 77);
+        fg_owed_set(&o, 50 * MS);
+        CHECK(o.owed && !fg_owed_take(&o, 50 * MS - 1, 0) && o.owed);
+        CHECK(fg_owed_wait(&o, 49 * MS, 5 * MS) == MS && fg_owed_wait(&o, 10 * MS, 5 * MS) == 5 * MS);
+        CHECK(fg_owed_wait(&o, 50 * MS, 5 * MS) == 0 && fg_owed_wait(&o, 60 * MS, 5 * MS) == 0);
+        CHECK(fg_owed_take(&o, 50 * MS, 0) && !o.owed && !fg_owed_take(&o, 50 * MS, 0));   // once
+        fg_owed_set(&o, 50 * MS);
+        CHECK(fg_owed_take(&o, 0, 1) && !o.owed);   // forced before its time
+    }
+    // The 2x loop with a slow generator. Every game frame goes out once, after its own made frame and before the
+    // next one's. A generator faster than the game's frame: from the second frame on, the made frame and the game's
+    // frame are half an interval apart both ways, whether the flip was owed (the generator plus half an interval is
+    // longer than the frame) or not. A generator slower than the game's frame: the order still holds.
+    {
+        static int64_t made[400], real[400];
+        unsigned seed = 7;
+        for (int run = 0; run < 4000; run++) {
+            seed = seed * 1664525u + 1013904223u;
+            const int64_t iv = (12 + (int64_t)(seed >> 8) % 30) * MS + (int64_t)(seed >> 3) % MS;
+            seed = seed * 1664525u + 1013904223u;
+            const int slower = run % 10 == 9;
+            const int64_t gen = slower ? iv + (int64_t)(seed >> 8) % (10 * MS) : 1 + (int64_t)(seed >> 8) % iv;
+            int ok = sim_show(iv, gen, 400, made, real);
+            for (int k = 0; ok && k < 400; k++) {
+                ok = made[k] <= real[k] && (k == 399 || real[k] <= made[k + 1]);
+                if (ok && !slower)
+                    ok = real[k] - made[k] == iv / 2 && (k == 399 || made[k + 1] - real[k] == iv - iv / 2);
+            }
+            if (!ok) {
+                CHECK(!"the 2x loop with a slow generator");
+                printf("  interval %lld ns, generator %lld ns\n", (long long)iv, (long long)gen);
+                break;
+            }
+        }
+        // the rows by hand at a 17 ms frame: an 11 ms generator owes every flip (11 + 8.5 > 17), a 2 ms one none
+        CHECK(sim_show(17 * MS, 11 * MS, 4, made, real));
+        CHECK(made[0] == 11 * MS && real[0] == 19 * MS + MS / 2 && made[1] == 28 * MS && real[1] == 36 * MS + MS / 2);
+        CHECK(sim_show(17 * MS, 2 * MS, 4, made, real));
+        CHECK(made[0] == 2 * MS && real[0] == 10 * MS + MS / 2 && made[1] == 19 * MS && real[1] == 27 * MS + MS / 2);
+    }
+
     // the first gap is taken as it is, and a steady rate stays where it is
     CHECK(fg_pace_interval(0, 16666667) == 16666667);
     for (int fps = 30; fps <= 60; fps += 15) {

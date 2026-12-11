@@ -68,6 +68,7 @@ static VkDeviceSize g_cap_size;
 static int g_cap_w, g_cap_h, g_cap_valid;
 static int g_flip_on;            // vk_present_blit submitted the blit of swapchain image g_flip_idx; vk_present_flip presents it
 static uint32_t g_flip_idx;
+static uint64_t g_flip_reflex;   // NVIDIA Reflex present id of this queued flip, zero for none (vk_reflex.c)
 static uint64_t g_flip_antilag;  // the game-frame marker belonging to this queued flip, zero for a generated frame
 
 // ---- DKB_FLIGHT thumbnails (flight.c; g_pl): each present also blits the swapchain image down into slot frame % g_th_n
@@ -131,9 +132,14 @@ static void flip_locked(void) {
                            .pWaitSemaphores = &g_render_done[g_flip_idx], .swapchainCount = 1, .pSwapchains = &g_sc,
                            .pImageIndices = &g_flip_idx};
     if (g_flip_antilag) vk_antilag_present(g_flip_antilag);
+    const void *rnext = vk_reflex_present_id(pi.pNext, g_flip_reflex);   // NVIDIA Reflex: the frame's present id
+    uint64_t rid = rnext != pi.pNext ? g_flip_reflex : 0;   // chained: its end marker follows
+    pi.pNext = rnext;
+    g_flip_reflex = 0;
     vk_queue_lock();
     VkResult r = vkQueuePresentKHR(vk_ctx()->gfx_queue, &pi);
     vk_queue_unlock();
+    vk_reflex_presented(rid);
     vk_device_fault_report(r);
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) gfx_window_mark_dirty();
 }
@@ -250,12 +256,14 @@ static int build_swapchain(void) {
         .imageSharingMode = VK_SHARING_MODE_EXCLUSIVE, .preTransform = caps.currentTransform,
         .compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR, .presentMode = pick_present_mode(c->phys), .clipped = VK_TRUE,
         .oldSwapchain = old};
+    vk_reflex_swapchain_info(&ci);        // NVIDIA Reflex: latency mode on while the setting is on
+    vk_reflex_swapchain_destroyed();      // and no latency call on the swapchain about to be replaced
     VkResult r = vkCreateSwapchainKHR(c->device, &ci, NULL, &g_sc);
     if (r != VK_SUCCESS) {
         rt_log("gfx: vkCreateSwapchainKHR failed (%d)", (int)r);
         // A failed create still retires the swapchain it was given as oldSwapchain: that one can neither be acquired
         // from nor passed as oldSwapchain again (VUID-VkSwapchainCreateInfoKHR-oldSwapchain-01933). It goes with its
-        // views and semaphores, and vk_present_frame builds a new one from nothing on a later frame. Hookshot does the
+        // views and semaphores, and present_image builds a new one from nothing on a later frame. Hookshot does the
         // same (gpu/vk/vk_main.cpp create_swapchain).
         for (uint32_t i = 0; i < g_sc_n; i++) {
             vkDestroySemaphore(c->device, g_render_done[i], NULL);
@@ -282,6 +290,7 @@ static int build_swapchain(void) {
     }
     if (old) vkDestroySwapchainKHR(c->device, old, NULL);
     if (g_sc_hdr && !hdr) vk_hdr_release();   // the HDR passes' images; the device is idle here
+    vk_reflex_swapchain_created(g_sc);
     g_sc_fmt = sf.format;
     __atomic_store_n(&g_sc_hdr, hdr, __ATOMIC_RELEASE);   // vk_present_hdr10 reads it from guest threads
     if (hdr) vk_hdr_metadata(g_sc, 1);
@@ -492,7 +501,7 @@ static void save_capture(const char *path) {
 // steps made for the game's picture (settings, colour, window scaling, SMAA, CRT, menu, thumbnail) run, only the blit and
 // the HDR10 pass; shot names a PNG the presented image goes to.
 static int present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int h, const int crop[4], int defer,
-                         int held, int plain, const char *shot, uint64_t thumbnail, uint64_t antilag) {
+                         int held, int plain, const char *shot, uint64_t thumbnail, uint64_t antilag, uint64_t reflex) {
     if (gfx_window_exiting()) return 0;
     int ret = 0;
     int general = layout == VK_IMAGE_LAYOUT_GENERAL;
@@ -508,7 +517,7 @@ static int present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w,
     plat_rmutex_lock(&g_pl);
     if (gfx_window_exiting()) { plat_rmutex_unlock(&g_pl); return 0; }
     flip_locked();
-    if (gfx_window_dirty() || (!g_sc && !g_headless)) {
+    if (gfx_window_dirty() || (!g_sc && !g_headless) || vk_reflex_swapchain_stale()) {   // (stale: Reflex turned on or off)
         if (!wsys_minimized() && !create_swapchain() && !g_sc && !g_headless) goto out;
     }
     if (wsys_minimized() || (!g_sc && !g_headless) || !g_sc_n) goto out;
@@ -752,6 +761,8 @@ static int present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w,
         g_flip_on = 1;
         g_flip_idx = idx;
         g_flip_antilag = antilag;
+        g_flip_reflex = reflex;
+        vk_reflex_submit_ends(reflex);   // the blit is submitted; the pacer's hold and the present come later
         if (!defer) flip_locked();
         g_frame++;
         ret = 1;
@@ -795,7 +806,7 @@ out:
 }
 
 int vk_present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int h, const int crop[4]) {
-    return present_image(src, layout, fmt, w, h, crop, 0, 0, 0, NULL, 0, 0);
+    return present_image(src, layout, fmt, w, h, crop, 0, 0, 0, NULL, 0, 0, 0);
 }
 
 // vk_present_image for a caller that holds the present lock and called gfx_window_start before it took it
@@ -803,16 +814,16 @@ int vk_present_image(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int
 // lock: the exit (gfx_exit_release) holds the start lock while vk_present_release waits for the present lock.
 int vk_present_image_held(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int h, const int crop[4],
                           uint64_t thumbnail, uint64_t antilag) {
-    return present_image(src, layout, fmt, w, h, crop, 0, 1, 0, NULL, thumbnail, antilag);
+    return present_image(src, layout, fmt, w, h, crop, 0, 1, 0, NULL, thumbnail, antilag, 0);
 }
 
 int vk_present_blit(VkImage src, VkImageLayout layout, VkFormat fmt, int w, int h, const int crop[4],
-                    uint64_t thumbnail, uint64_t antilag) {
-    return present_image(src, layout, fmt, w, h, crop, 1, 0, 0, NULL, thumbnail, antilag);
+                    uint64_t thumbnail, uint64_t antilag, uint64_t reflex) {
+    return present_image(src, layout, fmt, w, h, crop, 1, 0, 0, NULL, thumbnail, antilag, reflex);
 }
 
 void vk_present_splash(VkImage src, int w, int h, const char *shot) {
-    present_image(src, VK_IMAGE_LAYOUT_GENERAL, VK_FORMAT_R8G8B8A8_UNORM, w, h, NULL, 0, 0, 1, shot, 0, 0);
+    present_image(src, VK_IMAGE_LAYOUT_GENERAL, VK_FORMAT_R8G8B8A8_UNORM, w, h, NULL, 0, 0, 1, shot, 0, 0, 0);
 }
 
 void vk_present_extent(uint32_t *w, uint32_t *h) {
@@ -866,6 +877,7 @@ void vk_present_release(void) {
         vk_fg_release();
         vk_dlssg_release();   // after frame generation's: nothing records a set once that is let go
         vk_fsr3fi_release();
+        vk_fsr4fi_release();
         vk_color_release();
         vk_hdr_release();
         free_capture();
@@ -885,6 +897,7 @@ void vk_present_release(void) {
             }
         }
         if (g_pool) vkDestroyCommandPool(c->device, g_pool, NULL);
+        vk_reflex_swapchain_destroyed();
         if (g_sc) vkDestroySwapchainKHR(c->device, g_sc, NULL);
         if (g_surface) vkDestroySurfaceKHR(c->instance, g_surface, NULL);
         g_sc = VK_NULL_HANDLE; g_surface = VK_NULL_HANDLE; g_pool = VK_NULL_HANDLE; g_sc_n = 0; g_headless = 0;

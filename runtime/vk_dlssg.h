@@ -10,8 +10,9 @@
 extern "C" {
 #endif
 
-// The driver's NGX core (_nvngx.dll, an HMODULE), loaded on the first call and kept for the process. NULL on a system
-// without it (no NVIDIA driver, not Windows), with *why, when given, saying what was missing. vk_dlss.c.
+// The driver's NGX core (_nvngx.dll, an HMODULE, on Windows; libnvidia-ngx.so.1, a dlopen handle, on Linux), loaded on
+// the first call and kept for the process. NULL on a system without it (no proprietary NVIDIA driver, macOS), with
+// *why, when given, saying what was missing. vk_dlss.c.
 void *vk_ngx_core(const char **why);
 
 // The device extensions the shared images and the shared fence need (external memory and semaphores from Win32

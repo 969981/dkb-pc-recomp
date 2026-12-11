@@ -1588,8 +1588,9 @@ class Fsr4(Step):
 
 
 class Dlss(Step):
-    """NVIDIA's nvngx_dlss.dll and nvngx_dlssg.dll next to dkb.exe (installer/dlss.py), only when the user asked for
-    them and accepted NVIDIA's license of the pinned release: --dlss accept (the window asks first), recorded as
+    """NVIDIA's DLSS files of this OS next to the game (installer/dlss.py: nvngx_dlss.dll and nvngx_dlssg.dll on
+    Windows, libnvidia-ngx-dlss.so.<version> on Linux), only when the user asked for them and accepted NVIDIA's license
+    of the pinned release: --dlss accept (the window asks first), recorded as
     state['dlss'] = that release so a later setup keeps them. --dlss off stops fetching them; files already there stay.
     A failed download warns and setup goes on; the next setup tries again. DLSS needs an NVIDIA RTX GPU; setup does not
     check for one."""
@@ -1599,7 +1600,7 @@ class Dlss(Step):
         return digest('dlss', ctx.state.get('dlss') or 'off')
 
     def current(self, ctx, record):
-        if not ctx.state.get('dlss') or not fsr4_platform():
+        if not ctx.state.get('dlss') or not dlss.supported():
             return True
         try:   # sizes only here; verify hashes them
             return record.get('files') is True and all(
@@ -1608,13 +1609,13 @@ class Dlss(Step):
             return False
 
     def verify(self, ctx, record):
-        return not ctx.state.get('dlss') or not fsr4_platform() or dlss.installed(ctx.dest)
+        return not ctx.state.get('dlss') or not dlss.supported() or dlss.installed(ctx.dest)
 
     def run(self, ctx):
         if not ctx.state.get('dlss'):
             return {'files': False}
-        if not fsr4_platform():
-            ctx.reporter.log('dlss: DLSS is for Windows only here; nothing fetched')
+        if not dlss.supported():
+            ctx.reporter.log('dlss: NVIDIA publishes DLSS for Windows and Linux only; nothing fetched')
             return {'files': False}
         for _, name, _, _ in (dlss.LICENSE, *dlss.FILES):
             ensure_plain(ctx.dest / name)

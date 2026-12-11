@@ -686,12 +686,57 @@ name = "fg-pace"
 tier = 1
 area = "gfx"
 cmd = ["{python}", "tests/fg_pace_test.py", "--cc", "{cc}"]
+paths = ["runtime/fg_pace.h", "tests/fg_pace_test.c", "tests/fg_pace_test.py"]
+
+[[test]]
+name = "fg-hudless"
+tier = 1
+area = "gfx"
+cmd = ["{python}", "tests/fg_hudless_test.py", "--cc", "{cc}"]
+paths = ["runtime/fg_hudless.h", "runtime/shaders/fg_hudless.comp", "tests/fg_hudless_test.c",
+         "tests/fg_hudless_test.py"]
+
+[[test]]
+name = "fi-sequence"
+tier = 1
+area = "gfx"
+cmd = ["{python}", "tests/fi_sequence_test.py", "--cc", "{cc}"]
+paths = ["runtime/fi_sequence.h", "tests/fi_sequence_test.c", "tests/fi_sequence_test.py"]
+
+[[test]]
+name = "fsr4fi-consts"
+tier = 1
+area = "gfx"
+cmd = ["{python}", "tests/fsr4fi_consts_test.py", "--cc", "{cc}"]
+paths = ["runtime/fsr4fi_consts.h", "tests/fsr4fi_consts_test.c", "tests/fsr4fi_consts_test.py"]
+
+[[test]]
+name = "fsr4fi-plan"
+tier = 1
+area = "gfx"
+cmd = ["{python}", "tests/fsr4fi_plan_test.py", "--cc", "{cc}"]
+paths = ["runtime/fsr4fi_plan.h", "tests/fsr4fi_plan_test.c", "tests/fsr4fi_plan_test.py", "tests/fsr4fi_pack_test.py",
+         "tools/fsr4fi/mkpack.py"]
 
 [[test]]
 name = "fsr3fi-bindings"
 tier = 0
 area = "shaders"
 cmd = ["{python}", "tests/fsr3fi_bindings_test.py"]
+
+[[test]]
+name = "fsr4fi-pack"
+tier = 0
+area = "shaders"
+cmd = ["{python}", "tests/fsr4fi_pack_test.py"]
+paths = ["tools/fsr4fi/", "tests/fsr4fi_pack_test.py", "tests/fsr4fi_rewrite_test.py"]
+
+[[test]]
+name = "fsr4fi-rewrite"
+tier = 0
+area = "shaders"
+cmd = ["{python}", "tests/fsr4fi_rewrite_test.py"]
+paths = ["tools/fsr4fi/", "tests/fsr4fi_rewrite_test.py"]
 
 [[test]]
 name = "ngx-vtable"
@@ -789,6 +834,20 @@ name = "cfg-profile"
 tier = 1
 area = "os"
 cmd = ["{python}", "tests/cfg_profile_test.py", "--cc", "{cc}"]
+
+[[test]]
+name = "ngx-model"
+tier = 1
+area = "os"
+cmd = ["{python}", "tests/ngx_model_test.py", "--cc", "{cc}"]
+paths = ["runtime/ngx_model.h", "runtime/vk_dlss.c", "runtime/cfg.c", "tests/ngx_model_test.py"]
+
+[[test]]
+name = "cfg-preset-dlss"
+tier = 1
+area = "os"
+cmd = ["{python}", "tests/cfg_preset_dlss_test.py", "--cc", "{cc}"]
+paths = ["runtime/cfg.c", "runtime/cfg.h", "runtime/ngx_model.h", "tests/cfg_preset_dlss_test.py"]
 
 [[test]]
 name = "controller-hold"

@@ -156,7 +156,7 @@ def main(argv=None):
                     help='Bananza: accept: fetch AMD FSR 4 (FidelityFX SDK, installer/fsr4.py) next to dkb.exe, having '
                          f'read and accepted AMD\'s license of that release, {fsr4.PAGE}; off: stop fetching it')
     ap.add_argument('--dlss', choices=('accept', 'off'),
-                    help='Bananza: accept: fetch NVIDIA DLSS (nvngx_dlss.dll and nvngx_dlssg.dll, installer/dlss.py) next to dkb.exe, having '
+                    help='Bananza: accept: fetch NVIDIA DLSS (installer/dlss.py; Windows and Linux) next to the game, having '
                          f'read and accepted NVIDIA\'s license of that release, {dlss.PAGE}; off: stop fetching it')
     ap.add_argument('--renhdrum', choices=('on', 'off'),
                     help='Bananza: off: do not fetch RenHDrum (its library, installer/renhdrum.py) and leave files already next '

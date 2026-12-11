@@ -23,6 +23,10 @@
 # antilag = 1 at start (so on RADV, turning it on needs a restart), unless you set ENABLE_LAYER_MESA_ANTI_LAG or
 # DISABLE_LAYER_MESA_ANTI_LAG yourself. Elsewhere changes while the game runs take effect at once.
 # antilag = 0
+# NVIDIA Reflex (off by default): on an NVIDIA GPU whose driver has VK_NV_low_latency2, the driver starts each frame as
+# late as it can, for less delay from input to the screen; 1 is on, 2 is on + boost. The row appears in Display > Frame
+# rate only where the device has it. Not used with frame generation. Changes while the game runs take effect at once.
+# reflex = 0
 
 [performance]
 # The keys of this section and of [diagnostics] are for testing and troubleshooting, and take effect at the next start.
@@ -196,7 +200,8 @@
 # dlss, fsr3 and fsr4 below replace it. bilinear is also the older spelling of window_filter = linear, honoured only
 # while window_filter is not set. Changes while the game runs take effect at once.
 # upscaler = dlss (experimental, NVIDIA RTX only, read at start) also replaces the game's own upscaler with NVIDIA DLSS
-# and leaves the window to window_filter; it needs nvngx_dlss.dll next to dkb.exe (docs/dkb-dlss.md) and falls back to the
+# and leaves the window to window_filter; it needs the DLSS model next to the game (nvngx_dlss.dll on Windows,
+# libnvidia-ngx-dlss.so.<version> on Linux, docs/dkb-dlss.md) and falls back to the
 # game's upscaler, with a "dlss:" line in the log, when anything is missing.
 # upscaler = fsr3 (experimental, any GPU with push descriptors and extended storage formats, read each frame) does the same
 # with AMD FSR 3.1's temporal upscaler, from the same jitter, scene depth and camera motion DLSS gets; frames without a scene
@@ -363,6 +368,9 @@
 # audio_period = 0
 # Volume in percent (0 to 100), on top of the game's own. Changes while the game runs take effect at once.
 # volume = 100
+# Music volume in percent (0 to 100), under the volume above: 0 turns the music off and keeps the effects and
+# voices. Bananza only, live.
+# music_volume = 100
 # Speakers: auto (5.1 when the default output device has six or more channels, stereo otherwise), stereo or 5.1. The
 # game is told the same channel count and mixes for it. Falls back to stereo if the device refuses 5.1. Takes effect
 # at the next start.

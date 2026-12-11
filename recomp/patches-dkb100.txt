@@ -351,3 +351,33 @@ set shadowfar DKB_SHADOW_FAR 0
 site shadowfar main 7e1c4 bd5ae940 bd5ae940 1e202800   # ldr s0, [x10, #0x1ae8]; fadd s0, s0, s0
 site shadowfar main 1d1b74 bd5ae900 bd5ae900 1e202800   # ldr s0, [x8, #0x1ae8]; fadd s0, s0, s0
 site shadowfar main 5727cc bd5aeb60 bd5aeb60 1e202800   # ldr s0, [x27, #0x1ae8]; fadd s0, s0, s0
+
+# Minimal HUD (hud_minimal, F1 Display; off by default; #704). The updater of the HUD's main layout (HudMain),
+# 1.0.0 main+0x6b6584, keeps each counter on screen: for the return balloons, the life bottles, gold, chips and items it
+# asks whether the counter's group is at its Out animation and, when it is, plays its In. The set swaps the two names
+# each time: it asks whether the group is at In and then plays Out, so a counter goes out once and stays out, and the
+# check and play calls themselves are the game's. Each name is an adrp/add pair, and both pairs of a counter sit on the
+# same 4 KiB code page, so the other pair's words are taken as they are. The hearts (HudStatus), the objective line
+# and the prompts are other layouts and stay. Checked on 1.0.0 and 3.2.0 at the Hilltop: the five counters gone, 0
+# validation errors.
+set hudmin DKB_HUD_MINIMAL 0
+site hudmin main 6b6950 b00098c1 b0009a41   # is ReturnBalloon at In (adrp of "ReturnBalloonIn")
+site hudmin main 6b6954 91069c21 912dc021   # (add)
+site hudmin main 6b697c b0009a41 b00098c1   # then play ReturnBalloonOut (adrp of "ReturnBalloonOut")
+site hudmin main 6b6980 912dc021 91069c21   # (add)
+site hudmin main 6b6a4c b0009901 f0009be1   # is BottleLife at In (adrp of "BottleLifeIn")
+site hudmin main 6b6a50 913be821 9116c021   # (add)
+site hudmin main 6b6a68 f0009be1 b0009901   # then play BottleLifeOut (adrp of "BottleLifeOut")
+site hudmin main 6b6a6c 9116c021 913be821   # (add)
+site hudmin main 6b6c10 b0009c81 b0009901   # is Gold at In (adrp of "GoldIn")
+site hudmin main 6b6c14 911ad021 913c2021   # (add)
+site hudmin main 6b6c2c b0009901 b0009c81   # then play GoldOut (adrp of "GoldOut")
+site hudmin main 6b6c30 913c2021 911ad021   # (add)
+site hudmin main 6b6c44 90009b21 b0009b41   # is Chip at In (adrp of "ChipIn")
+site hudmin main 6b6c48 9130e821 91055821   # (add)
+site hudmin main 6b6c60 b0009b41 90009b21   # then play ChipOut (adrp of "ChipOut")
+site hudmin main 6b6c64 91055821 9130e821   # (add)
+site hudmin main 6b6c84 b0009a01 b0009b61   # is Item at In (adrp of "ItemIn")
+site hudmin main 6b6c88 9102cc21 911f0821   # (add)
+site hudmin main 6b6ca0 b0009b61 b0009a01   # then play ItemOut (adrp of "ItemOut")
+site hudmin main 6b6ca4 911f0821 9102cc21   # (add)

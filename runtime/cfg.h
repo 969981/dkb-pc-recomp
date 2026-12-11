@@ -32,8 +32,8 @@ const char *cfg_device_profile(void);
 // The handheld profile (1 deck, 2 ally, 3 legiongo, 4 claw; 0 none) that firmware strings name: system vendor and product,
 // board vendor and board name, "" where unknown. Pure, for tests.
 int cfg_profile_match(const char *sys_vendor, const char *product, const char *board_vendor, const char *board);
-// vk_dlss.c loads NGX in Windows builds. Presets and menu choices can offer DLSS in those builds.
-#ifdef _WIN32
+// vk_dlss.c loads NGX in Windows and Linux builds (VK_DLSS_NGX). Presets and menu choices can offer DLSS in those builds.
+#if defined(_WIN32) || defined(__linux__)
 #define CFG_HAS_DLSS 1
 #else
 #define CFG_HAS_DLSS 0

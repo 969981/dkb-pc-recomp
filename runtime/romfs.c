@@ -102,10 +102,16 @@ static const char *entry_name(Entry e) { return (const char *)index_bytes + stri
 static double now_s(void) { return (double)plat_now_ns() / 1e9; }
 
 // ---- positional reads
+// The time read_at spent making the destination writable (committing and thawing the guest's pages), per thread, so
+// that a slow read's log line can tell a short memory from a slow drive (#706).
+static _Thread_local uint64_t touch_ns;
+
 // Bytes read at off (0 at or past the end of the file), -1 on an I/O error.
 static int64_t read_at(PlatFile *f, void *buf, uint32_t n, uint64_t off) {
+    uint64_t t0 = kern_now_ns();
     mem_touch((uintptr_t)buf, n);  // a lazily committed page fails the kernel's write too
     mem_thaw((uintptr_t)buf, n);   // the kernel's write would fail on a frozen page instead of faulting
+    touch_ns += kern_now_ns() - t0;
     int op = plat_op_begin(PLAT_OP_FILE_READ, (uintptr_t)buf, n);
     int64_t got = plat_file_pread(f, buf, n, off);
     plat_op_end(op, 0);
@@ -1236,6 +1242,7 @@ uint32_t romfs_read(uint64_t *out, uint64_t h, int64_t offset, void *buffer, uin
     if ((uint64_t)offset > fsize || (!buffer && size)) return FS_R_INVALID;
     uint64_t n = size < fsize - (uint64_t)offset ? size : fsize - (uint64_t)offset, done = 0;
     uint64_t t0 = kern_now_ns();
+    touch_ns = 0;
     if (mem) {   // a zstd file of a .nup: the bytes were unpacked when the game opened it
         memcpy(buffer, mem + offset, (size_t)n);
         done = n;
@@ -1252,8 +1259,9 @@ uint32_t romfs_read(uint64_t *out, uint64_t h, int64_t offset, void *buffer, uin
     uint64_t dt = kern_now_ns() - t0;
     if (dt >= 50000000ull) {   // 50 ms: long enough to be the whole frame
         char name[160];
-        rt_log("romfs: slow read %s: %llu KiB in %.1f ms%s", read_name(h, name, sizeof name),
-               (unsigned long long)(n / 1024), dt / 1e6, f == image && image_map ? ", from the mapping" : "");
+        rt_log("romfs: slow read %s: %llu KiB in %.1f ms (%.1f ms of it making the game's buffer writable)%s",
+               read_name(h, name, sizeof name), (unsigned long long)(n / 1024), dt / 1e6, touch_ns / 1e6,
+               f == image && image_map ? ", from the mapping" : "");
     }
     *out = done;
     return 0;

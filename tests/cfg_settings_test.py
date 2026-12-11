@@ -39,15 +39,18 @@ def parse():
 
 KNOWN, SECTIONS, METAS = parse()
 
-# opt_choice rows that offer fewer choices than their setting has values, on purpose. Setting -> the build ('' for
-# every build, else the preprocessor line opening the branch that sets the row's const int n), the exact count of
-# names, n and choices, and why. A row whose numbers differ from its entry fails, and so does an entry no row matches:
-# a value added to one of these settings, or the row fixed, makes someone look at it again.
+# opt_choice rows that offer fewer choices than their setting has values, on purpose. Setting -> one entry per build
+# that is short: the build ('' for every build, else the preprocessor line opening the branch that sets the row's
+# const int n), the exact count of names, n and choices, and why. A row whose numbers differ from its entries fails,
+# and so does an entry no row matches: a value added to one of these settings, or the row fixed, makes someone look at
+# it again.
 MENU_SHORT_ROWS = {
-    'PRESET': ('', 7, 7, 8, 'lowspec is not offered in the menu (docs/dkb-testing.md); it is last in the values so the '
-                            '7 names keep matching the first 7'),
-    'FRAME_GEN_BY': ('#else', 3, 2, 3, 'off Windows the dlss choice is hidden: NVIDIA DLSS Frame Generation runs only '
-                                       'through D3D12 (vk_dlssg.cpp); the _WIN32 branch offers all 3'),
+    'PRESET': (('', 7, 7, 8, 'lowspec is not offered in the menu (docs/dkb-testing.md); it is last in the values so '
+                             'the 7 names keep matching the first 7'),),
+    'FRAME_GEN_BY': (('#ifdef _WIN32', 3, 3, 4, 'fsr4 is developer-only and not offered (docs/dkb-framegen.md); it is '
+                                                'last in the values so the 3 names keep matching the first 3'),
+                     ('#else', 3, 2, 4, 'fsr4 is hidden as on Windows, and so is dlss: NVIDIA DLSS Frame Generation '
+                                        'runs only through D3D12 (vk_dlssg.cpp)')),
 }
 
 
@@ -151,14 +154,43 @@ class Static(unittest.TestCase):
                     got = (build, count, k, choices)
                     if count == k == choices:
                         continue
-                    if k <= choices and MENU_SHORT_ROWS.get(key, ())[:4] == got:
-                        matched.add(key)
+                    if k <= choices and got in [e[:4] for e in MENU_SHORT_ROWS.get(key, ())]:
+                        matched.add((key, build))
                         continue
                     bad.append(f'{where}{" (" + build + ")" if build else ""}: {count} names, n = {k}, {choices} '
                                f'choices ({"(unset)|" if not d else ""}{v})')
         self.assertGreater(rows, 20)
         self.assertEqual(bad, [])
-        self.assertEqual(sorted(set(MENU_SHORT_ROWS) - matched), [], 'MENU_SHORT_ROWS entries no menu row matches')
+        entries = {(key, e[0]) for key, es in MENU_SHORT_ROWS.items() for e in es}
+        self.assertEqual(sorted(entries - matched), [], 'MENU_SHORT_ROWS entries no menu row matches')
+
+    def test_frame_gen_by_fsr4_hidden(self):
+        """frame_gen_by = fsr4 is developer-only (#713's review): the menu must not offer it, so it is the last value
+        and the Made by row's names stay the first values in order; dkb.ini.example and the menu texts do not offer it
+        either. Each check is its own subtest, so a failure names every one that fails."""
+        values = next(v for k, _, v, _ in METAS if k == 'FRAME_GEN_BY').split('|')
+        menu = (ROOT/'runtime/ui/menu.cpp').read_text(encoding='utf-8')
+        names = [n.lower() for n in re.findall(r'UI_MENU_FRAME_GEN_([A-Z0-9]+)', re.search(
+            r'static const UiTextId by\[\] = \{([^}]*)\}', menu).group(1))]
+        ini = (ROOT/'dkb.ini.example').read_text(encoding='utf-8')
+        # The frame_gen_by block names fsr4 only as an upscaler (upscaler = dlss, fsr3 or fsr4), never as a choice.
+        start = ini.index('# What makes the frames of frame_gen')
+        lines = ini[start:ini.index('# frame_gen_by = ', start)].splitlines()
+        block = re.sub(r'upscaler = dlss, fsr3 or fsr4', '', ' '.join(line.lstrip('#').strip() for line in lines))
+        with self.subTest('fsr4 is the last value, so the names offered match the first values'):
+            self.assertEqual(values[-1], 'fsr4')
+        with self.subTest('the Made by names follow the values in order'):
+            self.assertEqual(names, values[:len(names)])
+        with self.subTest('the Made by row does not name fsr4'):
+            self.assertNotIn('fsr4', names)
+        with self.subTest('ui_text.h has no UI_MENU_FRAME_GEN_FSR4'):
+            self.assertNotIn('UI_MENU_FRAME_GEN_FSR4', (ROOT/'runtime/ui_text.h').read_text(encoding='utf-8'))
+        with self.subTest('dkb.ini.example names no fsr4fi setting or tool'):
+            self.assertNotIn('fsr4fi', ini)
+        with self.subTest('dkb.ini.example has no frame_gen_by = fsr4'):
+            self.assertNotRegex(ini, r'frame_gen_by\s*=\s*fsr4')
+        with self.subTest("dkb.ini.example's frame_gen_by comment offers no fsr4"):
+            self.assertNotIn('fsr4', block)
 
     def test_documented_keys_exist(self):
         seen = {}

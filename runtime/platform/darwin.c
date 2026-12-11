@@ -1327,6 +1327,7 @@ int plat_font_path(const char *lang, char *out, size_t cap) {
         {"ko", "/System/Library/Fonts/AppleSDGothicNeo.ttc"},
         {"zh-Hans", "/System/Library/Fonts/PingFang.ttc"},
         {"zh-Hant", "/System/Library/Fonts/PingFang.ttc"},
+        {"th", "/System/Library/Fonts/Thonburi.ttc"}, {"th", "/System/Library/Fonts/Supplemental/Thonburi.ttc"},
     };
     for (size_t i = 0; i < sizeof files / sizeof *files; i++)
         if (!strcmp(lang, files[i].lang) && plat_file_exists(files[i].path))
