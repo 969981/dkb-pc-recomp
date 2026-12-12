@@ -5,7 +5,8 @@
 // The frame rule: every row of its case table, then random runs of frames against a reference that keeps the whole
 // history and decides each frame by looking back at it. What the shaders need against a device (fsr4fi_device_covers):
 // its case table, against RADV's entries on an RX 7900 XTX written out by hand, then random plans and devices against
-// a reference that loops over every entry and role, written plainly.
+// a reference that loops over every entry and role, written plainly; each both strict (matrix types by use and
+// conversions refused, as on every driver but RADV) and loose (as on RADV).
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -115,9 +116,11 @@ enum { F16 = 0, F32 = 1, S8 = 3, S16 = 4, S32 = 5, U8 = 7, U32 = 9, SUB = 3, WG 
 // every 8-bit integer A and B with a 32-bit integer accumulator (the saturating ones only with a signed accumulator),
 // then f16 x f16 + f16 and f16 x f16 + f32, all 16x16x16 at subgroup scope. nv: started with
 // radv_cooperative_matrix2_nv=true, which adds VK_NV_cooperative_matrix2: its conversions, and the same types as
-// flexible entries of granularity 16 up to 1024. No 8-bit float matrices on GFX11.
+// flexible entries of granularity 16 up to 1024. No 8-bit float matrices on GFX11. loose is 1, as
+// runtime/vk_fsr4fi.c device_needs sets it on RADV; a strict row sets it to 0 after this.
 static void radv(Fsr4fiDevice *d, int nv) {
     memset(d, 0, sizeof *d);
+    d->loose = 1;
     for (int f = 0; f < FSR4FI_FEATURES; f++) d->feature[f] = f != FSR4FI_F_FLOAT8_COOP;
     d->feature[FSR4FI_F_COOP_CONVERSIONS] = (uint8_t)nv;
     for (int as = 0; as < 2; as++)
@@ -158,7 +161,9 @@ static int verdict(const Fsr4fiPlan *p, const Fsr4fiDevice *d, const char *refus
 }
 
 // The reference: the Vulkan specification's capability table (vk.xml spirvcapability) written out again, and every
-// entry tried in every role, plainly.
+// entry tried in every role, plainly. Strict (loose 0), a role counts only for the use VUID 10163 gives it: AType and
+// MSize x KSize for the A use (0), BType and KSize x NSize for the B use (1), CType or ResultType and MSize x NSize for
+// the accumulator use (2); and a plan that lists CooperativeMatrixConversionsNV is refused whatever else it holds.
 static int ref_cap(const char *name, const Fsr4fiDevice *d) {
     static const struct { const char *name; int f[3]; } t[] = {
         {"Shader", {-2, -1, -1}}, {"ImageQuery", {-2, -1, -1}}, {"StorageImageExtendedFormats", {-2, -1, -1}},
@@ -188,9 +193,11 @@ static int ref_fits(uint32_t rows, uint32_t cols, uint32_t entry_rows, uint32_t 
     return entry_rows != 0 && entry_cols != 0 && rows % entry_rows == 0 && cols % entry_cols == 0;
 }
 static int ref_signed(uint32_t t) { return t == S8 || t == S16 || t == S32 || t == 6; }
-static int ref_covers(const Fsr4fiPlan *p, const Fsr4fiDevice *d) {
+static int ref_covers(const Fsr4fiPlan *p, const Fsr4fiDevice *d, int loose) {
     for (int i = 0; i < p->ncaps; i++)
         if (!ref_cap(p->cap[i], d)) return 0;
+    for (int i = 0; i < p->ncaps; i++)
+        if (!loose && !strcmp(p->cap[i], "CooperativeMatrixConversionsNV")) return 0;
     for (int i = 0; i < p->nmatrices; i++) {
         const Fsr4fiMatrix *x = &p->matrix[i];
         int found = 0;
@@ -199,10 +206,11 @@ static int ref_covers(const Fsr4fiPlan *p, const Fsr4fiDevice *d) {
             for (int k = 0; k < (list ? d->nflex : d->nentries); k++) {
                 const Fsr4fiEntry *e = list ? &d->flex[k] : &d->entry[k];
                 if (e->scope != x->scope || (list && x->scope == WG)) continue;
-                if (x->comp == e->a && ref_fits(x->rows, x->cols, e->m, e->k, list)) found = 1;   // role A
-                if (x->comp == e->b && ref_fits(x->rows, x->cols, e->k, e->n, list)) found = 1;   // role B
-                if (x->comp == e->c && ref_fits(x->rows, x->cols, e->m, e->n, list)) found = 1;   // role C
-                if (x->comp == e->r && ref_fits(x->rows, x->cols, e->m, e->n, list)) found = 1;   // the result
+                const int as_a = loose || x->use == 0, as_b = loose || x->use == 1, as_acc = loose || x->use == 2;
+                if (as_a && x->comp == e->a && ref_fits(x->rows, x->cols, e->m, e->k, list)) found = 1;     // A
+                if (as_b && x->comp == e->b && ref_fits(x->rows, x->cols, e->k, e->n, list)) found = 1;     // B
+                if (as_acc && x->comp == e->c && ref_fits(x->rows, x->cols, e->m, e->n, list)) found = 1;   // C
+                if (as_acc && x->comp == e->r && ref_fits(x->rows, x->cols, e->m, e->n, list)) found = 1;   // result
             }
         if (!found) return 0;
     }
@@ -235,11 +243,85 @@ static uint32_t rnd(uint32_t n) {   // a fixed sequence, so a failure repeats
     return (uint32_t)(seed >> 33) % n;
 }
 
+// A pack folder in memory for fsr4fi_plan_open: file names and their text (NULL text: there, but unreadable).
+typedef struct { const char *name, *text; } MemFile;
+typedef struct { const MemFile *files; int n; } MemFolder;
+static int mem_exists(void *ctx, const char *name) {
+    const MemFolder *f = ctx;
+    for (int i = 0; i < f->n; i++)
+        if (!strcmp(f->files[i].name, name)) return 1;
+    return 0;
+}
+static char *mem_read(void *ctx, const char *name, size_t *len) {
+    const MemFolder *f = ctx;
+    for (int i = 0; i < f->n; i++)
+        if (!strcmp(f->files[i].name, name) && f->files[i].text) {
+            *len = strlen(f->files[i].text);
+            char *t = malloc(*len + 1);
+            memcpy(t, f->files[i].text, *len + 1);
+            return t;
+        }
+    return NULL;
+}
+// A pack folder on disk (a pack tools/fsr4fi/static.py made, which tests/fsr4fi_plan_test.py passes).
+static FILE *disk_open(const char *folder, const char *name) {
+    char path[1200];
+    snprintf(path, sizeof path, "%s/%s", folder, name);
+    return fopen(path, "rb");
+}
+static int disk_exists(void *ctx, const char *name) {
+    FILE *f = disk_open(ctx, name);
+    if (f) fclose(f);
+    return f != NULL;
+}
+static char *disk_read(void *ctx, const char *name, size_t *len) {
+    FILE *f = disk_open(ctx, name);
+    char *t = f ? malloc(1 << 16) : NULL;
+    *len = t ? fread(t, 1, 1 << 16, f) : 0;
+    if (f) fclose(f);
+    return t;
+}
+static long disk_size(const char *folder, const char *name) {
+    FILE *f = disk_open(folder, name);
+    long n = -1;
+    if (f && !fseek(f, 0, SEEK_END)) n = ftell(f);
+    if (f) fclose(f);
+    return n;
+}
+
+// One row of the case table "which plan the game takes" (fsr4fi_plan.h): the folder's files, the output size, and
+// what fsr4fi_plan_open must give: its result, the file read, and the read plan's size.
+// fsr4fi_dll_hint's exists: ctx is a NULL-ended list of the paths that are there.
+static int path_in(void *ctx, const char *path) {
+    for (const char *const *p = ctx; *p; p++)
+        if (!strcmp(*p, path)) return 1;
+    return 0;
+}
+
+static int plan_row(const MemFile *files, int n, unsigned w, unsigned h, int want, const char *want_name,
+                    unsigned want_w, unsigned want_h) {
+    MemFolder mf = {files, n};
+    const Fsr4fiFolder f = {mem_exists, mem_read, &mf};
+    static Fsr4fiPlan p;
+    char name[FSR4FI_NAME] = "x", err[160];
+    const int got = fsr4fi_plan_open(&f, w, h, &p, name, err);
+    int ok = got == want;
+    if (want == FSR4FI_PLAN_READ) ok = ok && !strcmp(name, want_name) && p.out_w == want_w && p.out_h == want_h;
+    else ok = ok && p.list[0] == NULL && p.list[1] == NULL;
+    if (!ok) printf("  plan row at %ux%u: %d (%s, %s), expected %d (%s)\n", w, h, got, name, err, want,
+                    want_name ? want_name : "-");
+    if (got == FSR4FI_PLAN_READ) fsr4fi_plan_free(&p);
+    return ok;
+}
+
 int main(int argc, char **argv) {
     static Fsr4fiPlan p;
     char err[160];
     // ---- the plans the pack tool writes (tests/fsr4fi_plan_test.py passes them): each is read
-    for (int i = 1; i < argc; i++) {
+    int nplans = argc - 1;
+    for (int i = 1; i < argc; i++)
+        if (!strcmp(argv[i], "--pack")) nplans = i - 1;
+    for (int i = 1; i <= nplans; i++) {
         static char written[1 << 16];
         FILE *f = fopen(argv[i], "rb");
         const size_t n = f ? fread(written, 1, sizeof written, f) : 0;
@@ -684,6 +766,15 @@ int main(int argc, char **argv) {
         }
         fsr4fi_plan_free(&p);
     }
+    {   // RADV's option (fsr4fi_sets_radv_option): set only for fsr4 at start, and never over the user's own value
+        CHECK(fsr4fi_sets_radv_option(1, NULL) == 1);
+        CHECK(fsr4fi_sets_radv_option(1, "") == 1);
+        CHECK(fsr4fi_sets_radv_option(1, "false") == 0);
+        CHECK(fsr4fi_sets_radv_option(1, "true") == 0);
+        CHECK(fsr4fi_sets_radv_option(0, NULL) == 0);
+        CHECK(fsr4fi_sets_radv_option(0, "") == 0);
+        CHECK(fsr4fi_sets_radv_option(0, "true") == 0);
+    }
     {   // the pack folder (fsr4fi_pack_path): want, home, executable's folder, cap -> the path, or NULL for 0
         static const struct { const char *want, *home, *exe; size_t cap; const char *path; } rows[] = {
             {"~", "/h", "/e", 64, "/h"},
@@ -766,11 +857,25 @@ int main(int argc, char **argv) {
             m += (size_t)snprintf(tested + m, sizeof tested - m, "%s\n", TESTED[i]);
         CHECK(fsr4fi_plan_parse(tested, m, &p, err) && p.ncaps == 14 && p.nmatrices == 7 && p.nmuladds == 1);
         radv(&d, 1);
-        NAMED(verdict(&p, &d, NULL), "the tested pack against RADV with radv_cooperative_matrix2_nv: covered");
-        radv(&d, 0);
-        NAMED(verdict(&p, &d, "needs CooperativeMatrixConversionsNV, and the device was made without "
-                              "cooperativeMatrixConversions of VK_NV_cooperative_matrix2"),
-              "the tested pack against RADV without radv_cooperative_matrix2_nv: refused, naming the conversions");
+        NAMED(verdict(&p, &d, NULL), "row 14: the tested pack against RADV with radv_cooperative_matrix2_nv: covered");
+        for (int loose = 0; loose < 2; loose++) {   // row 11: the capability line comes first, strict or loose
+            radv(&d, 0), d.loose = loose;
+            NAMED(verdict(&p, &d, "needs CooperativeMatrixConversionsNV, and the device was made without "
+                                  "cooperativeMatrixConversions of VK_NV_cooperative_matrix2"),
+                  "row 11: the tested pack against RADV without radv_cooperative_matrix2_nv: refused, naming it");
+        }
+        // row 13: the same pack and entries held to the specification's rules (every driver but RADV): refused for
+        // its conversions; and without them still refused, for its f32 B matrix, which no RADV entry has as BType
+        radv(&d, 1), d.loose = 0;
+        NAMED(verdict(&p, &d, "converts between cooperative matrix types"), "row 13: the tested pack, strict: refused");
+        for (int i = 0; i < p.ncaps; i++)
+            if (!strcmp(p.cap[i], "CooperativeMatrixConversionsNV")) strcpy(p.cap[i], p.cap[--p.ncaps]);
+        CHECK(p.ncaps == 13);
+        NAMED(verdict(&p, &d, "of f32, 16x16, scope 3, as a B matrix"),
+              "row 13: the tested pack without its conversions, strict: refused for its f32 B matrix");
+        d.loose = 1;
+        NAMED(verdict(&p, &d, NULL), "row 14: the tested pack without its conversions, loose: covered");
+        strcpy(p.cap[p.ncaps++], "CooperativeMatrixConversionsNV");
         // each capability's features off in turn (Int64Atomics has three, and the image one is also Int64ImageEXT's)
         static const struct { int off[3]; const char *name; } caps_off[] = {
             {{FSR4FI_F_MEMORY_MODEL, -1, -1}, "needs VulkanMemoryModel, and the device was made without "
@@ -811,15 +916,90 @@ int main(int argc, char **argv) {
         strcpy(need.cap[need.ncaps++], "SomethingNew");
         NAMED(verdict(&need, &d, "needs SomethingNew, which this build does not know"), "an unknown capability");
 
-        // The departure from VUID 10163 (fsr4fi_plan.h, above fsr4fi_device_covers): a matrix type is matched in any
-        // role, not by its use. Our 8-bit float decode's u32 and f32 matrices of the B use are covered because RADV
-        // lists u32 and f32 16x16 as accumulators.
-        radv(&d, 0);
-        need_reset("Shader"), need_matrix(U32, SUB, 16, 16, 1);
-        NAMED(verdict(&need, &d, NULL), "departure from 10163: matrix u32 3 16 16 b covered (u32 is an accumulator)");
-        need_reset("Shader"), need_matrix(F32, SUB, 16, 16, 1);
-        NAMED(verdict(&need, &d, NULL), "departure from 10163: matrix f32 3 16 16 b covered (f32 is an accumulator)");
+        // ---- matrix types and conversions, strict (loose 0: every driver but RADV) and loose (RADV): the case table
+        // above fsr4fi_device_covers in fsr4fi_plan.h, each row one check or more, named by its number.
+        static const char *const AS[] = {"as an A matrix", "as a B matrix", "as an accumulator matrix"};
+        // Rows 1 to 4: an entry whose three roles differ in type and in size (A u8 16x64, B s8 64x32, accumulator s32
+        // 16x32), then one with f16 in every role at those sizes, where the sizes alone tell the roles apart. A matrix
+        // declared with each use, of the type and size of each role: loose, covered in any role; strict, only in its
+        // own use's role, and the refusal names the use.
+        static const uint32_t SHAPE[3][2] = {{16, 64}, {64, 32}, {16, 32}};   // A: M x K, B: K x N, acc: M x N
+        static const uint32_t TYPE[3] = {U8, S8, S32};
+        for (int same = 0; same < 2; same++)
+            for (int loose = 0; loose < 2; loose++)
+                for (uint32_t use = 0; use < 3; use++)
+                    for (uint32_t role = 0; role < 3; role++) {
+                        memset(&d, 0, sizeof d);
+                        d.loose = loose;
+                        d.entry[d.nentries++] = same ? (Fsr4fiEntry){16, 32, 64, F16, F16, F16, F16, SUB, 0}
+                                                     : (Fsr4fiEntry){16, 32, 64, U8, S8, S32, S32, SUB, 0};
+                        need_reset(NULL);
+                        need_matrix(same ? F16 : TYPE[role], SUB, SHAPE[role][0], SHAPE[role][1], use);
+                        char name[120];
+                        snprintf(name, sizeof name, "row %d: %s, use %u, the %s and size of role %u",
+                                 loose ? (role == use ? 1 : 2) : (role == use ? 3 : 4), loose ? "loose" : "strict",
+                                 use, same ? "f16" : "type", role);
+                        NAMED(verdict(&need, &d, loose || role == use ? NULL : AS[use]), name);
+                    }
+        // Rows 3 and 5: an accumulator through CType, its ResultType another type, and through ResultType, its CType
+        // another type; a type in no role at all is refused either way
+        for (int loose = 0; loose < 2; loose++) {
+            memset(&d, 0, sizeof d);
+            d.loose = loose;
+            d.entry[d.nentries++] = (Fsr4fiEntry){16, 16, 16, U8, S8, S32, U32, SUB, 0};
+            need_reset(NULL), need_matrix(S32, SUB, 16, 16, 2);
+            NAMED(verdict(&need, &d, NULL), "row 5: an s32 accumulator through CType (ResultType u32): covered");
+            need_reset(NULL), need_matrix(U32, SUB, 16, 16, 2);
+            NAMED(verdict(&need, &d, NULL), "row 5: a u32 accumulator through ResultType (CType s32): covered");
+            need_reset(NULL), need_matrix(S16, SUB, 16, 16, 2);
+            NAMED(verdict(&need, &d, loose ? "of s16, 16x16, scope 3, in any role"
+                                           : "of s16, 16x16, scope 3, as an accumulator matrix"),
+                  "an s16 accumulator, in no role: refused, the message as strict or loose");
+        }
+        // Rows 6 and 7: a flexible entry only (granularities M 16, N 32, K 64; A u8, B s8, accumulator s32), a matrix
+        // of each role's type at twice its granularities: strict, covered only in its own use's role
+        for (int loose = 0; loose < 2; loose++)
+            for (uint32_t use = 0; use < 3; use++)
+                for (uint32_t role = 0; role < 3; role++) {
+                    memset(&d, 0, sizeof d);
+                    d.loose = loose, d.flexible = 1, d.max_dimension = 1024;
+                    d.flex[d.nflex++] = (Fsr4fiEntry){16, 32, 64, U8, S8, S32, S32, SUB, 0};
+                    need_reset(NULL), need_matrix(TYPE[role], SUB, 2 * SHAPE[role][0], 2 * SHAPE[role][1], use);
+                    char name[120];
+                    snprintf(name, sizeof name, "row %s: flexible, %s, use %u, the type and multiples of role %u",
+                             loose ? "6/7 loose" : role == use ? "6" : "7", loose ? "loose" : "strict", use, role);
+                    NAMED(verdict(&need, &d, loose || role == use ? NULL : AS[use]), name);
+                }
+        // and f16 in every role of the flexible entry: the multiples alone decide
+        memset(&d, 0, sizeof d);
+        d.flexible = 1, d.max_dimension = 1024;
+        d.flex[d.nflex++] = (Fsr4fiEntry){16, 32, 64, F16, F16, F16, F16, SUB, 0};
+        need_reset(NULL), need_matrix(F16, SUB, 32, 64, 0);
+        NAMED(verdict(&need, &d, NULL), "row 6: an f16 A matrix at multiples of M and K: covered");
+        need_reset(NULL), need_matrix(F16, SUB, 128, 32, 1);
+        NAMED(verdict(&need, &d, NULL), "row 6: an f16 B matrix at multiples of K and N: covered");
+        need_reset(NULL), need_matrix(F16, SUB, 16, 32, 0);
+        NAMED(verdict(&need, &d, "of f16, 16x32, scope 3, as an A matrix"),
+              "row 7: an f16 A matrix at multiples of the accumulator's granularities only: refused");
+        need_reset(NULL), need_matrix(F16, SUB, 16, 64, 1);
+        NAMED(verdict(&need, &d, "of f16, 16x64, scope 3, as a B matrix"),
+              "row 7: an f16 B matrix at multiples of the A granularities only: refused");
+        d.loose = 1;
+        NAMED(verdict(&need, &d, NULL), "loose: an f16 B matrix at multiples of the A granularities: covered");
+
+        // RADV's own entries (row 2 and row 4): our 8-bit float decode's u32 and f32 matrices of the B use are
+        // covered loose because RADV lists u32 and f32 16x16 as accumulators, and refused strict
+        for (int loose = 0; loose < 2; loose++) {
+            radv(&d, 0), d.loose = loose;
+            need_reset("Shader"), need_matrix(U32, SUB, 16, 16, 1);
+            NAMED(verdict(&need, &d, loose ? NULL : "of u32, 16x16, scope 3, as a B matrix"),
+                  "matrix u32 3 16 16 b against RADV: loose covered (u32 is an accumulator), strict refused");
+            need_reset("Shader"), need_matrix(F32, SUB, 16, 16, 1);
+            NAMED(verdict(&need, &d, loose ? NULL : "of f32, 16x16, scope 3, as a B matrix"),
+                  "matrix f32 3 16 16 b against RADV: loose covered (f32 is an accumulator), strict refused");
+        }
         // a component type in no role, and the right component at a size in no role
+        radv(&d, 0);
         need_reset("Shader"), need_matrix(S16, SUB, 16, 16, 2);
         NAMED(verdict(&need, &d, "no cooperative matrix of s16, 16x16, scope 3, in any role"), "s16 in no role");
         need_reset("Shader"), need_matrix(F16, SUB, 16, 32, 0);
@@ -828,32 +1008,67 @@ int main(int argc, char **argv) {
         NAMED(verdict(&need, &d, "of f16, 8x8"), "8x8 against 16-only entries: refused");
         radv(&d, 1);
         NAMED(verdict(&need, &d, "of f16, 8x8"), "8x8 against granularity 16: refused");
-        // f16 as an accumulator: in any role, the f16 x f16 + f32 entry has f16 16x16 (as A and B)
-        memset(&d, 0, sizeof d);
-        d.entry[d.nentries++] = (Fsr4fiEntry){16, 16, 16, F16, F16, F32, F32, SUB, 0};
-        need_reset(NULL), need_matrix(F16, SUB, 16, 16, 2);
-        NAMED(verdict(&need, &d, NULL), "departure from 10163: f16 acc with only f16 x f16 + f32: covered (as A)");
-        need_reset(NULL), need_matrix(F32, SUB, 16, 16, 0);
-        NAMED(verdict(&need, &d, NULL), "departure from 10163: f32 a with only f16 x f16 + f32: covered (as C)");
-        d.entry[0] = (Fsr4fiEntry){16, 16, 16, F16, F16, F16, F16, SUB, 0};
-        need_reset(NULL), need_matrix(F16, SUB, 16, 16, 2);
-        CHECK(verdict(&need, &d, NULL));
-        need_reset(NULL), need_matrix(F32, SUB, 16, 16, 0);
-        NAMED(verdict(&need, &d, "of f32, 16x16"), "f32 with only f16 x f16 + f16: refused");
+        // f16 as an accumulator and f32 as an A matrix against only f16 x f16 + f32: loose, covered in another role
+        // (row 2); strict, refused (row 4). Against only f16 x f16 + f16, f32 is in no role.
+        for (int loose = 0; loose < 2; loose++) {
+            memset(&d, 0, sizeof d);
+            d.loose = loose;
+            d.entry[d.nentries++] = (Fsr4fiEntry){16, 16, 16, F16, F16, F32, F32, SUB, 0};
+            need_reset(NULL), need_matrix(F16, SUB, 16, 16, 2);
+            NAMED(verdict(&need, &d, loose ? NULL : "of f16, 16x16, scope 3, as an accumulator matrix"),
+                  "an f16 accumulator with only f16 x f16 + f32: covered loose (as A), refused strict");
+            need_reset(NULL), need_matrix(F32, SUB, 16, 16, 0);
+            NAMED(verdict(&need, &d, loose ? NULL : "of f32, 16x16, scope 3, as an A matrix"),
+                  "an f32 A matrix with only f16 x f16 + f32: covered loose (as C), refused strict");
+            d.entry[0] = (Fsr4fiEntry){16, 16, 16, F16, F16, F16, F16, SUB, 0};
+            need_reset(NULL), need_matrix(F16, SUB, 16, 16, 2);
+            CHECK(verdict(&need, &d, NULL));
+            need_reset(NULL), need_matrix(F32, SUB, 16, 16, 0);
+            NAMED(verdict(&need, &d, "of f32, 16x16"), "f32 with only f16 x f16 + f16: refused");
+        }
         // scope: a subgroup-only device refuses workgroup; a fixed workgroup entry covers it, a flexible one never
         radv(&d, 1);
         need_reset(NULL), need_matrix(F16, WG, 16, 16, 0);
         NAMED(verdict(&need, &d, "scope 2"), "workgroup scope against subgroup entries: refused");
-        need_reset(NULL), need_muladd(F16, F16, F32, F32, 16, 16, 16, WG, 0);
-        NAMED(verdict(&need, &d, "scope 2"), "a workgroup multiply against subgroup entries: refused");
-        memset(&d, 0, sizeof d);
-        d.entry[d.nentries++] = (Fsr4fiEntry){16, 16, 16, F16, F16, F32, F32, WG, 0};
-        CHECK(verdict(&need, &d, NULL));
-        need_reset(NULL), need_matrix(F16, WG, 16, 16, 0);
-        CHECK(verdict(&need, &d, NULL));
-        d.nentries = 0, d.flexible = 1, d.max_dimension = 1024;
-        d.flex[d.nflex++] = (Fsr4fiEntry){16, 16, 16, F16, F16, F32, F32, WG, 0};
-        NAMED(verdict(&need, &d, "scope 2"), "a flexible workgroup entry (its invocation count unknown): refused");
+        for (int loose = 0; loose < 2; loose++) {
+            radv(&d, 1), d.loose = loose;
+            need_reset(NULL), need_muladd(F16, F16, F32, F32, 16, 16, 16, WG, 0);
+            NAMED(verdict(&need, &d, "scope 2"), "a workgroup multiply against subgroup entries: refused");
+            memset(&d, 0, sizeof d);
+            d.loose = loose;
+            d.entry[d.nentries++] = (Fsr4fiEntry){16, 16, 16, F16, F16, F32, F32, WG, 0};
+            CHECK(verdict(&need, &d, NULL));
+            need_reset(NULL), need_matrix(F16, WG, 16, 16, 0);
+            CHECK(verdict(&need, &d, NULL));
+            d.nentries = 0, d.flexible = 1, d.max_dimension = 1024;
+            d.flex[d.nflex++] = (Fsr4fiEntry){16, 16, 16, F16, F16, F32, F32, WG, 0};
+            NAMED(verdict(&need, &d, "scope 2"),
+                  "row 8: a flexible workgroup entry only (its invocation count unknown): refused, strict or loose");
+        }
+        // Rows 9 to 12: conversions, and a plan that needs nothing
+        for (int loose = 0; loose < 2; loose++) {
+            radv(&d, 1), d.loose = loose;
+            need_reset("CooperativeMatrixConversionsNV"), need_matrix(F16, SUB, 16, 16, 0);
+            NAMED(verdict(&need, &d, loose ? NULL : "converts between cooperative matrix types"),
+                  loose ? "row 10: conversions, loose, the feature on: covered"
+                        : "row 9: conversions, strict, the feature on, every type there by use: refused");
+            need_reset("CooperativeMatrixConversionsNV");   // the capability alone
+            NAMED(verdict(&need, &d, loose ? NULL : "converts between cooperative matrix types"),
+                  loose ? "row 10: the conversions capability alone, loose: covered"
+                        : "row 9: the conversions capability alone, strict: refused");
+            strcpy(need.cap[need.ncaps++], "Float8CooperativeMatrixEXT");   // GFX11 has no 8-bit float matrices
+            NAMED(verdict(&need, &d, "needs Float8CooperativeMatrixEXT, and the device was made without"),
+                  "every capability line comes before the conversions refusal");
+            radv(&d, 0), d.loose = loose;
+            need_reset("CooperativeMatrixConversionsNV"), need_matrix(F16, SUB, 16, 16, 0);
+            NAMED(verdict(&need, &d, "needs CooperativeMatrixConversionsNV, and the device was made without"),
+                  "row 11: conversions with the feature off: refused by the capability line, strict or loose");
+            need_reset(NULL);
+            NAMED(verdict(&need, &d, NULL), "row 12: a plan that needs nothing, against RADV: covered");
+            memset(&d, 0, sizeof d);
+            d.loose = loose;
+            NAMED(verdict(&need, &d, NULL), "row 12: a plan that needs nothing, against a device without any: covered");
+        }
         // the multiplies: types, signedness operands, saturation, scope
         radv(&d, 0);
         need_reset(NULL), need_muladd(U8, U8, S32, S32, 16, 16, 16, SUB, 4 | 8);
@@ -925,7 +1140,7 @@ int main(int argc, char **argv) {
             "Float8EXT", "Unknown"};
         static const uint32_t COMPS[] = {F16, F32, S8, S16, S32, U8, U32};
         static const uint32_t SIZES[] = {8, 16, 24, 32, 64, 2048};
-        int agree = 0, covered = 0, refused_n = 0;
+        int agree = 0, disagree = 0, covered[2] = {0, 0}, refused_n[2] = {0, 0};
         for (int run = 0; run < 5000; run++) {
             memset(&d, 0, sizeof d);
             for (int f = 0; f < FSR4FI_FEATURES; f++) d.feature[f] = rnd(10) < 9;
@@ -953,12 +1168,13 @@ int main(int argc, char **argv) {
                 const int from = d.nentries + d.nflex > 0 && rnd(4);
                 const Fsr4fiEntry *e = !from ? NULL : rnd(2) && d.nflex ? &d.flex[rnd((uint32_t)d.nflex)]
                                        : d.nentries ? &d.entry[rnd((uint32_t)d.nentries)] : &d.flex[0];
-                if (e) {   // one of an entry's roles, its sizes now and then doubled
-                    const uint32_t role = rnd(4), x = rnd(3) ? 1 : 2;
+                if (e) {   // one of an entry's roles, its sizes now and then doubled, mostly declared with its own use
+                    const uint32_t role = rnd(4), x = rnd(3) ? 1 : 2, own = role < 2 ? role : 2;
                     const uint32_t comp = role == 0 ? e->a : role == 1 ? e->b : role == 2 ? e->c : e->r;
                     const uint32_t rows = (role == 1 ? e->k : e->m) * x, cols = (role == 0 ? e->k : e->n) * x;
+                    const uint32_t use = rnd(3) ? own : rnd(3);
                     need_matrix(comp, rnd(8) ? e->scope : SUB + WG - e->scope, rows ? rows : 16, cols ? cols : 16,
-                                rnd(3));
+                                use);
                 } else {
                     need_matrix(COMPS[rnd(7)], rnd(4) ? SUB : WG, SIZES[rnd(6)], SIZES[rnd(6)], rnd(3));
                 }
@@ -980,15 +1196,131 @@ int main(int argc, char **argv) {
                                 SIZES[rnd(6)], SIZES[rnd(6)], rnd(4) ? SUB : WG, rnd(32));
                 }
             }
-            char e2[160];
-            const int got = fsr4fi_device_covers(&need, &d, e2), want = ref_covers(&need, &d);
-            agree += got == want, covered += want, refused_n += !want;
-            if (got != want && run - agree < 5) printf("  random %d: %d, the reference %d (%s)\n", run, got, want, e2);
+            for (int loose = 0; loose < 2; loose++) {   // the same plan and device, strict and loose
+                char e2[160];
+                d.loose = loose;
+                const int got = fsr4fi_device_covers(&need, &d, e2), want = ref_covers(&need, &d, loose);
+                agree += got == want, covered[loose] += want, refused_n[loose] += !want;
+                if (got != want && disagree++ < 5)
+                    printf("  random %d, loose %d: %d, the reference %d (%s)\n", run, loose, got, want, e2);
+            }
         }
-        CHECK(agree == 5000);
-        CHECK(covered > 500 && refused_n > 500);   // both answers come up often enough to test
-        printf("  device covers: 5000 random plans, %d covered, %d refused\n", covered, refused_n);
+        CHECK(agree == 10000);
+        for (int loose = 0; loose < 2; loose++)   // both answers come up often enough to test, strict and loose
+            NAMED(covered[loose] > 500 && refused_n[loose] > 500,
+                  loose ? "random, loose: both answers often" : "random, strict: both answers often");
+        printf("  device covers: 5000 random plans, strict %d covered and %d refused, loose %d and %d\n", covered[0],
+               refused_n[0], covered[1], refused_n[1]);
     }
-    printf("fsr4fi plan: %d checks, %d failures, %d written plans read\n", checks, fails, argc - 1);
+
+    // ---- which plan the game takes: the case table of fsr4fi_plan.h, one check per row
+    {
+        static char p2560[8192], p1920[8192], p24[8192], broken[8192];
+        plan(1, "size 2560 1440"), memcpy(p2560, text, sizeof text);
+        plan(1, "size 1920 1080"), memcpy(p1920, text, sizeof text);
+        plan(-1, NULL), memcpy(p24, text, sizeof text);
+        plan(2, NULL), memcpy(broken, text, sizeof text);            // no sampler line
+        const MemFile sized[] = {{"plan-2560x1440.txt", p2560}};
+        const MemFile both[] = {{"plan.txt", p1920}, {"plan-2560x1440.txt", p2560}};
+        const MemFile plain[] = {{"plan.txt", p24}};
+        const MemFile misnamed[] = {{"plan-2560x1440.txt", p1920}};
+        const MemFile unreadable[] = {{"plan-2560x1440.txt", NULL}, {"plan.txt", p1920}};
+        const MemFile bad[] = {{"plan-2560x1440.txt", broken}};
+        const MemFile other[] = {{"plan-2560x1440.txt.bak", p2560}, {"tensor-2560x1440.bin", "x"}};
+        CHECK(plan_row(sized, 1, 2560, 1440, FSR4FI_PLAN_READ, "plan-2560x1440.txt", 2560, 1440));
+        CHECK(plan_row(both, 2, 2560, 1440, FSR4FI_PLAN_READ, "plan-2560x1440.txt", 2560, 1440));
+        CHECK(plan_row(both, 2, 1920, 1080, FSR4FI_PLAN_READ, "plan.txt", 1920, 1080));
+        CHECK(plan_row(sized, 1, 1920, 1080, FSR4FI_PLAN_NONE, NULL, 0, 0));
+        CHECK(plan_row(plain, 1, 24, 12, FSR4FI_PLAN_READ, "plan.txt", 24, 12));
+        CHECK(plan_row(misnamed, 1, 2560, 1440, FSR4FI_PLAN_MISNAMED, NULL, 0, 0));
+        CHECK(plan_row(NULL, 0, 2560, 1440, FSR4FI_PLAN_NONE, NULL, 0, 0));
+        // beyond the table: plan.txt is read at any size (as before per-size plans) and fsr4fi_frame_fits then
+        // says the frames do not fit it; a sized plan that cannot be read or is malformed is not passed over for
+        // plan.txt; a file that only looks like a plan is not one
+        CHECK(plan_row(plain, 1, 2560, 1440, FSR4FI_PLAN_READ, "plan.txt", 24, 12));
+        CHECK(plan_row(unreadable, 2, 2560, 1440, FSR4FI_PLAN_UNREADABLE, NULL, 0, 0));
+        CHECK(plan_row(bad, 1, 2560, 1440, FSR4FI_PLAN_BAD, NULL, 0, 0));
+        CHECK(plan_row(other, 2, 2560, 1440, FSR4FI_PLAN_NONE, NULL, 0, 0));
+        {
+            MemFolder mf = {plain, 1};
+            const Fsr4fiFolder f = {mem_exists, mem_read, &mf};
+            char name[FSR4FI_NAME];
+            CHECK(fsr4fi_plan_open(&f, 2560, 1440, &p, name, err) == FSR4FI_PLAN_READ &&
+                  fsr4fi_frame_fits(&p, 2560, 1440, 1280, 720, 37) == FSR4FI_OTHER_SIZE &&
+                  fsr4fi_frame_fits(&p, 24, 12, 12, 6, 37) == FSR4FI_FITS);
+            fsr4fi_plan_free(&p);
+            mf.files = misnamed;
+            CHECK(fsr4fi_plan_open(&f, 2560, 1440, &p, name, err) == FSR4FI_PLAN_MISNAMED &&
+                  strstr(err, "1920x1080") && !strcmp(name, "plan-2560x1440.txt"));
+        }
+        // the names: what fsr4fi_plan_name gives, and the sizes fsr4fi_plan_name_size reads back from a folder
+        char name[FSR4FI_NAME];
+        unsigned w = 0, h = 0;
+        CHECK(fsr4fi_plan_name(name, sizeof name, 1, 1, 3840, 2160) && !strcmp(name, "plan-3840x2160.txt"));
+        CHECK(fsr4fi_plan_name(name, sizeof name, 0, 1, 3840, 2160) && !strcmp(name, "plan.txt"));
+        CHECK(!fsr4fi_plan_name(name, sizeof name, 0, 0, 3840, 2160) && !name[0]);
+        CHECK(!fsr4fi_plan_name(name, 8, 1, 0, 3840, 2160));                     // does not fit
+        CHECK(fsr4fi_plan_name_size("plan-2560x1440.txt", &w, &h) && w == 2560 && h == 1440);
+        CHECK(fsr4fi_plan_name_size("plan-3x3.txt", &w, &h) && w == 3 && h == 3);
+        static const char *const not_sizes[] = {"plan.txt", "plan-2560x1440.txt.bak", "plan-02560x1440.txt",
+                                                "plan-2560x.txt", "plan-x1440.txt", "plan-0x1440.txt",
+                                                "plan-99999x1440.txt", "plan-2560X1440.txt", "plan-2560x1440",
+                                                "xplan-2560x1440.txt", "plan-2560x1440x1.txt", "plan--2560x1440.txt"};
+        for (size_t i = 0; i < sizeof not_sizes / sizeof not_sizes[0]; i++)
+            CHECK(!fsr4fi_plan_name_size(not_sizes[i], &w, &h));
+        // every name fsr4fi_plan_name gives reads back as its size
+        for (unsigned i = 0; i < 2000; i++) {
+            const unsigned ww = 3 + (i * 7919u) % 16382, hh = 3 + (i * 104729u) % 16382;
+            CHECK(fsr4fi_plan_name(name, sizeof name, 1, 0, ww, hh) && fsr4fi_plan_name_size(name, &w, &h) &&
+                  w == ww && h == hh);
+        }
+    }
+
+    {   // fsr4fi_dll_hint: the fsr_dir folder first, then the executable's; an unset folder is skipped
+        char out[256];
+        static const char *const both[] = {"/amd/" FSR4FI_DLL_NAME, "/game/" FSR4FI_DLL_NAME, NULL};
+        static const char *const game[] = {"/game/" FSR4FI_DLL_NAME, NULL};
+        static const char *const amd[] = {"/amd/" FSR4FI_DLL_NAME, NULL};
+        static const char *const other[] = {"/amd/other.dll", "/game", "/amd", NULL};
+        CHECK(fsr4fi_dll_hint(out, sizeof out, "/amd", "/game", path_in, (void *)both) && !strcmp(out, both[0]));
+        CHECK(fsr4fi_dll_hint(out, sizeof out, "/amd", "/game", path_in, (void *)game) && !strcmp(out, game[0]));
+        CHECK(fsr4fi_dll_hint(out, sizeof out, "/amd", "/game", path_in, (void *)amd) && !strcmp(out, amd[0]));
+        CHECK(fsr4fi_dll_hint(out, sizeof out, NULL, "/game", path_in, (void *)both) && !strcmp(out, both[1]));
+        CHECK(fsr4fi_dll_hint(out, sizeof out, "", "/game", path_in, (void *)both) && !strcmp(out, both[1]));
+        CHECK(fsr4fi_dll_hint(out, sizeof out, "/amd", NULL, path_in, (void *)amd) && !strcmp(out, amd[0]));
+        CHECK(!fsr4fi_dll_hint(out, sizeof out, "/amd", "/game", path_in, (void *)other) && !out[0]);
+        CHECK(!fsr4fi_dll_hint(out, sizeof out, NULL, NULL, path_in, (void *)both) && !out[0]);
+        CHECK(!fsr4fi_dll_hint(out, sizeof out, "/amd", NULL, path_in, (void *)game) && !out[0]);
+        CHECK(!fsr4fi_dll_hint(out, 20, "/amd", "/game", path_in, (void *)both) && !out[0]);   // does not fit
+        static const char *const cut[] = {"/amd/amd_fidelityfx", NULL};   // the path cut to 19 characters
+        CHECK(!fsr4fi_dll_hint(out, 20, "/amd", NULL, path_in, (void *)cut) && !out[0]);
+    }
+
+    // ---- a pack tools/fsr4fi/static.py made (tests/fsr4fi_plan_test.py passes it): read at each of its sizes
+    // argv: the written plans, then --pack <folder> <W>x<H> ...
+    int sizes_read = 0;
+    const char *folder = nplans + 2 < argc ? argv[nplans + 2] : NULL;
+    for (int i = nplans + 3; folder && i < argc; i++) {
+        unsigned w = 0, h = 0;
+        char plan_name[FSR4FI_NAME], tensor[FSR4FI_NAME];
+        CHECK(sscanf(argv[i], "%ux%u", &w, &h) == 2);
+        const Fsr4fiFolder f = {disk_exists, disk_read, (void *)folder};
+        err[0] = 0;
+        const int got = fsr4fi_plan_open(&f, w, h, &p, plan_name, err);
+        snprintf(tensor, sizeof tensor, "tensor-%ux%u.bin", w, h);
+        CHECK(got == FSR4FI_PLAN_READ && p.out_w == w && p.out_h == h && p.nops[0] == 9 && p.nops[1] == 9);
+        CHECK(got == FSR4FI_PLAN_READ && !strcmp(p.tensor_file, tensor) &&
+              disk_size(folder, tensor) == FSR4FI_TENSOR_BYTES && p.ui_image == 13);
+        if (got != FSR4FI_PLAN_READ) printf("  %s at %s: %d %s\n", folder, argv[i], got, err);
+        else fsr4fi_plan_free(&p), sizes_read++;
+    }
+    CHECK(!folder || sizes_read == argc - nplans - 3);
+    if (folder) {   // a size the pack has no plan for, and that it has no plan.txt for either
+        const Fsr4fiFolder f = {disk_exists, disk_read, (void *)folder};
+        char plan_name[FSR4FI_NAME];
+        CHECK(fsr4fi_plan_open(&f, 1234, 567, &p, plan_name, err) == FSR4FI_PLAN_NONE);
+    }
+    printf("fsr4fi plan: %d checks, %d failures, %d written plans read, %d sizes of a static pack read\n", checks,
+           fails, nplans, sizes_read);
     return fails != 0;
 }

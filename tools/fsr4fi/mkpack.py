@@ -1,6 +1,9 @@
 """Makes the pack runtime/vk_fsr4fi.c loads (frame_gen_by = fsr4) from one recording of AMD's frame generation library.
 
-    python3 tools/fsr4fi/mkpack.py <recording> <pack folder> [--hudless <recording with a HUD-less picture>]
+    python3 tools/fsr4fi/mkpack.py <recording> <pack folder> [--hudless <recording with a HUD-less picture>] [--sized]
+
+--sized names the plan and the tensor block by the output size (plan-<W>x<H>.txt, tensor-<W>x<H>.bin), as a pack
+with per-size plans has them (tools/fsr4fi/static.py); the files are otherwise the same.
 
 A recording is the folder a tracing host writes while the user's own copy of AMD's library runs a few frames at one
 output size (tools/fsr4fi/README.md): trace.log, the shaders as the library handed them to the driver
@@ -413,12 +416,25 @@ def pack_folder_allowed(out, repo_root):
     return os.path.commonpath([out, build]) == build
 
 
-def make_pack(cap, out, hudless_cap=None):
-    # Refused before anything is read or written, so a refused folder is left as it was.
+def refuse_folder(out):
+    """Refuses a pack folder inside the repository but outside build/ (pack_folder_allowed). make_pack and write_pack
+    call it before anything is read or written, so a refused folder is left as it was."""
     if not pack_folder_allowed(out, REPO_ROOT):
         raise PackError("%s is inside the repository but not under its build/ folder: a pack is AMD's shaders and "
                         "weights and must never be committed, so write it under build/ or outside the repository"
                         % out)
+
+
+def material(cap, hudless_cap=None):
+    """What a recording gives the pack writer (write_pack), for its one output size:
+      shaders    {pipeline: the module as the library handed it to the driver}
+      final      {pipeline: the module the recorded run compiled}, for those the recording has
+      pipelines  {pipeline: (entry point, subgroup size, descriptor specs)}
+      sampler    (mag filter, min filter, address mode), as the trace's text
+      weights    the recorded weights; i12: the content of the library's 1x1 image; hudless: whether marked
+      sizes      {(width, height): {"images": {n: (format, w, h)}, "scratch": bytes, "lists": [even, odd],
+                                    "tensor": the 1,472-byte block}}
+    tools/fsr4fi/static.py builds the same from the DLL file and a description (tools/fsr4fi/describe.py)."""
     images, buffers, samplers, pipelines, frames, tensors = parse_trace(cap)
     hud = parse_trace(hudless_cap)[4] if hudless_cap else None
     lists = two_lists(frames, hud)
@@ -434,59 +450,111 @@ def make_pack(cap, out, hudless_cap=None):
     weights = open(os.path.join(cap, "buf-2.raw"), "rb").read()
     if len(weights) != buffers[2]:
         raise PackError("the weights dump is not the size of the weights buffer")
-    if len(weights) % 4:
-        raise PackError("the weights are %d bytes, not a whole number of 32-bit words: the 16-bit copy after them is "
-                        "addressed by word" % len(weights))
-    copy_at = len(weights) // 4                     # the word the 16-bit copy starts at
-    bound = weights_bindings(lists)
-    os.makedirs(out, exist_ok=True)
-    # The notice first: from here on AMD's shaders are written into the folder, and a recording refused part-way leaves
-    # those it had written, so no file of AMD's is ever there without it.
-    open(os.path.join(out, "AMD-LICENSE.txt"), "wb").write((AMD_NOTICE_HEAD + "\n" + AMD_NOTICE + "\n").encode())
-    plan = ["fsr4fi-pack %d" % VERSION, "size %s %s" % sizes.pop(),
-            "sampler S0 %s %s %s" % next(iter(samplers.values()))]
-    for k in sorted(images):
-        plan.append("image I%d %d %d %d" % ((k,) + images[k]))
-    plan.append("buffer scratch %d" % buffers[1])
-    plan.append("buffer weights %d weights.bin" % (3 * len(weights)))      # the bytes, then two bytes for each
-    plan.append("imagedata I12 i12.bin")
-    plan.append("const tensor tensor.bin")
-    if any(" Hui" in l or "=Hui" in l for lst in lists for l in lst):
-        plan.append(f"standin Hui {UI_STAND_IN}")
-    verified = copying = 0
-    needs = set()
+    shaders, final = {}, {}
     for n in sorted(pipelines):
-        entry, subgroup, specs = pipelines[n]
         src = [f for f in os.listdir(cap) if f.startswith("pipe-%03d-" % n) and f.endswith(".spv")]
         if len(src) != 1:
             raise PackError("pipeline %d: %d recorded shaders" % (n, len(src)))
-        src = os.path.join(cap, src[0])
-        dst = os.path.join(out, "p%03d.spv" % n)
-        # The recorded run compiled the rewrite without the copy: AMD's library binds its own weights, without one.
-        applied = rewrite_shader(src, dst)
-        final = os.path.join(cap, "final-%03d.spv" % n)
-        if os.path.exists(final):
-            if open(final, "rb").read() != open(dst, "rb").read():
-                raise PackError("pipeline %d: our rewrite is not the shader the recorded run compiled; a recording "
-                                "made before a change to the rewrites must be made again (tools/fsr4fi/README.md)" % n)
-            verified += 1
-        if "fp8" in applied and n in bound:
-            rewrite_shader(src, dst, bound[n], copy_at)
-            copying += 1
-        needs |= module_needs(drop_float8_declaration(dst))
-        specs = " ".join(re.sub(r":S\d+$", ":S0", s) for s in specs)
-        plan.append("pipeline %d p%03d.spv %s %d %s" % (n, n, entry, subgroup, specs))
+        shaders[n] = open(os.path.join(cap, src[0]), "rb").read()
+        path = os.path.join(cap, "final-%03d.spv" % n)
+        if os.path.exists(path):
+            final[n] = open(path, "rb").read()
+    size = tuple(int(x) for x in sizes.pop())
+    return {"shaders": shaders, "final": final, "pipelines": pipelines, "sampler": next(iter(samplers.values())),
+            "weights": weights, "i12": open(os.path.join(cap, "buf-4.raw"), "rb").read(), "hudless": hud is not None,
+            "sizes": {size: {"images": images, "scratch": buffers[1], "lists": lists, "tensor": next(iter(tensors))}}}
+
+
+def sized_names(size):
+    """The plan and tensor file of one size in a pack with per-size plans."""
+    return "plan-%dx%d.txt" % size, "tensor-%dx%d.bin" % size
+
+
+def write_pack(mat, out, sizes=None):
+    """Writes the pack of `mat` (what material() returns, or static.py builds) into the folder out.
+
+    sizes None: the pack of one output size, as runtime/vk_fsr4fi.c has always read it (plan.txt, tensor.bin); `mat`
+    must have exactly one. Else the sizes, each of `mat`, to write a plan-<W>x<H>.txt and tensor-<W>x<H>.bin for; the
+    shaders, weights.bin and i12.bin are written once for all of them. That rests on the shaders and the weights not
+    depending on the output size, which `mat` holds once and describe.py checks over the recordings. The binding the
+    weights copy is read through is taken over the lists of every size of `mat` (weights_bindings refuses a pipeline
+    that binds the weights at two), so a pipeline's shader is the same whichever sizes are written."""
+    refuse_folder(out)
+    weights = mat["weights"]
+    if len(weights) % 4:
+        raise PackError("the weights are %d bytes, not a whole number of 32-bit words: the 16-bit copy after them is "
+                        "addressed by word" % len(weights))
+    if sizes is None:
+        if len(mat["sizes"]) != 1:
+            raise PackError("a pack without per-size plans is for one size; the material has %d" % len(mat["sizes"]))
+        chosen = list(mat["sizes"])
+    else:
+        chosen = list(sizes)
+        unknown = [s for s in chosen if s not in mat["sizes"]]
+        if unknown or not chosen or len(set(chosen)) != len(chosen):
+            raise PackError("sizes to write: %s; the material has %s" % (chosen, sorted(mat["sizes"])))
+    copy_at = len(weights) // 4                     # the word the 16-bit copy starts at
+    bound = weights_bindings([lst for s in mat["sizes"].values() for lst in s["lists"]])
+    os.makedirs(out, exist_ok=True)
+    # The notice first: from here on AMD's shaders are written into the folder, and material refused part-way leaves
+    # those it had written, so no file of AMD's is ever there without it.
+    open(os.path.join(out, "AMD-LICENSE.txt"), "wb").write((AMD_NOTICE_HEAD + "\n" + AMD_NOTICE + "\n").encode())
+    verified = copying = 0
+    pipe_lines = []
+    needs = set()
+    with tempfile.TemporaryDirectory() as t:
+        for n in sorted(mat["pipelines"]):
+            entry, subgroup, specs = mat["pipelines"][n]
+            src = os.path.join(t, "pipe-%03d.spv" % n)
+            open(src, "wb").write(mat["shaders"][n])
+            dst = os.path.join(out, "p%03d.spv" % n)
+            # The recorded run compiled the rewrite without the copy: AMD's library binds its own weights, without one.
+            applied = rewrite_shader(src, dst)
+            if n in mat["final"]:
+                if mat["final"][n] != open(dst, "rb").read():
+                    raise PackError("pipeline %d: our rewrite is not the shader the recorded run compiled; a recording "
+                                    "made before a change to the rewrites must be made again (tools/fsr4fi/README.md)"
+                                    % n)
+                verified += 1
+            if "fp8" in applied and n in bound:
+                rewrite_shader(src, dst, bound[n], copy_at)
+                copying += 1
+            needs |= module_needs(drop_float8_declaration(dst))
+            specs = " ".join(re.sub(r":S\d+$", ":S0", s) for s in specs)
+            pipe_lines.append("pipeline %d p%03d.spv %s %d %s" % (n, n, entry, subgroup, specs))
     for kind in ("capability", "matrix", "muladd"):     # before the lists, which a cut-short file loses first
-        plan.extend(sorted(l for l in needs if l.startswith(kind + " ")))
-    for i in (0, 1):
-        plan.append("list %d" % i)
-        plan.extend(lists[i])
+        pipe_lines.extend(sorted(l for l in needs if l.startswith(kind + " ")))
+    for size in chosen:
+        s = mat["sizes"][size]
+        plan_name, tensor_name = sized_names(size) if sizes is not None else ("plan.txt", "tensor.bin")
+        plan = ["fsr4fi-pack %d" % VERSION, "size %d %d" % size, "sampler S0 %s %s %s" % tuple(mat["sampler"])]
+        for k in sorted(s["images"]):
+            plan.append("image I%d %d %d %d" % ((k,) + tuple(s["images"][k])))
+        plan.append("buffer scratch %d" % s["scratch"])
+        plan.append("buffer weights %d weights.bin" % (3 * len(weights)))      # the bytes, then two bytes for each
+        plan.append("imagedata I12 i12.bin")
+        plan.append("const tensor " + tensor_name)
+        if any(" Hui" in l or "=Hui" in l for lst in s["lists"] for l in lst):
+            plan.append(f"standin Hui {UI_STAND_IN}")
+        plan.extend(pipe_lines)
+        for i in (0, 1):
+            plan.append("list %d" % i)
+            plan.extend(s["lists"][i])
+        open(os.path.join(out, tensor_name), "wb").write(s["tensor"])
+        # LF on every system: a description (describe.py) holds the SHA-256 of these bytes.
+        open(os.path.join(out, plan_name), "w", newline="\n").write("\n".join(plan) + "\n")
     open(os.path.join(out, "weights.bin"), "wb").write(weights + decoded_copy(weights))
-    open(os.path.join(out, "i12.bin"), "wb").write(open(os.path.join(cap, "buf-4.raw"), "rb").read())
-    open(os.path.join(out, "tensor.bin"), "wb").write(next(iter(tensors)))
-    open(os.path.join(out, "plan.txt"), "w").write("\n".join(plan) + "\n")
-    return {"pipelines": len(pipelines), "verified": verified, "copying": copying,
-            "operations": [len(l) for l in lists], "hudless": hud is not None}
+    open(os.path.join(out, "i12.bin"), "wb").write(mat["i12"])
+    return {"pipelines": len(mat["pipelines"]), "verified": verified, "copying": copying,
+            "operations": [len(l) for l in mat["sizes"][chosen[0]]["lists"]], "hudless": mat["hudless"]}
+
+
+def make_pack(cap, out, hudless_cap=None, sized=False):
+    """The pack of one recording (with its HUD-less recording). sized: name its plan and tensor files by the size, as
+    in a pack with per-size plans (static.py writes those), instead of plan.txt and tensor.bin."""
+    refuse_folder(out)
+    mat = material(cap, hudless_cap)
+    return write_pack(mat, out, list(mat["sizes"]) if sized else None)
 
 
 if __name__ == "__main__":
@@ -496,10 +564,13 @@ if __name__ == "__main__":
         i = a.index("--hudless")
         hudless = a[i + 1]
         del a[i:i + 2]
+    sized = "--sized" in a
+    if sized:
+        a.remove("--sized")
     if len(a) != 2:
         sys.exit(__doc__)
     try:
-        r = make_pack(a[0], a[1], hudless)
+        r = make_pack(a[0], a[1], hudless, sized)
     except (PackError, fp8rewrite.RewriteError, i64tex_rewrite.RewriteError, halfimage_rewrite.RewriteError) as x:
         sys.exit("mkpack: " + str(x))
     print("mkpack: %(pipelines)d pipelines (%(verified)d checked against the recorded run, %(copying)d loading the "

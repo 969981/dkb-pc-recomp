@@ -59,6 +59,25 @@ def get_language(text):
     return None
 
 
+def get_value(text, key):
+    """The value of key in dkb.ini's text as runtime/cfg.c cfg_load reads it: a key without "DKB_" (the prefix is
+    accepted), case ignored; the value trimmed and out of double quotes; an empty value leaves the key unset; the later
+    line wins; lines starting with '#', ';' or '[' are not settings. None when unset."""
+    want, found = key.upper(), None
+    for line in text.lstrip('\ufeff').split('\n'):
+        s = line.strip(' \t\r')
+        if not s or s[0] in '#;[' or '=' not in s:
+            continue
+        name, value = (part.strip(' \t\r') for part in s.split('=', 1))
+        name = name.upper()
+        name = name[4:] if name.startswith('DKB_') else name
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            value = value[1:-1]
+        if name == want and value:
+            found = value
+    return found
+
+
 def set_value(text, key, value, section):
     """text with the active `key = value` line rewritten, or added to [section]; value None removes active lines."""
     active = re.compile(r'^\s*(?:dkb_)?' + re.escape(key) + r'\s*=', re.IGNORECASE)

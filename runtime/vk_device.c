@@ -8,6 +8,7 @@
 #include <time.h>
 
 #include "cfg.h"
+#include "fsr4fi_plan.h"
 #include "host.h"
 #include "vk.h"
 #include "vk_dlssg.h"
@@ -259,6 +260,17 @@ static int create_instance(void) {
                                .flags = flags,
                                .enabledExtensionCount = n_ext, .ppEnabledExtensionNames = ext,
                                .enabledLayerCount = validate ? 1 : 0, .ppEnabledLayerNames = layers};
+#ifndef _WIN32
+    {   // RADV offers what the FSR 4 passes' shaders declare only with this option (fsr4fi_plan.h)
+        char now[256];   // plat_getenv leaves it empty for a longer value, which would then be overwritten
+        now[0] = 0;
+        plat_getenv("radv_cooperative_matrix2_nv", now, sizeof now);
+        if (fsr4fi_sets_radv_option(vk_fsr4fi_wants_cooperative_matrix(), now) &&
+            plat_setenv("radv_cooperative_matrix2_nv", "true"))
+            rt_log("vk: frame_gen_by = fsr4: radv_cooperative_matrix2_nv=true set for this run, so that RADV lists "
+                   "VK_NV_cooperative_matrix2 (other drivers do not read it)");
+    }
+#endif
     rdoc_init();
     VkResult r = vkCreateInstance(&ci, NULL, &g_vk.instance);
     if (r != VK_SUCCESS) { rt_log("vk: vkCreateInstance failed (%d); is a Vulkan 1.3 driver installed?", (int)r); return 0; }

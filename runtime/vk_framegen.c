@@ -150,7 +150,13 @@ static struct {
 // without it. The display thread reads a set only between its queueing and its busy flag going down, and takes neither
 // this lock nor S.
 static PlatMutex fgl = PLAT_MUTEX_INIT;
-// The one flip vk_fg_show may owe (fg_pace.h FgOwed). The present thread's alone.
+// The one flip vk_fg_show may owe (fg_pace.h FgOwed). The present thread sets, reads and takes it without a lock;
+// vk_fg_release, on the exiting thread, clears it under the present lock and fgl. The two can overlap: the present
+// thread lowers `busy` before vk_fg_show (vk_backend.c present_main), so vk_present_drain can return and the release
+// run while vk_fg_show is still pacing. Either result is harmless, because owing a flip only ever leads to
+// vk_present_flip, and vk_present.c flip_locked presents nothing unless g_flip_on is set and the window is not
+// exiting, both read under the present lock: the release clears g_flip_on, so a flip owed across it finds nothing to
+// present, and one the release cleared belonged to a swapchain that goes away unpresented.
 static FgOwed g_owed;
 // Parts of the FSR 4 passes were dropped unsubmitted (free_images): a DKB_FG_DUMP copy recorded behind them never ran.
 static int g_parts_dropped;
@@ -1129,6 +1135,11 @@ void vk_fg_show(int (*pending)(void), uint64_t frame, uint64_t antilag) {
     // about 11 ms before its picture, and the game's frame, due half an interval after that present, would take its
     // place on the screen at once or within a millisecond (measured: at 45 and at 40 frames a second the made frame's
     // work was not even done when the game's frame was released, in a third to a half of the frames).
+    // fail() can run here, under the present lock and fgl. Its display_idle does not wait on the display thread, which
+    // needs the present lock to show a set (display_main): this is a 2x job (record returns 1 only when it fills no
+    // set), vk_fg_record ran display_idle after it and that returned, and until the next record, on this thread,
+    // nothing makes a set busy, queues one, clears D.dead or starts the display thread, so it returns at once again.
+    // Its device wait takes the queue lock after the present lock, the order vk_present.c vk_present_release keeps.
     int ok = made && real && c;
     if (ok && S.parts && !finish_parts(c, 1)) ok = 0, fail(c, "a part of the FSR 4 passes was not submitted");
     if (ok && slow && wait_fence(c, 1) != VK_SUCCESS) ok = 0, fail(c, "the FSR 4 passes' fence wait timed out");
@@ -1170,7 +1181,8 @@ void vk_fg_show(int (*pending)(void), uint64_t frame, uint64_t antilag) {
 }
 
 // The flip vk_fg_show owes, now: before the present thread presents anything that is not a made frame of the next job
-// (vk_backend.c present_main), so no frame is left out.
+// (vk_backend.c present_main), so no frame is left out. It reads g_owed without the present lock; the comment at
+// g_owed says why a release running beside it does no harm.
 void vk_fg_owed_flip(void) {
     if (fg_owed_take(&g_owed, 0, 1)) vk_present_flip();
 }

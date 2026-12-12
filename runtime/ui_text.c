@@ -114,8 +114,11 @@ static const char *const text_en[UI_TEXT_COUNT] = {
                                   "on an RTX 40 or newer (NGX decides; Windows only). "
                                   "Both make the 2x frames only.\n\n"
                                   "Both need a temporal upscaler (DLSS, FSR 3.1 or FSR 4) with the 3D drawn below the output size; "
-                                  "a frame they cannot make gets the built-in one.",
-    [UI_MENU_FRAME_GEN_BUILTIN] = "Built-in", [UI_MENU_FRAME_GEN_FSR3] = "AMD FSR 3.1",
+                                  "a frame they cannot make gets the built-in one.\n\n"
+                                  "AMD FSR 4 (ML) makes them with AMD's machine-learning frame generation, from a pack you make "
+                                  "from your own copy of AMD's library (docs/dkb-framegen.md). It needs the same upscaler, and "
+                                  "a restart after it is first chosen.",
+    [UI_MENU_FRAME_GEN_BUILTIN] = "Built-in", [UI_MENU_FRAME_GEN_FSR3] = "AMD FSR 3.1", [UI_MENU_FRAME_GEN_FSR4] = "AMD FSR 4 (ML)",
     [UI_MENU_FRAME_GEN_DLSS] = "NVIDIA DLSS",
     [UI_MENU_FRAME_GEN_BY_NEEDS] = "needs DLSS, FSR 3.1 or FSR 4 with the 3D below the output size",
     [UI_MENU_MIRROR_BUDGET] = "Mirror memory limit",
@@ -194,6 +197,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_MODE_DLAA] = "DLAA (native)", [UI_MENU_DLSS_MODE_QUALITY] = "Quality",
     [UI_MENU_DLSS_MODE_BALANCED] = "Balanced", [UI_MENU_DLSS_MODE_PERFORMANCE] = "Performance",
     [UI_MENU_DLSS_MODE_ULTRA_PERF] = "Ultra Performance",
+    [UI_MENU_DLSS_PRESET] = "DLSS model",
+    [UI_MENU_DLSS_PRESET_DESC] = "Which DLSS model upscales. Automatic uses the transformer model K, and L in Ultra Performance. J and K are DLSS 4's transformer models, L and M DLSS 4.5's; M is sharper but costs about three times the GPU time of K. Applies at the next upscale.",
     [UI_MENU_DLSS_PRE_TONEMAP] = "Pre-tonemap DLSS",
     [UI_MENU_DLSS_PRE_TONEMAP_DESC] = "Upscales the raw 3D lighting before bloom, glow and color grading, then runs those effects cleanly at full screen resolution. "
                                       "Cuts down on shimmering highlights, sparkles and dark halos in both SDR and HDR, using slightly more GPU and VRAM.",
@@ -363,6 +368,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_RUMBLE_TRIGGERS_DESC] = "Enables vibration in the triggers on supported Xbox controllers.",
     [UI_MENU_RENHDRUM] = "Detailed haptics (RenHDrum)",
     [UI_MENU_RENHDRUM_DESC] = "Plays the game's HD vibration through RenHDrum on DualSense, Switch Pro and Xbox controllers. Automatic uses RenHDrum's library when it sits next to the game (setup downloads it); Off never loads it, for example if a third-party Switch Pro pad misbehaves. Applies at the next start.",
+    [UI_MENU_RENHDRUM_SPEAKER] = "Controller speaker volume (DualSense)",
+    [UI_MENU_RENHDRUM_SPEAKER_DESC] = "Volume of the DualSense controller speaker used by RenHDrum's detailed haptics. Set it to 0% to mute the controller speaker while keeping haptic vibration and adaptive triggers.",
     [UI_MENU_SWITCH2] = "Switch 2 controllers (Bluetooth)",
     [UI_MENU_SWITCH2_DESC] = "Joy-Con 2 and Pro Controller 2 over Bluetooth, with HD rumble. To pair one, hold its Sync button with the game open; after that any button reconnects it. Over USB they work without this setting. Applies at the next start.",
     [UI_MENU_PAD_LIBUSB] = "Switch 2 controllers (USB / libusb)",
@@ -683,8 +690,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
                                   "на RTX 40 и новее (решает NGX; только Windows). "
                                   "Оба делают только кадры режима 2x.\n\n"
                                   "Обоим нужен временной апскейлер (DLSS, FSR 3.1 или FSR 4), при котором 3D рисуется в разрешении ниже выходного; "
-                                  "кадр, который они не могут сделать, получается встроенным способом.",
-    [UI_MENU_FRAME_GEN_BUILTIN] = "Встроенный", [UI_MENU_FRAME_GEN_FSR3] = "AMD FSR 3.1",
+                                  "кадр, который они не могут сделать, получается встроенным способом.\n\n"
+                                  "AMD FSR 4 (ML) делает их машинным обучением AMD по набору, который вы собираете из своей копии "
+                                  "библиотеки AMD (docs/dkb-framegen.md). Нужен тот же апскейлер и перезапуск после первого выбора.",
+    [UI_MENU_FRAME_GEN_BUILTIN] = "Встроенный", [UI_MENU_FRAME_GEN_FSR3] = "AMD FSR 3.1", [UI_MENU_FRAME_GEN_FSR4] = "AMD FSR 4 (ML)",
     [UI_MENU_FRAME_GEN_DLSS] = "NVIDIA DLSS",
     [UI_MENU_FRAME_GEN_BY_NEEDS] = "нужен DLSS, FSR 3.1 или FSR 4 и 3D ниже выходного разрешения",
     [UI_MENU_MIRROR_BUDGET] = "Предел памяти зеркал",
@@ -762,6 +771,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_MODE_DLAA] = "DLAA (нативно)", [UI_MENU_DLSS_MODE_QUALITY] = "Качество",
     [UI_MENU_DLSS_MODE_BALANCED] = "Баланс", [UI_MENU_DLSS_MODE_PERFORMANCE] = "Производительность",
     [UI_MENU_DLSS_MODE_ULTRA_PERF] = "Ультра-производительность",
+    [UI_MENU_DLSS_PRESET] = "Модель DLSS",
+    [UI_MENU_DLSS_PRESET_DESC] = "Какая модель DLSS выполняет апскейл. «Автоматически» берёт трансформерную модель K, а в режиме «Ультра-производительность» — L. J и K — трансформерные модели DLSS 4, L и M — DLSS 4.5; M чётче, но занимает примерно втрое больше времени GPU, чем K. Применяется при следующем апскейле.",
     [UI_MENU_DLSS_PRE_TONEMAP] = "DLSS до тонемаппинга",
     [UI_MENU_DLSS_PRE_TONEMAP_DESC] = "Масштабирует чистое 3D-освещение до свечения (bloom) и цветокоррекции, а затем выполняет эти эффекты в полном разрешении вывода. "
                                       "Уменьшает мерцание бликов и ореолы вокруг контрастных краёв в SDR и HDR ценой небольшой дополнительной нагрузки на GPU и видеопамять.",
@@ -922,6 +933,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_RUMBLE_TRIGGERS_DESC] = "Вибрация и в триггерах контроллера Xbox.",
     [UI_MENU_RENHDRUM] = "Детальная вибрация (RenHDrum)",
     [UI_MENU_RENHDRUM_DESC] = "Передаёт HD-вибрацию игры через RenHDrum на контроллеры DualSense, Switch Pro и Xbox. «Авто» использует библиотеку RenHDrum, если она лежит рядом с игрой (установщик её скачивает); «Выкл» никогда её не загружает, например если сторонний Switch Pro работает неправильно. Применяется после перезапуска.",
+    [UI_MENU_RENHDRUM_SPEAKER] = "Громкость динамика контроллера (DualSense)",
+    [UI_MENU_RENHDRUM_SPEAKER_DESC] = "Громкость встроенного динамика контроллера DualSense для детальной вибрации RenHDrum. Значение 0 % отключает звук динамика, сохраняя тактильную вибрацию и адаптивные триггеры.",
     [UI_MENU_SWITCH2] = "Контроллеры Switch 2 (Bluetooth)",
     [UI_MENU_SWITCH2_DESC] = "Joy-Con 2 и Pro Controller 2 по Bluetooth, с HD-вибрацией. Чтобы подключить, удерживайте кнопку Sync при запущенной игре; потом любая кнопка подключает его снова. По USB они работают и без этой настройки. Применяется после перезапуска.",
     [UI_MENU_PAD_LIBUSB] = "Контроллеры Switch 2 (USB / libusb)",
@@ -1286,9 +1299,11 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_FRAME_GEN_VSYNC] = "垂直同步下不生效",
     [UI_MENU_FRAME_GEN_BY] = "帧生成方式",
     [UI_MENU_FRAME_GEN_BY_DESC] = "内置只用画面本身生成帧。AMD FSR 3.1 还会使用场景的深度、运动和光流，占用更多 GPU 时间，且只生成 2 倍的帧。\n\nAMD 的方式需要时域超分（DLSS、FSR 3.1 或 FSR "
-        "4），并且 3D 以低于输出尺寸的分辨率绘制；它无法生成的帧改用内置方式。",
+        "4），并且 3D 以低于输出尺寸的分辨率绘制；它无法生成的帧改用内置方式。\n\n"
+        "AMD FSR 4 (ML) 使用 AMD 的机器学习帧生成，需要用你自己的 AMD 库制作的数据包（docs/dkb-framegen.md）；"
+        "同样需要时域超分，首次选择后需要重新启动。",
     [UI_MENU_FRAME_GEN_BUILTIN] = "内置",
-    [UI_MENU_FRAME_GEN_FSR3] = "AMD FSR 3.1",
+    [UI_MENU_FRAME_GEN_FSR3] = "AMD FSR 3.1", [UI_MENU_FRAME_GEN_FSR4] = "AMD FSR 4 (ML)",
     [UI_MENU_FRAME_GEN_BY_NEEDS] = "需要 DLSS、FSR 3.1 或 FSR 4，且 3D 分辨率低于输出尺寸",
     [UI_MENU_MIRROR_BUDGET] = "镜像内存上限",
     [UI_MENU_MIRROR_BUDGET_DESC] = "限制游戏内存副本（GPU 内存模式：镜像）合计占用的显存，给小显存显卡留出纹理空间。自动允许显卡显存的四分之一，最多 3 GiB；4.5 GiB 及以下的显卡取八分之一。被拒绝复制的那部分内存改由 "
@@ -1362,6 +1377,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_MODE_BALANCED] = "均衡",
     [UI_MENU_DLSS_MODE_PERFORMANCE] = "性能",
     [UI_MENU_DLSS_MODE_ULTRA_PERF] = "超高性能",
+    [UI_MENU_DLSS_PRESET] = "DLSS 模型",
+    [UI_MENU_DLSS_PRESET_DESC] = "选择由哪个 DLSS 模型进行超分。“自动”使用 Transformer 模型 K，超高性能模式下使用 L。J 和 K 是 DLSS 4 的 Transformer 模型，L 和 M 是 DLSS 4.5 的；M 更锐利，但 GPU 耗时约为 K 的三倍。下次超分时生效。",
     [UI_MENU_DLSS_PRE_TONEMAP] = "色调映射前 DLSS",
     [UI_MENU_DLSS_PRE_TONEMAP_DESC] = "在泛光与色调映射之前直接超分原始 3D 光照画面，再以完整输出分辨率运行后续特效。可减少 SDR 与 HDR 下的高光闪烁、噪点与暗边拖影，代价是略微增加 GPU 与显存开销。",
     [UI_MENU_DLSS_PRE_TONEMAP_DOF] = "背景虚化（景深）",
@@ -1511,6 +1528,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_RUMBLE_TRIGGERS_DESC] = "在支持的 Xbox 手柄上启用扳机振动。",
     [UI_MENU_RENHDRUM] = "精细触觉（RenHDrum）",
     [UI_MENU_RENHDRUM_DESC] = "通过 RenHDrum 在 DualSense、Switch Pro 和 Xbox 手柄上播放游戏的 HD 振动。“自动”会在 RenHDrum 库位于游戏目录中时使用它（安装程序会下载）；“关”则从不加载，例如第三方 Switch Pro 手柄出现异常时。下次启动生效。",
+    [UI_MENU_RENHDRUM_SPEAKER] = "手柄扬声器音量（DualSense）",
+    [UI_MENU_RENHDRUM_SPEAKER_DESC] = "RenHDrum 精细触觉使用的 DualSense 手柄扬声器音量。设为 0% 可静音手柄扬声器，同时保留触觉振动和自适应扳机。",
     [UI_MENU_SWITCH2] = "Switch 2 手柄（蓝牙）",
     [UI_MENU_SWITCH2_DESC] = "通过蓝牙连接 Joy-Con 2 和 Pro Controller 2，支持 HD 振动。配对时请在游戏运行时按住手柄的 Sync 键；之后按任意键即可重新连接。通过 USB 连接时无需此设置。"
         "下次启动生效。",
@@ -1988,8 +2007,11 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
                                   "em uma RTX 40 ou mais nova (o NGX decide; só no Windows). "
                                   "Os dois criam apenas os quadros 2x.\n\n"
                                   "Os dois exigem um upscaler temporal (DLSS, FSR 3.1 ou FSR 4) com o 3D desenhado abaixo do tamanho de saída; "
-                                  "um quadro que eles não conseguem criar recebe o integrado.",
-    [UI_MENU_FRAME_GEN_BUILTIN] = "Integrado", [UI_MENU_FRAME_GEN_FSR3] = "AMD FSR 3.1",
+                                  "um quadro que eles não conseguem criar recebe o integrado.\n\n"
+                                  "O AMD FSR 4 (ML) cria-os com a geração de quadros por aprendizado de máquina da AMD, a partir de "
+                                  "um pacote feito da sua própria cópia da biblioteca da AMD (docs/dkb-framegen.md). Exige o mesmo "
+                                  "upscaler e reiniciar depois de escolhido pela primeira vez.",
+    [UI_MENU_FRAME_GEN_BUILTIN] = "Integrado", [UI_MENU_FRAME_GEN_FSR3] = "AMD FSR 3.1", [UI_MENU_FRAME_GEN_FSR4] = "AMD FSR 4 (ML)",
     [UI_MENU_FRAME_GEN_DLSS] = "NVIDIA DLSS",
     [UI_MENU_FRAME_GEN_BY_NEEDS] = "requer DLSS, FSR 3.1 ou FSR 4 com o 3D abaixo do tamanho de saída",
     [UI_MENU_MIRROR_BUDGET] = "Limite de memória espelho",
@@ -2068,6 +2090,8 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_DLSS_MODE_DLAA] = "DLAA (nativo)", [UI_MENU_DLSS_MODE_QUALITY] = "Qualidade",
     [UI_MENU_DLSS_MODE_BALANCED] = "Equilibrado", [UI_MENU_DLSS_MODE_PERFORMANCE] = "Desempenho",
     [UI_MENU_DLSS_MODE_ULTRA_PERF] = "Ultra Desempenho",
+    [UI_MENU_DLSS_PRESET] = "Modelo do DLSS",
+    [UI_MENU_DLSS_PRESET_DESC] = "Qual modelo do DLSS faz a ampliação. Automático usa o modelo transformer K, e o L em Ultra Desempenho. J e K são os modelos transformer do DLSS 4, L e M os do DLSS 4.5; o M é mais nítido, mas custa cerca de três vezes o tempo de GPU do K. Vale a partir da próxima ampliação.",
     [UI_MENU_DLSS_PRE_TONEMAP] = "DLSS antes do mapeamento de tons",
     [UI_MENU_DLSS_PRE_TONEMAP_DESC] = "Amplia a iluminação 3D bruta antes do bloom, do brilho e da correção de cor, e depois aplica esses efeitos "
         "na resolução cheia da tela. Reduz o cintilar de reflexos, faíscas e halos escuros em SDR e HDR, com um pouco mais de uso de GPU e VRAM.",
@@ -2237,6 +2261,8 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_RUMBLE_TRIGGERS_DESC] = "Ativa a vibração nos gatilhos de controles Xbox compatíveis.",
     [UI_MENU_RENHDRUM] = "Vibração detalhada (RenHDrum)",
     [UI_MENU_RENHDRUM_DESC] = "Reproduz a vibração HD do jogo pelo RenHDrum em controles DualSense, Switch Pro e Xbox. Automático usa a biblioteca do RenHDrum quando ela está ao lado do jogo (a instalação a baixa); Desligado nunca a carrega, por exemplo se um controle Switch Pro de terceiros se comportar mal. Vale na próxima inicialização.",
+    [UI_MENU_RENHDRUM_SPEAKER] = "Volume do alto-falante do controle (DualSense)",
+    [UI_MENU_RENHDRUM_SPEAKER_DESC] = "Volume do alto-falante do controle DualSense usado pela vibração detalhada do RenHDrum. Defina como 0% para silenciar o alto-falante do controle mantendo a vibração háptica e os gatilhos adaptativos.",
     [UI_MENU_SWITCH2] = "Controles do Switch 2 (Bluetooth)",
     [UI_MENU_SWITCH2_DESC] = "Joy-Con 2 e Pro Controller 2 por Bluetooth, com vibração HD. Para emparelhar um, segure o botão Sync com o jogo aberto; depois disso qualquer botão o reconecta. Por USB funcionam sem esta opção. Vale na próxima inicialização.",
     [UI_MENU_PAD_LIBUSB] = "Controles do Switch 2 (USB / libusb)",

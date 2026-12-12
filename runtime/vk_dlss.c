@@ -73,7 +73,7 @@ typedef uint32_t NgxResult;
 enum { NGX_VERSION_API = 0x15, NGX_FEATURE_SUPER_SAMPLING = 1 };
 enum { Q_MAX_PERF, Q_BALANCED, Q_MAX_QUALITY, Q_ULTRA_PERF, Q_ULTRA_QUALITY, Q_DLAA };
 enum { F_IS_HDR = 1 << 0, F_MV_LOW_RES = 1 << 1, F_AUTO_EXPOSURE = 1 << 6 };
-enum { PRESET_K = 11, PRESET_L = 12, PRESET_M = 13 };   // NGX render preset hints
+enum { PRESET_J = 10, PRESET_K = 11, PRESET_L = 12, PRESET_M = 13 };   // NGX render preset hints
 typedef struct NgxParam NgxParam;
 typedef struct {   // NVSDK_NGX_Resource_VK holding an image view (the larger member of its union)
     VkImageView view;
@@ -773,20 +773,25 @@ static int quality(uint32_t w, uint32_t h, uint32_t ow, uint32_t oh) {
 }
 
 // The model a feature in mode q is made with. DKB_DLSS_PRESET (dlss_preset, live): auto (the default) takes DLSS 4's
-// transformer (preset K) in every mode but Ultra Performance, which has its own model (L); m takes DLSS 4.5's second
-// transformer (preset M) instead of K. NVIDIA's recommended mapping is K for DLAA, Quality and Balanced and M for
+// transformer (preset K) in every mode but Ultra Performance, which has its own model (L). j, k, l or m forces that
+// preset (J, K DLSS 4's transformers; L, M DLSS 4.5's) in every mode, Ultra Performance included, so m in Ultra
+// Performance is M where it used to be L. NVIDIA's recommended mapping is K for DLAA, Quality and Balanced and M for
 // Performance only. M is not used for Performance here: the game's dynamic resolution moves the input across the
 // Balanced/Performance scale, and each crossing would make a new feature (about 80 ms, feature()). In the Hilltop Layer
 // of Surf Hills (3.2.0, RTX 5090, Quality 2560x1440 -> 3840x2160) M took 2.6 to 3.7 ms of GPU time a frame and K 0.8,
 // at the end of the frame, where the game's main thread waits for the GPU.
 static int preset_for(int q) {
-    if (q == Q_ULTRA_PERF) return PRESET_L;
-    return strcmp(cfg_value("DKB_DLSS_PRESET"), "m") ? PRESET_K : PRESET_M;
+    const char *s = cfg_value("DKB_DLSS_PRESET");
+    if (!strcmp(s, "j")) return PRESET_J;
+    if (!strcmp(s, "l")) return PRESET_L;
+    if (!strcmp(s, "m")) return PRESET_M;
+    if (!strcmp(s, "k")) return PRESET_K;
+    return q == Q_ULTRA_PERF ? PRESET_L : PRESET_K;   // auto
 }
 
 // The creation parameters of a feature for inputs up to w x h -> ow x oh in mode q.
 static void create_params(uint32_t w, uint32_t h, uint32_t ow, uint32_t oh, int q, int hdr) {
-    int p = preset_for(Q_MAX_QUALITY);   // every mode's hint but Ultra Performance's; NGX takes the one of mode q
+    int p = preset_for(Q_MAX_QUALITY), pu = preset_for(Q_ULTRA_PERF);   // NGX takes the hint of mode q
     set_u(params, "CreationNodeMask", 1);
     set_u(params, "VisibilityNodeMask", 1);
     set_u(params, "Width", w);
@@ -800,7 +805,7 @@ static void create_params(uint32_t w, uint32_t h, uint32_t ow, uint32_t oh, int 
     set_u(params, "DLSS.Hint.Render.Preset.Quality", (uint32_t)p);
     set_u(params, "DLSS.Hint.Render.Preset.Balanced", (uint32_t)p);
     set_u(params, "DLSS.Hint.Render.Preset.Performance", (uint32_t)p);
-    set_u(params, "DLSS.Hint.Render.Preset.UltraPerformance", PRESET_L);
+    set_u(params, "DLSS.Hint.Render.Preset.UltraPerformance", (uint32_t)pu);
 }
 
 // A feature for inputs up to ow x oh -> ow x oh, recorded into cb. A dynamic resolution change makes the game render
@@ -808,7 +813,7 @@ static void create_params(uint32_t w, uint32_t h, uint32_t ow, uint32_t oh, int 
 // size: at that size the game stops running its upscaler) and each evaluation passes the input's size as
 // DLSS.Render.Subrect.Dimensions, so only a new output size makes a new one. Recreating it per input size cost about
 // 80 ms of the frame (3.2.0, RTX 5090, a 2560x1440 -> 2793x1571 step). The quality mode is the scale of the input it
-// is made for (w x h). The modes share one preset except Ultra Performance (L, preset_for), so an input scale that
+// is made for (w x h). The modes share one preset except Ultra Performance under auto (L, preset_for), so an input scale that
 // crosses into or out of Ultra Performance makes a new feature too, as does a change of dlss_preset; between the other
 // modes only the mode's name in the log differs.
 // NGX's dynamic resolution has limits per mode (its own log, DKB_DLSS_LOG): DLAA to Performance take a subrect from half

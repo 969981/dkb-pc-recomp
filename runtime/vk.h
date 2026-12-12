@@ -45,7 +45,7 @@ typedef struct VkCtx {
         has_hdr_metadata,                   // VK_EXT_hdr_metadata (vk_hdr.c vk_hdr_metadata)
         has_swapchain_colorspace,           // VK_EXT_swapchain_colorspace enabled on the instance (HDR10 formats)
         has_anti_lag,                       // VK_AMD_anti_lag enabled and its antiLag feature there (vk_antilag.c)
-        has_low_latency2,                    // VK_NV_low_latency2 and VK_KHR_present_id enabled, presentId there (vk_reflex.c)
+        has_low_latency2,                   // VK_NV_low_latency2 and VK_KHR_present_id enabled, presentId there (vk_reflex.c)
         has_cooperative_matrix;             // VK_KHR_cooperative_matrix enabled with its feature (vk_fsr4fi.c)
     // The features the FSR 4 passes' shaders may need, 1 for each the device was made with (vk_fsr4fi.c load holds a
     // pack's capability lines against them: runtime/fsr4fi_plan.h fsr4fi_cap_rule).

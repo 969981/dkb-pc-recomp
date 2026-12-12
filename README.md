@@ -28,13 +28,26 @@ As far as we know, no other static recompilation of a Switch 2 game is public.
 ## Status
 
 **Playable on recent NVIDIA cards, well past the first level.** Players report runs through layer -101, sublayer 200,
-the Glacier layer, Snow World (Layer 500), the Resort and the Tempest layer. The current release is 0.6.0
-(7 December): device profiles for Windows handhelds, a mod manager with code patches, one-click bug reports, keyboard
-button prompts and map keys, co-op motion, MoltenVK rendering on macOS, optional DLSS before tonemapping, no map
-stutter and fewer slow frames while breaking terrain. The [latest release](https://github.com/Lucas-blip-png/dkb-pc-recomp/releases/latest) carries
+the Glacier layer, Snow World (Layer 500), the Resort and the Tempest layer. The current release is 0.7.0
+(12 December): ambient occlusion, FXAA, Intel XeSS, high-resolution and far shadows, a draw distance setting, a
+Minimal HUD, NVIDIA Reflex, a choice of DLSS model, DLSS on Linux, AMD's machine-learning frame generation on Linux,
+music volume, more game languages, and the RomFS read straight from your `.nup` files. The [latest release](https://github.com/Lucas-blip-png/dkb-pc-recomp/releases/latest) carries
 `DKB-Launcher.exe`, one small Windows file that installs the build tools, builds the game from your own dump (`.nup`,
 `.nx` or folders) and updates in place with one click. It also has the setup zip, a Linux AppImage, and a
 macOS preview: [docs/installer.md](docs/installer.md).
+
+New in 0.7.0:
+- Picture (F1 > Display, off by default): ambient occlusion (`ao`), FXAA (`smaa = fxaa`), Intel XeSS (`upscaler =
+  xess`), decoration draw distance (`draw_distance`), high-resolution shadows (`shadow_high`), far shadows
+  (`shadow_far`) and a Minimal HUD (`hud_minimal`, #704).
+- Upscalers: the DLSS model (`dlss_preset`, #727), DLSS on 3.2.0 at `dlss_mode = auto`, DLSS on Linux (#715) and AMD's
+  FSR 4 frame generation on Linux (#713, #714).
+- Frame rate: NVIDIA Reflex (`reflex`), a "Match monitor" limit, no dropped frame on 59.94 Hz monitors, and a 240 fps
+  ceiling for the real-time step (#411).
+- Sound, language and controls: music volume, English (UK), French (Canada), Spanish (Latin America) and Thai game
+  languages (#677), the DualSense speaker volume (#729) and RenHDrum on Linux (#699).
+- Setup: the RomFS read in place from `.nup` files (#545), Linux paths with a space (#702), Homebrew's .NET on macOS
+  (#695, #708), and Quit game closing at once on Intel (#3).
 
 New in 0.6.0:
 - Handhelds: device profiles for the Steam Deck, ROG Ally, Legion Go and MSI Claw families (`device_profile`).
@@ -101,37 +114,27 @@ New in 0.5.0:
 
 The full list, with credits, is in the release notes. What still fails:
 
-- Guest crashes without a reproduction here: #126 (Lagoon to Hilltop tunnel), #411 (an Emerald Rush challenge, only
-  with the 120 fps ceiling lifted) and #642. An input recording from F1 is the fastest way to send one.
-- Stray particles (sparks, orange droplets) in some places on AMD (#524, #571).
-- CPUs with 4 to 6 threads: the Hilltop Layer averages about 55 fps on 4 threads of a 5700X, with drops where the game's
-  own code is the limit (#141, [docs/dkb-lowend.md](docs/dkb-lowend.md)).
+- Guest crashes without a reproduction here: #126 (Lagoon to Hilltop tunnel), #642, #573 and #707. An input recording
+  from F1 is the fastest way to send one.
+- Stray particles (sparks, orange droplets) in some places on AMD (#524, #571), and an orange haze in one frozen-layer
+  room on one laptop (#450).
+- CPUs with 4 to 6 threads: the Hilltop Layer averages about 56 fps on 4 threads of a 5700X, limited by the game's own
+  code rather than the replay (#141, [docs/dkb-lowend.md](docs/dkb-lowend.md)); `draw_distance` helps there.
 
 Earlier releases: 0.4.0 fixed the Snow World and Glacier device loss on NVIDIA and the AMD Windows device loss.
 0.4.1 added the FSR 3.1 and FSR 4 upscalers, frame generation, CRT and window filters, and Polish. 0.4.2 cut
 stalls in heavy scenes, on first runs and on CPUs with few threads.
 
-**Next: 0.7.0.** The next release is about:
-- The open crashes (#126, #411, #642), with the input recordings and scenarios 0.6.0 added to reproduce them.
+**Next: 0.8.0.** The next release is about:
+- The open crashes (#126, #642, #573, #707), with the input recordings players send.
 - AMD image problems: the stray particles (#524, #571).
-- CPU-bound scenes on 4 to 6 thread CPUs (#141) and the handheld numbers testers send (#671).
+- A HUD that comes back only when a counter changes (#704), and the handheld numbers testers send (#671).
 - macOS: the next steps of the native Metal back end (#151) beside MoltenVK.
-Already on `bananza` for it: the real-time step ceiling stops at 240 fps (#411), built-in mouse and wheel keys on the map
-screen (#637), the macOS setup fix for the shader translator (#695), RenHDrum haptics on Linux (#699), fewer render
-passes for the MoltenVK terrain (#697), the pre-tonemap DLSS follow-ups (#693, #694) and a cheaper pre-tonemap scan
-(#703), the boss name card at its own width on ultrawide (#701), the Linux setup fix for an install path with a space
-(#702), Quit game closing at once on Intel GPUs (#3), DLSS on update 3.2.0 at the default `dlss_mode = auto` and at
-`ultra_performance`, where 0.6.0 fell back to the game's own upscaler, the RomFS read straight from your `.nup` files, without
-the 9 GB `romfs.bin` (#545), a "Match monitor" frame rate limit (72 fps on a 144 Hz monitor, with "Allow higher frame
-rates") and frame pacing held to 59.94 Hz monitors, which dropped a frame every 17 s. New in F1 Display:
-ambient occlusion, FXAA, Intel XeSS (`upscaler = xess`, with Intel's `libxess.dll`), a decoration draw distance (50 %
-draws about 45 % fewer objects a frame) high-resolution shadows (a 4096 shadow map) and far shadows (the shadow map covers 700 m instead of 350). For testers, off by default:
-GPU timestamps that follow the GPU busy time (`DKB_GPU_TIMESTAMPS=1`) and inlined shader helpers (`DKB_SPIRV_INLINE=1`).
 
 Progress: [roadmap #10](https://github.com/Lucas-blip-png/dkb-pc-recomp/issues/10). If you own a handheld, the
 [tester guide](docs/tester-guide.md) says what to measure.
 
-RecompLauncher on Linux and macOS: [docs/recomp-launcher.md](docs/recomp-launcher.md). Progress, day by day: [docs/devlog.md](docs/devlog.md). Last updated: 9 December 2026.
+RecompLauncher on Linux and macOS: [docs/recomp-launcher.md](docs/recomp-launcher.md). Progress, day by day: [docs/devlog.md](docs/devlog.md). Last updated: 12 December 2026.
 
 | Phase | | State |
 | --- | --- | --- |
@@ -140,7 +143,7 @@ RecompLauncher on Linux and macOS: [docs/recomp-launcher.md](docs/recomp-launche
 | F2 NVN 2 | ✅ | 700 NVN 2 entry points answered; the game loop runs. 51 new command buffer calls (mesh shaders, VRS, DLSS, push constants…) are accepted but not recorded yet. |
 | F3 Shaders | ✅ | All 4,820 Ampere shader stages of the first 3D scene go through Eglantine's Ampere-to-Maxwell lowering and TotK Recomp's translator to SPIR-V. |
 | F4 Vulkan | ✅ | The title screen and the tutorial's 3D scene render. |
-| F5 Playable | ✅ | Controller, guide movies (VP9), push constants, installer and releases 0.1.0 to 0.6.0. |
+| F5 Playable | ✅ | Controller, guide movies (VP9), push constants, installer and releases 0.1.0 to 0.7.0. |
 | F6 Stability | 🚧 | Device lost on NVIDIA and AMD, RADV hangs and guest crashes in later areas. |
 | F7 Performance | 🚧 | A heavy scene runs at about 58 fps on `bananza`, with a stall of about 0.45 s on area loads. |
 | F8 Image | 🚧 | Missing effects, some textures and terrain details. |

@@ -25,6 +25,8 @@ void rh_shutdown(void);
 int rh_is_active(void *pad);
 int rh_pad_claimed(int i);
 void rh_set_enabled(int on);
+/* DualSense controller speaker level in percent (0..100, 0 = muted) without disabling voice-coil haptics or adaptive triggers. */
+void rh_set_speaker_volume(int percent);
 void rh_set_switch_gen(int gen);
 const char *rh_status_line(void);
 int rh_ds_render_frames(float *out, int frames);

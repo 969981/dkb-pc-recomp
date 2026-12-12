@@ -444,21 +444,37 @@ fail:
 // (-10166), the operands may instead match "one of the supported VkCooperativeMatrixFlexibleDimensionsPropertiesNV" in
 // the same way, with each size a multiple of the entry's granularity for it.
 //
-// Matrix types do not follow the specification's rule in full, on purpose. VUID-RuntimeSpirv-OpTypeCooperativeMatrixKHR
-// -10163 matches a type by its use as well: an A matrix against AType and MSize x KSize, a B matrix against BType and
-// KSize x NSize, an accumulator against CType or ResultType and MSize x NSize. Here a type is covered when some entry
-// has a matrix of its component type, scope, rows and columns in any of those three roles; the use the plan records is
-// not compared. Our 8-bit float decode (tools/fsr4fi/fp8soft.py) declares u32 and f32 matrices in the B use, which no
-// RADV entry lists as BType, and AMD's own shaders convert B-use matrices to accumulator ones under
-// CooperativeMatrixConversionsNV, which the text of SPV_NV_cooperative_matrix2 does not allow (spirv-val refuses 45 of
-// the 195 shaders AMD's library recorded for it). A check by use would refuse the passes on the one driver they were
-// tested on, RADV on an RX 7900 XTX, which compiled and ran them with frames identical to AMD's library. This check
-// does not judge conversions at all.
-//
-// With cooperativeMatrixFlexibleDimensions enabled a type may also match a flexible entry in any role, its rows and
-// columns multiples of that role's granularities (-10165), and every dimension must be at most
+// Matrix types follow the specification's rule on every driver but RADV (strict: Fsr4fiDevice.loose 0).
+// VUID-RuntimeSpirv-OpTypeCooperativeMatrixKHR-10163 matches a type by its use: an A matrix against AType and MSize x
+// KSize, a B matrix against BType and KSize x NSize, an accumulator against CType or ResultType and MSize x NSize, all
+// at the entry's scope. With cooperativeMatrixFlexibleDimensions enabled a type may also match a flexible entry in the
+// same way, its rows and columns multiples of its use's granularities (-10165), and every dimension must be at most
 // cooperativeMatrixFlexibleDimensionsMaxDimension (-10167). A flexible entry of workgroup scope is never used: it
 // also needs the workgroup's invocation count, which the plan does not carry, so what only it would cover is refused.
+//
+// Conversions between matrix types (CooperativeMatrixConversionsNV) are not recorded in the plan, so this check cannot
+// judge them: strict, a plan that lists the capability is refused outright, after every capability line has passed.
+// Refusing is always safe: the built-in interpolation makes the frames instead, and the log says why.
+//
+// On RADV (loose 1) the check departs from 10163 on purpose: a type is covered when some entry has a matrix of its
+// component type, scope, rows and columns in any of the three roles, whatever use the plan records, and conversions
+// are not judged at all. Our 8-bit float decode (tools/fsr4fi/fp8soft.py) declares u32 and f32 matrices in the B use,
+// which no RADV entry lists as BType, and AMD's own shaders convert B-use matrices to accumulator ones under
+// CooperativeMatrixConversionsNV, which the text of SPV_NV_cooperative_matrix2 does not allow (spirv-val refuses 45 of
+// the 195 shaders AMD's library recorded for it). What makes this right: RADV compiles and runs these modules
+// correctly although they break those rules. That rests on one driver build, RADV on an RX 7900 XTX (NAVI31) with Mesa
+// 26.3.1, which compiled and ran the passes, their frames compared with AMD's library's (docs/dkb-framegen.md); other
+// AMD chips and Mesa versions have not been checked. loose comes from the driver's id (runtime/vk_fsr4fi.c
+// device_needs), never from the pack, so nothing a pack says can turn it on.
+//
+// The case table for matrix types and conversions (tests/fsr4fi_plan_test.c checks each row, strict and loose):
+//   a type in the role of its own use, fixed or flexible     covered
+//   a type only in another role, fixed or flexible           strict: refused, naming the use; loose: covered
+//   an accumulator through CType or through ResultType       covered
+//   only a flexible entry of workgroup scope has it          refused
+//   CooperativeMatrixConversionsNV, its feature enabled      strict: refused; loose: covered
+//   CooperativeMatrixConversionsNV, its feature not enabled  refused by the capability line, which comes first
+//   nothing needed                                           covered
 
 // The device's features a capability can need (Fsr4fiDevice.feature).
 enum {
@@ -478,6 +494,8 @@ typedef struct {
     uint8_t feature[FSR4FI_FEATURES];   // 1: enabled when the device was made
     int flexible;                       // cooperativeMatrixFlexibleDimensions enabled
     uint32_t max_dimension;             // cooperativeMatrixFlexibleDimensionsMaxDimension, read with flexible
+    int loose;                          // 1 on RADV only, from the driver's id: matrix types in any role, conversions
+                                        // not judged (the comment above says why)
     int nentries, nflex;                // vkGetPhysicalDeviceCooperativeMatrix{Properties,FlexibleDimensions...}
     Fsr4fiEntry entry[FSR4FI_MAX_ENTRIES], flex[FSR4FI_MAX_ENTRIES];
 } Fsr4fiDevice;
@@ -515,13 +533,17 @@ static inline int fsr4fi_signed(uint32_t comp) { return comp >= 3 && comp <= 6; 
 static inline int fsr4fi_dim(uint32_t want, uint32_t have, int flexible) {
     return flexible ? have && want % have == 0 : want == have;
 }
-// Whether an entry has the plan's matrix type in any of its roles (the comment above says why not by use).
-static inline int fsr4fi_entry_has_matrix(const Fsr4fiEntry *e, int flexible, const Fsr4fiMatrix *x) {
+// Whether an entry has the plan's matrix type: strict, in the role of the use the plan records (A: AType, M x K; B:
+// BType, K x N; accumulator: CType or ResultType, M x N), and loose (RADV) in any of the three, whatever the use (the
+// comment above says why). A use the SPIR-V rule does not know has no role, so strict it is never covered.
+static inline int fsr4fi_entry_has_matrix(const Fsr4fiEntry *e, int flexible, const Fsr4fiMatrix *x, int loose) {
     if (e->scope != x->scope || (flexible && x->scope == FSR4FI_SCOPE_WORKGROUP)) return 0;
-    return (e->a == x->comp && fsr4fi_dim(x->rows, e->m, flexible) && fsr4fi_dim(x->cols, e->k, flexible)) ||
-           (e->b == x->comp && fsr4fi_dim(x->rows, e->k, flexible) && fsr4fi_dim(x->cols, e->n, flexible)) ||
-           ((e->c == x->comp || e->r == x->comp) && fsr4fi_dim(x->rows, e->m, flexible) &&
-            fsr4fi_dim(x->cols, e->n, flexible));
+    const int a = e->a == x->comp && fsr4fi_dim(x->rows, e->m, flexible) && fsr4fi_dim(x->cols, e->k, flexible);
+    const int b = e->b == x->comp && fsr4fi_dim(x->rows, e->k, flexible) && fsr4fi_dim(x->cols, e->n, flexible);
+    const int acc = (e->c == x->comp || e->r == x->comp) && fsr4fi_dim(x->rows, e->m, flexible) &&
+                    fsr4fi_dim(x->cols, e->n, flexible);
+    if (loose) return a || b || acc;
+    return x->use == 0 ? a : x->use == 1 ? b : x->use == 2 && acc;
 }
 // Whether an entry has the plan's multiply: the four types, the sizes, the scope, and exactly the operands the entry
 // asks for (a signedness bit for each signed type, the saturation bit when it saturates, nothing else).
@@ -548,15 +570,23 @@ static inline int fsr4fi_device_covers(const Fsr4fiPlan *p, const Fsr4fiDevice *
         if (any && !(any & have))
             return snprintf(err, 160, "the pack needs %s, and the device was made without %s", p->cap[i], needs), 0;
     }
+    // strict: the plan does not record its conversions, so a pack that converts cannot be judged and is refused (the
+    // comment above); after the loop, so a capability the device lacks is named first
+    for (int i = 0; !d->loose && i < p->ncaps; i++)
+        if (!strcmp(p->cap[i], "CooperativeMatrixConversionsNV"))
+            return snprintf(err, 160, "the pack converts between cooperative matrix types, which this build does not "
+                                      "judge and accepts on RADV only"), 0;
+    static const char *const as_use[] = {"as an A matrix", "as a B matrix", "as an accumulator matrix"};
     for (int i = 0; i < p->nmatrices; i++) {
         const Fsr4fiMatrix *x = &p->matrix[i];
         int ok = !d->flexible || (x->rows <= d->max_dimension && x->cols <= d->max_dimension);
         int found = 0;
-        for (int k = 0; ok && !found && k < nk; k++) found = fsr4fi_entry_has_matrix(&d->entry[k], 0, x);
-        for (int k = 0; ok && !found && k < nf; k++) found = fsr4fi_entry_has_matrix(&d->flex[k], 1, x);
+        for (int k = 0; ok && !found && k < nk; k++) found = fsr4fi_entry_has_matrix(&d->entry[k], 0, x, d->loose);
+        for (int k = 0; ok && !found && k < nf; k++) found = fsr4fi_entry_has_matrix(&d->flex[k], 1, x, d->loose);
         if (!found)
-            return snprintf(err, 160, "the device has no cooperative matrix of %s, %ux%u, scope %u, in any role%s",
+            return snprintf(err, 160, "the device has no cooperative matrix of %s, %ux%u, scope %u, %s%s",
                             fsr4fi_component_name(x->comp), x->rows, x->cols, x->scope,
+                            d->loose ? "in any role" : x->use <= 2 ? as_use[x->use] : "of an unknown use",
                             ok ? "" : ", or none that large"), 0;
     }
     for (int i = 0; i < p->nmuladds; i++) {
@@ -572,6 +602,104 @@ static inline int fsr4fi_device_covers(const Fsr4fiPlan *p, const Fsr4fiDevice *
                             fsr4fi_component_name(x->r), x->m, x->n, x->k, x->scope, x->operands), 0;
     }
     return 1;
+}
+
+// ---- which plan of a pack folder is read, for an output size
+//
+// A pack made by tools/fsr4fi/static.py has a plan for each output size it was made for, plan-<W>x<H>.txt (whose
+// `const tensor` line names tensor-<W>x<H>.bin); a pack made by tools/fsr4fi/mkpack.py from one recording has
+// plan.txt. The case table (tests/fsr4fi_plan_test.c checks each row):
+//   plan-<w>x<h>.txt there                 that plan. Its size line must say w x h, or the pack is refused
+//                                          (FSR4FI_PLAN_MISNAMED): the choice rests on a plan's name giving its size.
+//   no plan-<w>x<h>.txt, plan.txt there    plan.txt, whatever its size, as before per-size plans: fsr4fi_frame_fits
+//                                          then says whether the frames fit it
+//   neither                                none (FSR4FI_PLAN_NONE)
+// A plan-<w>x<h>.txt that is there but cannot be read or is malformed refuses the pack; plan.txt is not read instead.
+enum { FSR4FI_PLAN_READ = 0, FSR4FI_PLAN_NONE, FSR4FI_PLAN_UNREADABLE, FSR4FI_PLAN_BAD, FSR4FI_PLAN_MISNAMED };
+
+// The pack folder as fsr4fi_plan_open sees it: exists(ctx, name) whether it has the file, read(ctx, name, &len) the
+// file's bytes (malloc'd, freed by the caller; NULL when it cannot be read).
+typedef struct {
+    int (*exists)(void *ctx, const char *name);
+    char *(*read)(void *ctx, const char *name, size_t *len);
+    void *ctx;
+} Fsr4fiFolder;
+
+// The plan file to read: plan-<w>x<h>.txt when the folder has it (has_sized), else plan.txt when it has that
+// (has_plain). 1 with the name in out; 0, out empty, when neither, or when the name does not fit cap.
+static inline int fsr4fi_plan_name(char *out, size_t cap, int has_sized, int has_plain, unsigned w, unsigned h) {
+    int n = -1;
+    if (has_sized) n = snprintf(out, cap, "plan-%ux%u.txt", w, h);
+    else if (has_plain) n = snprintf(out, cap, "plan.txt");
+    if (n > 0 && (size_t)n < cap) return 1;
+    if (cap) out[0] = 0;
+    return 0;
+}
+
+// The size a per-size plan's name gives: 1 for plan-<W>x<H>.txt with W and H plain decimal numbers from 1 to 16384
+// (no sign, no leading zero), as fsr4fi_plan_name writes them.
+static inline int fsr4fi_plan_name_size(const char *name, unsigned *w, unsigned *h) {
+    uint64_t v[2];
+    char num[2][8];
+    const char *s = name;
+    if (strncmp(s, "plan-", 5)) return 0;
+    s += 5;
+    for (int k = 0; k < 2; k++) {
+        size_t n = 0;
+        while (s[n] >= '0' && s[n] <= '9' && n < sizeof num[k] - 1) num[k][n] = s[n], n++;
+        num[k][n] = 0;
+        if (!n || num[k][0] == '0' || !fsr4fi_num(num[k], 16384, &v[k])) return 0;
+        s += n;
+        if (*s++ != (k ? '.' : 'x')) return 0;
+    }
+    if (strcmp(s, "txt")) return 0;
+    *w = (unsigned)v[0], *h = (unsigned)v[1];
+    return 1;
+}
+
+// Reads the plan the case table above gives for an output size w x h into *p. name: the file read (empty for none);
+// err: why the plan was refused. FSR4FI_PLAN_READ, *p to be freed; else *p holds nothing to free.
+static inline int fsr4fi_plan_open(const Fsr4fiFolder *f, unsigned w, unsigned h, Fsr4fiPlan *p,
+                                   char name[FSR4FI_NAME], char err[160]) {
+    char sized[FSR4FI_NAME];
+    size_t len = 0;
+    memset(p, 0, sizeof *p);
+    err[0] = 0;
+    snprintf(sized, sizeof sized, "plan-%ux%u.txt", w, h);
+    const int has_sized = f->exists(f->ctx, sized);
+    if (!fsr4fi_plan_name(name, FSR4FI_NAME, has_sized, !has_sized && f->exists(f->ctx, "plan.txt"), w, h))
+        return FSR4FI_PLAN_NONE;
+    char *text = f->read(f->ctx, name, &len);
+    if (!text) return FSR4FI_PLAN_UNREADABLE;
+    const int parsed = fsr4fi_plan_parse(text, len, p, err);
+    free(text);
+    if (!parsed) return FSR4FI_PLAN_BAD;
+    if (has_sized && (p->out_w != w || p->out_h != h)) {
+        snprintf(err, 160, "its size line says %ux%u", p->out_w, p->out_h);
+        fsr4fi_plan_free(p);
+        memset(p, 0, sizeof *p);
+        return FSR4FI_PLAN_MISNAMED;
+    }
+    return FSR4FI_PLAN_READ;
+}
+
+// AMD's frame generation DLL file, where a player may put it for setup to make the pack from (installer/fsr4fi.py):
+// the fsr_dir folder, then the executable's, the folders runtime/vk_fsr4.c library_dir looks in for the upscaler's
+// library. When no plan fits, the game names the file found in its log, with how setup makes the pack; it only asks
+// whether the path is there and never opens it. fsr_dir: the setting (NULL or "" when unset); exe_dir: the executable's
+// folder (NULL when unknown); exists(ctx, path): whether something is at path. 1 with the path in out for the first
+// folder that has it; 0 with out empty when neither has it or a path does not fit in cap.
+#define FSR4FI_DLL_NAME "amd_fidelityfx_framegeneration_vk.dll"
+static inline int fsr4fi_dll_hint(char *out, size_t cap, const char *fsr_dir, const char *exe_dir,
+                                  int (*exists)(void *ctx, const char *path), void *ctx) {
+    const char *dirs[2] = {fsr_dir, exe_dir};
+    for (int i = 0; i < 2; i++) {
+        if (!dirs[i] || !dirs[i][0]) continue;
+        const int n = snprintf(out, cap, "%s/%s", dirs[i], FSR4FI_DLL_NAME);
+        if (n > 0 && (size_t)n < cap && exists(ctx, out)) return 1;
+    }
+    if (cap) out[0] = 0;
+    return 0;
 }
 
 // Whether a frame is one the pack's passes can be given. The pack is for one output size (w x h here against the
@@ -722,6 +850,15 @@ static inline Fsr4fiStep fsr4fi_step(Fsr4fiSeq *s, int ready, int size_ok, int u
 // executable's folder (NULL or empty when unknown). "~" alone or followed by / or \ is the home folder; with no home
 // it is taken as written, and so is "~user/..." (no other user's folder is looked up). Empty: fsr4fi-pack in exe_dir.
 // 0 when no path can be formed or the path does not fit in cap bytes with its terminating zero.
+// RADV lists VK_NV_cooperative_matrix2, whose cooperativeMatrixConversions the passes' shaders declare
+// (CooperativeMatrixConversionsNV), only when radv_cooperative_matrix2_nv is true in the process environment as the
+// Vulkan instance is made. Whether the game sets it there itself (vk_device.c, before vkCreateInstance): when fsr4 is
+// the setting as the game starts and the variable is not set or empty. A value the user set, "false" included, is
+// kept. Other drivers do not read the variable.
+static inline int fsr4fi_sets_radv_option(int fsr4_at_start, const char *env) {
+    return fsr4_at_start && (!env || !env[0]);
+}
+
 static inline int fsr4fi_pack_path(const char *want, const char *home, const char *exe_dir, char *out, size_t cap) {
     int n;
     if (!want) want = "";

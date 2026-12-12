@@ -47,10 +47,9 @@ KNOWN, SECTIONS, METAS = parse()
 MENU_SHORT_ROWS = {
     'PRESET': (('', 7, 7, 8, 'lowspec is not offered in the menu (docs/dkb-testing.md); it is last in the values so '
                              'the 7 names keep matching the first 7'),),
-    'FRAME_GEN_BY': (('#ifdef _WIN32', 3, 3, 4, 'fsr4 is developer-only and not offered (docs/dkb-framegen.md); it is '
-                                                'last in the values so the 3 names keep matching the first 3'),
-                     ('#else', 3, 2, 4, 'fsr4 is hidden as on Windows, and so is dlss: NVIDIA DLSS Frame Generation '
-                                        'runs only through D3D12 (vk_dlssg.cpp)')),
+    'FRAME_GEN_BY': (('', 3, 3, 4, 'the Windows row: fsr4 is not offered there, where setup makes no pack '
+                                   '(docs/dkb-framegen.md); it is last in the values so the 3 names keep matching the '
+                                   'first 3. Off Windows the row is an opt_choice_list (test_frame_gen_by_rows)'),),
 }
 
 
@@ -164,33 +163,51 @@ class Static(unittest.TestCase):
         entries = {(key, e[0]) for key, es in MENU_SHORT_ROWS.items() for e in es}
         self.assertEqual(sorted(entries - matched), [], 'MENU_SHORT_ROWS entries no menu row matches')
 
-    def test_frame_gen_by_fsr4_hidden(self):
-        """frame_gen_by = fsr4 is developer-only (#713's review): the menu must not offer it, so it is the last value
-        and the Made by row's names stay the first values in order; dkb.ini.example and the menu texts do not offer it
-        either. Each check is its own subtest, so a failure names every one that fails."""
+    def test_frame_gen_by_rows(self):
+        """The Made by row. On Windows it names the first three values in order, so fsr4 (last) is not offered: setup
+        makes no pack there. Off Windows it is a list of builtin, fsr3 and fsr4, each a value of the setting, without
+        dlss (NVIDIA's route is D3D12), and each value has its name beside it in the same order. dkb.ini.example
+        offers fsr4 and its pack folder. Each check is its own subtest, so a failure names every one that fails."""
         values = next(v for k, _, v, _ in METAS if k == 'FRAME_GEN_BY').split('|')
         menu = (ROOT/'runtime/ui/menu.cpp').read_text(encoding='utf-8')
-        names = [n.lower() for n in re.findall(r'UI_MENU_FRAME_GEN_([A-Z0-9]+)', re.search(
-            r'static const UiTextId by\[\] = \{([^}]*)\}', menu).group(1))]
+        body = menu[menu.index('static void rows_frame_gen(void)'):]
+        body = body[:body.index('\n}\n')]
+        win, other = re.search(r'#ifdef _WIN32\n(.*?)#else\n(.*)#endif', body, re.S).groups()
+        win_names = [n.lower() for n in re.findall(r'UI_MENU_FRAME_GEN_([A-Z0-9]+)', re.search(
+            r'static const UiTextId by\[\] = \{([^}]*)\}', win).group(1))]
+        list_values = re.findall(r'"(\w+)"', re.search(r'by_values\[\] = \{([^}]*)\}', other).group(1))
+        list_names = [n.lower() for n in re.findall(r'UI_MENU_FRAME_GEN_([A-Z0-9]+)', re.search(
+            r'by_names\[\] = \{([^}]*)\}', other).group(1))]
+        count = re.search(r'opt_choice_list\("DKB_FRAME_GEN_BY",\s*\w+,\s*by_values,\s*by_names,\s*(\d+|n_by),', other)
+        n_by = re.search(r'#ifdef __linux__\s*const int n_by = (\d+);\s*#else\s*const int n_by = (\d+);', other)
         ini = (ROOT/'dkb.ini.example').read_text(encoding='utf-8')
-        # The frame_gen_by block names fsr4 only as an upscaler (upscaler = dlss, fsr3 or fsr4), never as a choice.
-        start = ini.index('# What makes the frames of frame_gen')
-        lines = ini[start:ini.index('# frame_gen_by = ', start)].splitlines()
-        block = re.sub(r'upscaler = dlss, fsr3 or fsr4', '', ' '.join(line.lstrip('#').strip() for line in lines))
-        with self.subTest('fsr4 is the last value, so the names offered match the first values'):
+        with self.subTest('fsr4 is the last value, so the Windows names match the first values'):
             self.assertEqual(values[-1], 'fsr4')
-        with self.subTest('the Made by names follow the values in order'):
-            self.assertEqual(names, values[:len(names)])
-        with self.subTest('the Made by row does not name fsr4'):
-            self.assertNotIn('fsr4', names)
-        with self.subTest('ui_text.h has no UI_MENU_FRAME_GEN_FSR4'):
-            self.assertNotIn('UI_MENU_FRAME_GEN_FSR4', (ROOT/'runtime/ui_text.h').read_text(encoding='utf-8'))
-        with self.subTest('dkb.ini.example names no fsr4fi setting or tool'):
-            self.assertNotIn('fsr4fi', ini)
-        with self.subTest('dkb.ini.example has no frame_gen_by = fsr4'):
-            self.assertNotRegex(ini, r'frame_gen_by\s*=\s*fsr4')
-        with self.subTest("dkb.ini.example's frame_gen_by comment offers no fsr4"):
-            self.assertNotIn('fsr4', block)
+        with self.subTest('Windows: the names follow the values in order, without fsr4'):
+            self.assertEqual(win_names, values[:len(win_names)])
+            self.assertNotIn('fsr4', win_names)
+            self.assertIn('dlss', win_names)
+        with self.subTest('Windows: no list row'):
+            self.assertNotIn('opt_choice_list', win)
+        with self.subTest('off Windows: builtin, fsr3 and fsr4, each a value of the setting, no dlss'):
+            self.assertEqual(list_values, ['builtin', 'fsr3', 'fsr4'])
+            self.assertLessEqual(set(list_values), set(values))
+        with self.subTest('off Windows: each value has its own name, in the same order'):
+            self.assertEqual(list_names, list_values)
+        with self.subTest('Linux: the row offers all of its list; macOS, where setup makes no pack, all but fsr4'):
+            self.assertIsNotNone(count)
+            self.assertEqual(count.group(1), 'n_by')
+            self.assertIsNotNone(n_by)
+            self.assertEqual(int(n_by.group(1)), len(list_values))
+            self.assertEqual(int(n_by.group(2)), list_values.index('fsr4'))
+        with self.subTest('off Windows: no opt_choice row'):
+            self.assertNotRegex(other, r'\bopt_choice\(')
+        with self.subTest('ui_text.h has UI_MENU_FRAME_GEN_FSR4'):
+            self.assertIn('UI_MENU_FRAME_GEN_FSR4', (ROOT/'runtime/ui_text.h').read_text(encoding='utf-8'))
+        with self.subTest('dkb.ini.example offers fsr4 and its pack folder'):
+            start = ini.index('# What makes the frames of frame_gen')
+            self.assertIn('fsr4, AMD', ini[start:ini.index('# frame_gen_by = ', start)])
+            self.assertIn('# fsr4fi_pack =', ini)
 
     def test_documented_keys_exist(self):
         seen = {}

@@ -1,13 +1,15 @@
 // AMD's machine-learning frame generation (FSR 4, Frame Generation 4.0.2) for the 2x made frame: frame_gen_by = fsr4.
 //
 // Nothing of AMD's is in this file or this repository. The passes, their weights and the order they run in come from
-// a pack the user makes from their own copy of AMD's library (tools/fsr4fi/mkpack.py, docs/dkb-framegen.md): a folder
-// with plan.txt, the pass shaders as SPIR-V, the network's weights and two small constant files. This file reads the
-// pack (fsr4fi_plan.h), makes its images, buffers and pipelines, and each frame replays the plan's list of clears,
-// copies and dispatches over the frame's inputs: the shown picture, the picture before the HUD when there is one, and
-// the depth and motion a temporal upscaler was given (VkFiInputs, the same hand-over as vk_fsr3fi.c). The per-frame
-// constant blocks are built in fsr4fi_consts.h, and which frames run, with or without a restart, is decided by
-// fsr4fi_step (fsr4fi_plan.h); both are tested on the CPU (tests/fsr4fi_consts_test.c, tests/fsr4fi_plan_test.c).
+// a pack made on the user's machine from their own copy of AMD's library (docs/dkb-framegen.md): by DKB's setup from
+// the library's file (tools/fsr4fi/static.py), with a plan-<W>x<H>.txt per output size, or from a recording of the
+// library (tools/fsr4fi/mkpack.py), with one plan.txt; beside the plans, the pass shaders as SPIR-V, the network's
+// weights and small constant files. This file reads the plan for the size of the first frame it is offered
+// (fsr4fi_plan_open, in fsr4fi_plan.h), makes its images, buffers and pipelines, and each frame replays the plan's list
+// of clears, copies and dispatches over the frame's inputs: the shown picture, the picture before the HUD when there is
+// one, and the depth and motion a temporal upscaler was given (VkFiInputs, the same hand-over as vk_fsr3fi.c). The
+// per-frame constant blocks are built in fsr4fi_consts.h, and which frames run, with or without a restart, is decided
+// by fsr4fi_step (fsr4fi_plan.h); both are tested on the CPU (tests/fsr4fi_consts_test.c, tests/fsr4fi_plan_test.c).
 //
 // The passes keep the frame before themselves (the plan copies each picture into one of its images), so they must be
 // recorded for every frame in a row, also for one whose made frame is not shown.
@@ -46,6 +48,8 @@ enum { ST_IDLE = 0, ST_LOADING, ST_READY, ST_FAILED };
 // it again after storing that.
 static struct {
     Fsr4fiPlan plan;
+    char plan_name[FSR4FI_NAME];        // the plan file read (fsr4fi_plan_open)
+    char sizes[256];                    // the sizes the pack has per-size plans for, for the log
     VkSampler sampler;
     Img image[FSR4FI_MAX_IMAGES];
     // The images that hold a copy of a picture (the plan's `picture`) once more in the HDR picture's format: a frame
@@ -64,6 +68,7 @@ static struct {
     int state;                  // ST_*, atomic
     int cancel;                 // atomic: the device is going, the worker stops between pipelines
     PlatThread *worker;
+    uint32_t load_w, load_h;    // the output size the worker reads the plan for: the first offered frame's
     PFN_vkCmdPushDescriptorSetKHR push;
     // FSR4FI_STAGE_*: whether the images are in GENERAL and cleared and the weights and the image data copied in from
     // their staging buffers (upload), and whether those buffers were freed (fsr4fi_plan.h fsr4fi_stage_next)
@@ -354,9 +359,12 @@ static void cache_close(const char *folder, VkPipelineCache cache) {
 
 // What the device was made with, for fsr4fi_device_covers: the features (vk_device.c fills VkCtx.fsr4fi_has) and the
 // cooperative matrix property entries the driver lists. Entries past FSR4FI_MAX_ENTRIES are left out, which can only
-// refuse a pack, never pass one.
+// refuse a pack, never pass one. loose (matrix types in any role, conversions not judged) is the driver's id alone:
+// RADV is the one driver the passes were run on (fsr4fi_plan.h, above fsr4fi_device_covers), and nothing in a pack
+// can set it.
 static void device_needs(const VkCtx *c, Fsr4fiDevice *d) {
     memset(d, 0, sizeof *d);
+    d->loose = vk_caps.radv;
     d->feature[FSR4FI_F_MEMORY_MODEL] = c->fsr4fi_has.vulkan_memory_model;
     d->feature[FSR4FI_F_FLOAT16] = c->fsr4fi_has.float16;
     d->feature[FSR4FI_F_INT8] = c->fsr4fi_has.int8;
@@ -408,21 +416,66 @@ static void device_needs(const VkCtx *c, Fsr4fiDevice *d) {
 #endif
 }
 
+// The pack folder for fsr4fi_plan_open: ctx is the folder's path.
+static int folder_exists(void *ctx, const char *name) {
+    char path[1400];
+    snprintf(path, sizeof path, "%s/%s", (const char *)ctx, name);
+    return plat_file_exists(path);
+}
+static char *folder_read(void *ctx, const char *name, size_t *len) {
+    uint64_t size = 0;
+    uint8_t *data = pack_file(ctx, name, 0, PLAN_MAX_BYTES, &size);   // logs why when it cannot
+    *len = (size_t)size;
+    return (char *)data;
+}
+// fsr4fi_dll_hint's exists.
+static int path_exists(void *ctx, const char *path) {
+    (void)ctx;
+    return plat_file_exists(path);
+}
+
+// Adds the size of a per-size plan's file name to the list in ctx (L.sizes).
+static int note_size(const char *name, void *ctx) {
+    char *list = ctx;
+    unsigned w, h;
+    const size_t n = strlen(list);
+    if (fsr4fi_plan_name_size(name, &w, &h) && n + 16 < sizeof L.sizes)
+        snprintf(list + n, sizeof L.sizes - n, "%s%ux%u", n ? " " : "", w, h);
+    return 1;
+}
+
 static int load(void) {
     VkCtx *c = vk_ctx();
     char folder[1024], err[160];
     if (!pack_folder(folder, sizeof folder)) return rt_log("fsr4fi: the pack folder's path cannot be formed"), 0;
     const uint64_t t0 = kern_now_ns();
     uint64_t size = 0;
-    uint8_t *text = pack_file(folder, "plan.txt", 0, PLAN_MAX_BYTES, &size);
-    if (!text) {
-        rt_log("fsr4fi: no pack in %s: make one with tools/fsr4fi/mkpack.py and set fsr4fi_pack (docs/dkb-framegen.md)",
-               folder);
+    // The plan for the size of the first frame offered (fsr4fi_plan.h, "which plan of a pack folder is read").
+    const Fsr4fiFolder pf = {folder_exists, folder_read, folder};
+    plat_file_list(folder, ".txt", note_size, L.sizes);
+    switch (fsr4fi_plan_open(&pf, G.load_w, G.load_h, &L.plan, L.plan_name, err)) {
+    case FSR4FI_PLAN_READ: break;
+    case FSR4FI_PLAN_NONE:
+        if (L.sizes[0])
+            rt_log("fsr4fi: the pack in %s has no plan for %ux%u, the picture's size; it has plans for %s", folder,
+                   G.load_w, G.load_h, L.sizes);
+        else
+            rt_log("fsr4fi: no pack in %s: DKB's setup makes one (Linux), or tools/fsr4fi/mkpack.py; set fsr4fi_pack "
+                   "for another folder (docs/dkb-framegen.md)", folder);
+        {   // AMD's DLL file put in by the player: setup makes the pack from it (installer/fsr4fi.py)
+            char exe[1024], dll[1400];
+            char *cut = plat_exe_path(exe, sizeof exe) ? plat_last_sep(exe) : NULL;
+            if (cut) *cut = 0;
+            if (fsr4fi_dll_hint(dll, sizeof dll, cfg_get("DKB_FSR_DIR"), cut ? exe : NULL, path_exists, NULL))
+                rt_log("fsr4fi: %s is there; the launcher makes the pack from it before play, or run DKB's setup with "
+                       "--fsr4fi-pack --dest %s", dll, cut ? exe : "<the game folder>");
+        }
         return 0;
+    case FSR4FI_PLAN_UNREADABLE: return 0;   // pack_file said why
+    case FSR4FI_PLAN_MISNAMED:
+        return rt_log("fsr4fi: %s/%s is refused: %s, not the size its name gives", folder, L.plan_name, err), 0;
+    default: return rt_log("fsr4fi: %s/%s: %s", folder, L.plan_name, err), 0;
     }
-    const int parsed = fsr4fi_plan_parse((const char *)text, (size_t)size, &L.plan, err);
-    free(text);
-    if (!parsed) return rt_log("fsr4fi: %s/plan.txt: %s", folder, err), 0;
     const Fsr4fiPlan *p = &L.plan;
 
     // what the plan says the shaders need, against what the device was made with, before any Vulkan object is made
@@ -436,6 +489,10 @@ static int load(void) {
             rt_log("fsr4fi: RADV lists VK_NV_cooperative_matrix2, which has cooperativeMatrixConversions, only "
                    "when the game starts with radv_cooperative_matrix2_nv=true in its environment "
                    "(docs/dkb-framegen.md)");
+        if (!dev.loose)
+            rt_log("fsr4fi: AMD's passes have been run on RADV only: on this driver a pack's cooperative matrices "
+                   "must follow the Vulkan specification's rules, and a pack whose shaders convert between matrix "
+                   "types is refused (docs/dkb-framegen.md)");
         return 0;
     }
 
@@ -524,8 +581,8 @@ static int load(void) {
     }
     cache_close(folder, cache);   // kept also when loading stopped half way: the next run starts from it
     if (!ok) return 0;
-    rt_log("fsr4fi: the pack in %s is ready: %d pipelines in %.1f s, for a %ux%u picture", folder, built,
-           (double)(kern_now_ns() - t0) / 1e9, p->out_w, p->out_h);
+    rt_log("fsr4fi: the pack in %s is ready: %d pipelines in %.1f s, for a %ux%u picture (%s)", folder, built,
+           (double)(kern_now_ns() - t0) / 1e9, p->out_w, p->out_h, L.plan_name);
     return 1;
 }
 
@@ -722,6 +779,9 @@ int vk_fsr4fi_generate(VkCommandBuffer cb, const VkFiInputs *in, VkFormat pictur
 
     int state = __atomic_load_n(&G.state, __ATOMIC_ACQUIRE);
     if (state == ST_IDLE) {
+        // The worker reads the pack's plan for this frame's size, once: a later change of the output size leaves
+        // the frames to the built-in interpolation (SAY_SIZE) until the game starts again.
+        G.load_w = width, G.load_h = height;
         __atomic_store_n(&G.cancel, 0, __ATOMIC_RELEASE);
         __atomic_store_n(&G.state, ST_LOADING, __ATOMIC_RELEASE);
         G.worker = plat_thread_new(worker, NULL, "fsr4fi-load");
@@ -739,8 +799,9 @@ int vk_fsr4fi_generate(VkCommandBuffer cb, const VkFiInputs *in, VkFormat pictur
         const int fits = fsr4fi_frame_fits(&L.plan, width, height, in->render_width, in->render_height,
                                            (uint32_t)picture_format);
         if (fits == FSR4FI_OTHER_SIZE)
-            say(SAY_SIZE, "the picture is %ux%u and the pack was made for %ux%u (make a pack for this output size)",
-                width, height, L.plan.out_w, L.plan.out_h);
+            say(SAY_SIZE, "the picture is %ux%u and the plan read (%s) is for %ux%u: a plan is read for the first "
+                "frame's size, so after a change of output size the game must start again%s%s", width, height,
+                L.plan_name, L.plan.out_w, L.plan.out_h, L.sizes[0] ? "; the pack has plans for " : "", L.sizes);
         else if (fits == FSR4FI_OTHER_SHAPE)
             say(SAY_SHAPE, "the 3D (%ux%u) is not the picture's shape (%ux%u)", in->render_width, in->render_height,
                 width, height);

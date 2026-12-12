@@ -19,7 +19,9 @@ the .NET 10 SDK and Python 3.12+ with Pillow (.venv). The folder holds:
     runtime/   libdkbrt.a (build_game.py --make-runtime-lib --sysroot), the runtime headers, romfs.c, patches.c and
                ov_zstd.c (compiled per install), totk.png (the window icon), deps/ (Vulkan headers 1.4.363, VMA, zstd
                built static; SDL3, Opus and libvpx come from the sysroot)
-    bin/       dkb_xlate (+ .id), hactool, ninja, libSDL3.so.0 (the sysroot's; the game finds it beside itself)
+    bin/       dkb_xlate (+ .id), hactool, ninja, libSDL3.so.0 (the sysroot's; the game finds it beside itself);
+               --game dkb: spirv-as and spirv-dis (SPIRV-Tools, built here from the pinned source; needs cmake), with
+               which setup makes the FSR 4 frame generation pack (installer/fsr4fi.py)
     recomp/, tools/, data/, installer/, licenses/, THIRD_PARTY_NOTICES.md, dkb.ini.example, VERSION
     AppRun, totk-setup.desktop, totk-setup.png   the AppImage entry: python/bin/python3 -m installer.gui
     setup.sh, play.sh                             the same entry for the unpacked folder (--tarball); play.sh = --play
@@ -65,6 +67,10 @@ LLVM_VERSION = '23.1.4'
 LLVM_MAJOR = LLVM_VERSION.split('.')[0]
 SNIPER = '3.0.20261021.266025'
 SNIPER_URL = 'https://repo.steampowered.com/steamrt-images-sniper/snapshots'
+# spirv-as and spirv-dis for the FSR 4 frame generation pack (tools/fsr4fi/static.py): the release of the spirv-as the
+# description in tools/fsr4fi/desc/ was made with, and the SPIRV-Headers commit that release's DEPS file names.
+SPIRV_TOOLS_VERSION = '2026.1'
+SPIRV_HEADERS_COMMIT = '04f10f650d514df88b76d25e83db360142c7b174'
 PINS = {
     'llvm-linux': (f'https://github.com/llvm/llvm-project/releases/download/llvmorg-{LLVM_VERSION}/'
                    f'LLVM-{LLVM_VERSION}-Linux-X64.tar.xz',
@@ -76,8 +82,10 @@ PINS = {
     'python-linux': ('https://github.com/astral-sh/python-build-standalone/releases/download/20261026/'
                      'cpython-3.14.10%2B20261026-x86_64-unknown-linux-gnu-install_only.tar.gz',
                      '1b38024924eb7f4cf0cab45d7b871d1f1991354190fccd2625ac7529a43786e2'),
+    # GitHub regenerated this tag's archive by 12 Dec 2026 with new compression: its files are byte for byte those of
+    # git archive of core-9-0-4 (b68a3762), only the tarball's hash changed.
     'tcl-linux-src': ('https://github.com/tcltk/tcl/archive/refs/tags/core-9-0-4.tar.gz',
-                      '8c01bac92a9a8ce271b63d3aa28f09cde2c6762d6719ca671cdc8aee25391234'),
+                      'fa2eb37e131e52bc8421d069f6ba755c81955b6bb8c42a2576369f0100c75c10'),
     'tk-linux-src': ('https://github.com/tcltk/tk/archive/refs/tags/core-9-0-4.tar.gz',
                      'ab9bd89fcff2e1248b7a9c097035f817fa0725285028c95686fdb92db65bc148'),
     'ninja-linux': ('https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-linux.zip',
@@ -87,6 +95,10 @@ PINS = {
     'vulkan-headers-src': ('https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.363.tar.gz',
                            'cbaf687d3c59b9666fe080e7f8396b6b4f4d344a768ee6b337c59852f4526b68'),
     'vma-header': build_game.VMA_FETCH,
+    'spirv-tools-src': (f'https://github.com/KhronosGroup/SPIRV-Tools/archive/refs/tags/v{SPIRV_TOOLS_VERSION}.tar.gz',
+                        '35dc16cf2dc64be5b6bbbe86d210e6f4a82b070cffd751605a3365cd8bce2d7e'),
+    'spirv-headers-src': (f'https://github.com/KhronosGroup/SPIRV-Headers/archive/{SPIRV_HEADERS_COMMIT}.tar.gz',
+                          '1b220e3eec1714f0451b0e3652979bd280edf10893f617837b88e6359a804ded'),
     # appimagetool and the type-2 runtime from release tags, not "continuous", whose uploads change under the same
     # URL and would stop the build at the hash check
     'appimagetool': ('https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage',
@@ -216,6 +228,51 @@ def build_bin(out, llvm, sysroot):
     shutil.copy2(xl / 'dkb_xlate.id', b / 'dkb_xlate.id')
     sdl = (sysroot / 'usr' / 'lib' / 'x86_64-linux-gnu' / 'libSDL3.so.0').resolve()
     shutil.copy2(sdl, b / 'libSDL3.so.0')
+    if GAME == 'dkb':
+        for tool in build_spirv_tools(llvm, sysroot, b / 'ninja'):
+            shutil.copy2(tool, b / tool.name)
+
+
+SPIRV_PROGRAMS = ('spirv-as', 'spirv-dis')
+
+
+def spirv_tools_dirs():
+    """(SPIRV-Tools source, SPIRV-Headers source, build folder) under toolchain/release-work. Each name carries its
+    pin, so another pin is unpacked and built afresh instead of taken for the old one's stamp."""
+    return (WORK / f'spirv-tools-{SPIRV_TOOLS_VERSION}', WORK / f'spirv-headers-{SPIRV_HEADERS_COMMIT[:12]}',
+            WORK / f'spirv-tools-{SPIRV_TOOLS_VERSION}-{SPIRV_HEADERS_COMMIT[:12]}-build')
+
+
+def spirv_tools_configure(src, headers, build, llvm, sysroot, ninja):
+    """The cmake command that configures SPIRV-Tools for the release: the release's clang against the sniper sysroot
+    (glibc 2.31) and libstdc++ linked in, so the two programs need no more of the player's system than the game."""
+    target = f'--target=x86_64-linux-gnu --sysroot={sysroot}'
+    return ['cmake', '-S', src, '-B', build, '-G', 'Ninja', f'-DCMAKE_MAKE_PROGRAM={ninja}', '-DCMAKE_BUILD_TYPE=Release',
+            f'-DCMAKE_C_COMPILER={llvm / "bin" / "clang"}', f'-DCMAKE_CXX_COMPILER={llvm / "bin" / "clang++"}',
+            f'-DCMAKE_C_FLAGS={target}', f'-DCMAKE_CXX_FLAGS={target}',
+            '-DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -static-libstdc++ -static-libgcc',
+            f'-DSPIRV-Headers_SOURCE_DIR={headers}', '-DSPIRV_SKIP_TESTS=ON', '-DSPIRV_WERROR=OFF',
+            '-DSPIRV_TOOLS_BUILD_STATIC=ON', '-DBUILD_SHARED_LIBS=OFF']
+
+
+def build_spirv_tools(llvm, sysroot, ninja):
+    """Builds spirv-as and spirv-dis from the pinned sources and returns their paths (stripped). Built once: the stamp
+    is written after both programs are there, in a folder named by both pins (spirv_tools_dirs)."""
+    src, headers, build = spirv_tools_dirs()
+    programs = [build / 'tools' / name for name in SPIRV_PROGRAMS]
+    if (build / '.built').is_file() and all(p.is_file() for p in programs):
+        return programs
+    if not shutil.which('cmake'):
+        sys.exit('cmake is needed to build spirv-as and spirv-dis (SPIRV-Tools) for the release')
+    tar_extract('spirv-tools-src', src, [f'SPIRV-Tools-{SPIRV_TOOLS_VERSION}'], strip=1)
+    tar_extract('spirv-headers-src', headers, [f'SPIRV-Headers-{SPIRV_HEADERS_COMMIT}'], strip=1)
+    shutil.rmtree(build, ignore_errors=True)
+    run(spirv_tools_configure(src, headers, build, llvm, sysroot, ninja), stdout=subprocess.DEVNULL)
+    run([ninja, '-C', build, *SPIRV_PROGRAMS], stdout=subprocess.DEVNULL)
+    for p in programs:
+        run([llvm / 'bin' / 'llvm-strip', '--strip-unneeded', p])
+    (build / '.built').write_text('')
+    return programs
 
 
 # ---- runtime/ ----------------------------------------------------------------------------------------------------------
@@ -431,6 +488,8 @@ def collect_licenses(out, sysroot):
         pairs += [(WORK / 'hactool-linux' / 'LICENSE', 'hactool-LICENSE.txt'),
                   (MAIN_ROOT / 'refs' / 'MacNativeGames' / 'LICENSE', 'MacNativeGames-LICENSE.txt')]
     else:
+        src, headers, _ = spirv_tools_dirs()
+        pairs += [(src / 'LICENSE', 'SPIRV-Tools-LICENSE.txt'), (headers / 'LICENSE', 'SPIRV-Headers-LICENSE.txt')]
         pairs += [(ROOT / 'tools' / 'xlate' / 'LICENSE', 'dkb_xlate-LICENSE.txt'),
                   (ROOT / 'tools' / 'vendor' / 'macnativegames' / 'LICENSE', 'MacNativeGames-LICENSE.txt')]
     for src, name in pairs:
@@ -513,12 +572,22 @@ GAME_DERIVED = {'.nso', '.nca', '.xci', '.nsp', '.bin'}
 GAME_DERIVED_NAMES = {'main', 'sdk', 'rtld', 'subsdk0', 'subsdk1', 'romfs.bin', 'exefs', 'romfs'}
 
 
-def check_payload(out):
-    """Audit the release folder as a shippable artifact: a required payload list and a deny list of game-derived files."""
+def required_payload(game):
+    """The files a release folder of game must have. Bananza's: also what setup makes the FSR 4 frame generation pack
+    with (installer/fsr4fi.py): the pack maker, the description of AMD's file, and spirv-as and spirv-dis."""
     required = ['AppRun', 'VERSION', 'python/bin/python3', 'llvm/bin/clang', 'bin/ninja',
                 'runtime/libdkbrt.a', 'bin/dkb_xlate', 'bin/dkb_xlate.id', 'bin/libSDL3.so.0']
-    icon = GAMES[GAME]['icon']
+    icon = GAMES[game]['icon']
     required += [f'{icon}-setup.desktop', f'{icon}-setup.png', 'runtime/' + icon + '.png']
+    if game == 'dkb':
+        required += [f'bin/{name}' for name in SPIRV_PROGRAMS]
+        required += ['tools/fsr4fi/static.py', 'licenses/SPIRV-Tools-LICENSE.txt', 'licenses/SPIRV-Headers-LICENSE.txt']
+    return required
+
+
+def check_payload(out):
+    """Audit the release folder as a shippable artifact: a required payload list and a deny list of game-derived files."""
+    required = required_payload(GAME)
     missing = [r for r in required if not (out / r).exists()]
     denied = []
     for p in out.rglob('*'):

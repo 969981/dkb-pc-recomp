@@ -522,6 +522,10 @@ int probe_cfg(void) {
           "default: preserve the game's stock output resolution");
     plat_setenv("DKB_RENHDRUM", NULL);
     CHECK(EQ(cfg_value("DKB_RENHDRUM"), "off"), "default: detailed haptics are opt-in");
+    plat_setenv("DKB_RENHDRUM_SPEAKER", NULL);
+    m = cfg_meta("RENHDRUM_SPEAKER");
+    CHECK(cfg_int("DKB_RENHDRUM_SPEAKER") == 60 && m && EQ(m->def, "60") && EQ(m->values, "0..100") && m->live == 1,
+          "default: DualSense speaker volume is 60%% live in 0..100");
     CHECK(EQ(cfg_value("DKB_VK_PRESENT"), "mailbox") && cfg_int("DKB_SPLIT_DRAWS") == 64, "default: text and integer");
     plat_setenv("DKB_MOUSE_SENS", "2.5");
     CHECK(cfg_double("DKB_MOUSE_SENS") == 2.5, "double: the environment value");

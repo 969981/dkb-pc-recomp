@@ -398,6 +398,122 @@ class RenhdrumBoxTest(unittest.TestCase):
             self.assertEqual(app.renhdrum_choice(), '')
 
 
+class Fsr4fiBoxTest(unittest.TestCase):
+    """The setup window's FSR 4 frame generation pack box (Linux): it is ticked only by "I accept" in the license
+    window, and the form's command line carries the choice. The license text comes from a stand-in for AMD's
+    repository (installer/fsr4.py license_text)."""
+
+    def setUp(self):
+        try:
+            import tkinter as tk
+            self.root = tk.Tk()
+        except Exception as e:   # no tkinter, or no display
+            self.skipTest(f'no Tk: {e}')
+        self.root.withdraw()
+        self.addCleanup(self.root.destroy)
+
+    def app(self, platform=True, license_text=None, recorded=None):
+        from unittest.mock import patch
+        from installer import gui
+        text = license_text if license_text is not None else (lambda: 'THE LICENSE TEXT')
+        for p in (patch.object(gui.bananza, 'fsr4fi_platform', return_value=platform),
+                  patch.object(gui.fsr4, 'license_text', side_effect=text),
+                  patch.object(gui.Form, 'installed_state',
+                               return_value={'fsr4fi': recorded} if recorded else None)):
+            p.start()
+            self.addCleanup(p.stop)
+        return gui.App(self.root, 'en', layouts.find(None), game='bananza')
+
+    def walk(self, widget):
+        yield widget
+        for child in widget.winfo_children():
+            yield from self.walk(child)
+
+    def license_window(self):
+        """(the license window, its buttons by text, its text widget), once the fetch has been shown."""
+        import tkinter as tk
+        wins = [w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)]
+        self.assertEqual(len(wins), 1, 'one license window')
+        win = wins[0]
+        text = next(w for w in self.walk(win) if isinstance(w, tk.Text))
+        for _ in range(100):   # the fetch runs on a thread; show() polls every 100 ms
+            self.root.update()
+            if 'Fetching the license' not in text.get('1.0', 'end'):
+                break
+            time.sleep(0.05)
+        buttons = {str(w.cget('text')): w for w in self.walk(win) if w.winfo_class() == 'TButton'}
+        return win, buttons, text
+
+    def test_ticked_only_by_accept(self):
+        app = self.app()
+        self.assertTrue(hasattr(app, 'fsr4fi_box'))
+        self.assertEqual(app.fsr4fi_choice(), '')
+        app.fsr4fi_box.invoke()               # the user ticks the box
+        self.assertFalse(app.fsr4fi_var.get())   # not ticked yet: the license comes first
+        self.assertEqual(app.fsr4fi_choice(), '')
+        win, buttons, text = self.license_window()
+        self.assertEqual(set(buttons), {'I accept', 'Decline'})
+        self.assertIn('THE LICENSE TEXT', text.get('1.0', 'end'))
+        self.assertEqual(str(buttons['I accept'].cget('state')), 'normal')
+        buttons['I accept'].invoke()
+        self.root.update()
+        self.assertFalse(win.winfo_exists())
+        self.assertTrue(app.fsr4fi_var.get() and app.fsr4fi_accepted)
+        self.assertEqual(app.fsr4fi_choice(), 'accept')
+        cmd = app.form().command('python')
+        self.assertEqual(cmd[cmd.index('--fsr4fi') + 1], 'accept')
+        app.fsr4fi_box.invoke()               # unticked again, never recorded: nothing to turn off
+        self.assertEqual(app.fsr4fi_choice(), '')
+        self.assertNotIn('--fsr4fi', app.form().command('python'))
+        app.fsr4fi_box.invoke()               # ticked again: accepted in this window already, no second prompt
+        self.assertEqual(app.fsr4fi_choice(), 'accept')
+        import tkinter as tk
+        self.assertFalse([w for w in self.root.winfo_children() if isinstance(w, tk.Toplevel)])
+
+    def test_decline_leaves_it_off(self):
+        app = self.app()
+        app.fsr4fi_box.invoke()
+        win, buttons, _ = self.license_window()
+        buttons['Decline'].invoke()
+        self.root.update()
+        self.assertFalse(win.winfo_exists())
+        self.assertFalse(app.fsr4fi_var.get() or app.fsr4fi_accepted)
+        self.assertEqual(app.fsr4fi_choice(), '')
+        self.assertNotIn('--fsr4fi', app.form().command('python'))
+
+    def test_no_accept_without_the_license(self):
+        from installer import fsr4
+
+        def fails():
+            raise fsr4.FetchError('docs/license.md', 'no route to host')
+        app = self.app(license_text=fails)
+        app.fsr4fi_box.invoke()
+        win, buttons, text = self.license_window()
+        self.assertIn('no route to host', text.get('1.0', 'end'))
+        self.assertEqual(str(buttons['I accept'].cget('state')), 'disabled')
+        buttons['I accept'].invoke()          # a disabled button does nothing
+        self.root.update()
+        self.assertFalse(app.fsr4fi_var.get() or app.fsr4fi_accepted)
+        buttons['Decline'].invoke()
+        self.assertEqual(app.fsr4fi_choice(), '')
+
+    def test_recorded_install(self):
+        from installer import fsr4
+        app = self.app(recorded=fsr4.TAG)
+        app.refresh_form()                    # the box shows what the install recorded
+        self.assertTrue(app.fsr4fi_var.get())
+        self.assertEqual(app.fsr4fi_choice(), '')       # ticked and recorded: no new prompt, the record is kept
+        app.fsr4fi_box.invoke()               # unticked: stop making the pack
+        self.assertEqual(app.fsr4fi_choice(), 'off')
+        cmd = app.form().command('python')
+        self.assertEqual(cmd[cmd.index('--fsr4fi') + 1], 'off')
+
+    def test_no_box_elsewhere(self):
+        app = self.app(platform=False)
+        self.assertFalse(hasattr(app, 'fsr4fi_box'))
+        self.assertEqual(app.fsr4fi_choice(), '')
+
+
 class LauncherWindowTest(unittest.TestCase):
     """The launcher's window (installer/gui.py App with a Launcher): closing it during an update, and its worker
     reaching a window that is gone."""

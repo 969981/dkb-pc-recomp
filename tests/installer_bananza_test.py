@@ -317,6 +317,20 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
                 self.assertTrue(tmp.is_dir())
                 self.assertFalse(any(c.isspace() for c in str(tmp.relative_to(base))))
 
+    def test_homebrew_link_dirs_for_homebrew_dotnet(self):
+        # Homebrew's dotnet@10 links NativeAOT with -lssl and -lbrotli*, and its openssl@3 is keg-only (#708)
+        base = Path(self.work.name)
+        arm, intel = base / 'opt-homebrew', base / 'usr-local'
+        self.assertEqual(b.homebrew_link_dirs(darwin=True, prefixes=(arm, intel)), [])   # no Homebrew
+        (arm / 'opt' / 'openssl@3' / 'lib').mkdir(parents=True)
+        (arm / 'opt' / 'openssl@3' / 'lib' / 'libssl.dylib').touch()
+        (arm / 'lib').mkdir()
+        (arm / 'lib' / 'libbrotlienc.dylib').touch()
+        (intel / 'lib').mkdir(parents=True)   # a /usr/local without Brotli adds nothing
+        self.assertEqual(b.homebrew_link_dirs(darwin=True, prefixes=(arm, intel)),
+                         [arm / 'opt' / 'openssl@3' / 'lib', arm / 'lib'])
+        self.assertEqual(b.homebrew_link_dirs(darwin=False, prefixes=(arm, intel)), [])   # Linux and Windows
+
     def test_appimage_work_folder_lives_in_the_install_folder(self):
         with self.appimage_install():
             code, events = self.run_install()
@@ -793,7 +807,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(code, 0, events)
         state = b.statefile.load(self.dest, b.STATE)
         self.assertEqual(state['game'], 'dkb100')
-        self.assertEqual(set(state['steps']), {'dkb_data','dkb_translator','lift','compile','dkb_shaders','dkb_wide','dkb_prompts','dkb_fsr4','dkb_dlss','dkb_renhdrum','dkb_verify'})
+        self.assertEqual(set(state['steps']), {'dkb_data','dkb_translator','lift','compile','dkb_shaders','dkb_wide','dkb_prompts','dkb_fsr4','dkb_fsr4fi','dkb_dlss','dkb_renhdrum','dkb_verify'})
         self.assertEqual((self.dest/'exefs/main').read_bytes(), (self.exefs/'main').read_bytes())
         self.assertTrue((self.dest/('dkb'+b.EXE)).is_file())
         self.assertFalse((self.dest/'build.ninja').exists())
@@ -803,7 +817,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(code, 0, events)
         self.assertEqual(self.calls, [])
         self.assertEqual({e['step'] for e in events if e['type']=='step' and e['state']=='skipped'},
-                         {'dkb_data','dkb_translator','lift','compile','dkb_shaders','dkb_wide','dkb_prompts','dkb_fsr4','dkb_dlss','dkb_renhdrum','dkb_verify'})
+                         {'dkb_data','dkb_translator','lift','compile','dkb_shaders','dkb_wide','dkb_prompts','dkb_fsr4','dkb_fsr4fi','dkb_dlss','dkb_renhdrum','dkb_verify'})
 
     def test_update_reuses_installed_romfs_without_rescanning_sources(self):
         self.assertEqual(self.run_install()[0], 0)

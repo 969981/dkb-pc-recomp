@@ -126,10 +126,26 @@ area = "installer"
 cmd = ["{python}", "tests/installer_update_test.py"]
 
 [[test]]
+name = "release-fsr4fi"
+tier = 0
+area = "installer"
+cmd = ["{python}", "tests/release_fsr4fi_test.py"]
+platform = "linux"   # setup makes the FSR 4 frame generation pack on Linux only (installer/fsr4fi.py)
+paths = ["tools/fsr4fi/*", "tools/linux/Dockerfile"]
+
+[[test]]
 name = "installer-fsr4"
 tier = 0
 area = "installer"
 cmd = ["{python}", "tests/installer_fsr4_test.py"]
+
+[[test]]
+name = "installer-fsr4fi"
+tier = 0
+area = "installer"
+cmd = ["{python}", "tests/installer_fsr4fi_test.py"]
+platform = "linux"   # setup makes the FSR 4 frame generation pack on Linux only (installer/fsr4fi.py)
+paths = ["tools/fsr4fi/*", "tests/fsr4fi_describe_test.py"]
 
 [[test]]
 name = "installer-dlss"
@@ -715,8 +731,8 @@ name = "fsr4fi-plan"
 tier = 1
 area = "gfx"
 cmd = ["{python}", "tests/fsr4fi_plan_test.py", "--cc", "{cc}"]
-paths = ["runtime/fsr4fi_plan.h", "tests/fsr4fi_plan_test.c", "tests/fsr4fi_plan_test.py", "tests/fsr4fi_pack_test.py",
-         "tools/fsr4fi/mkpack.py"]
+paths = ["runtime/fsr4fi_plan.h", "runtime/vk_fsr4fi.c", "tests/fsr4fi_plan_test.c", "tests/fsr4fi_plan_test.py",
+         "tests/fsr4fi_pack_test.py", "tests/fsr4fi_describe_test.py", "tools/fsr4fi/*"]
 
 [[test]]
 name = "fsr3fi-bindings"
@@ -729,14 +745,30 @@ name = "fsr4fi-pack"
 tier = 0
 area = "shaders"
 cmd = ["{python}", "tests/fsr4fi_pack_test.py"]
-paths = ["tools/fsr4fi/", "tests/fsr4fi_pack_test.py", "tests/fsr4fi_rewrite_test.py"]
+paths = ["tools/fsr4fi/*", "tests/fsr4fi_pack_test.py", "tests/fsr4fi_rewrite_test.py"]
 
 [[test]]
 name = "fsr4fi-rewrite"
 tier = 0
 area = "shaders"
 cmd = ["{python}", "tests/fsr4fi_rewrite_test.py"]
-paths = ["tools/fsr4fi/", "tests/fsr4fi_rewrite_test.py"]
+paths = ["tools/fsr4fi/*", "tests/fsr4fi_rewrite_test.py"]
+
+[[test]]
+name = "fsr4fi-describe"
+tier = 0
+area = "shaders"
+cmd = ["{python}", "tests/fsr4fi_describe_test.py"]
+paths = ["tools/fsr4fi/*", "tests/fsr4fi_describe_test.py", "tests/fsr4fi_pack_test.py", "tests/fsr4fi_rewrite_test.py"]
+
+[[test]]
+name = "fsr4fi-static"
+tier = 0
+area = "shaders"
+cmd = ["{python}", "tests/fsr4fi_static_test.py"]
+platform = "linux"   # setup makes the FSR 4 frame generation pack on Linux only (installer/fsr4fi.py)
+paths = ["tools/fsr4fi/*", "tests/fsr4fi_static_test.py", "tests/fsr4fi_describe_test.py", "tests/fsr4fi_pack_test.py",
+         "tests/fsr4fi_rewrite_test.py"]
 
 [[test]]
 name = "ngx-vtable"

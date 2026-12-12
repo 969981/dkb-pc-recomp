@@ -5,7 +5,7 @@ FROM ubuntu:24.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates curl wget git make pkg-config file \
-        clang lld ninja-build \
+        clang lld ninja-build cmake \
         libvulkan1 libvulkan-dev mesa-vulkan-drivers \
         xvfb zsync \
         libfontconfig1 libxft2 libxrender1 libx11-6 libxext6 libxss1 libxt6 libsm6 libice6 \

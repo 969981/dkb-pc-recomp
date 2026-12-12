@@ -128,7 +128,9 @@ GAME = 'totk'
 GAMES = {'totk': dict(lifted=('v121', 'v143'), name='TotK-Setup'), 'dkb': dict(lifted=('dkb100',), name='DKB-Setup')}
 DKB_TOOLS_FILES = ['build_xlate.py', 'dkb_pack_romfs.py', 'dkb_shader_census.py', 'dkb_wide_layout.py',
                    'extract_nup.py', 'extract_nx.py', 'dkb_ps_prompts.py']   # extract_nup, extract_nx: .nup and .nx input
-DKB_TOOLS_DIRS = ['vendor/ryujinx', 'xlate']   # translator identity hashes these
+# vendor/ryujinx, xlate: the translator identity hashes these. fsr4fi: the FSR 4 frame generation pack maker and the
+# description of AMD's file, which installer/fsr4fi.py loads from the release's tools/ (static.py and what it imports).
+DKB_TOOLS_DIRS = ['vendor/ryujinx', 'xlate', 'fsr4fi']
 
 PROBES = ['--probe-kernel', '--probe-vkexec', '--probe-nvn-tex', '--probe-shader']
 
@@ -479,10 +481,10 @@ def runtime_lib(out, llvm):
         shutil.copy2(ROOT / 'runtime' / name, rt / name)
 
 
-def build_sources(out, *, setup_program=None):
-    copy_tree(ROOT / 'recomp', out / 'recomp', lambda r: not r.endswith(('.py', '.txt')) or '__pycache__' in r)
+def copy_tools(out):
+    """The tools/ files and folders of the release folder out, for GAME (tests/release_fsr4fi_test.py)."""
     for f in TOOLS_FILES:
-        (out / 'tools').mkdir(exist_ok=True)
+        (out / 'tools').mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / 'tools' / f, out / 'tools' / f)
     for f in (DKB_TOOLS_FILES if GAME == 'dkb' else []):
         shutil.copy2(ROOT / 'tools' / f, out / 'tools' / f)
@@ -490,6 +492,11 @@ def build_sources(out, *, setup_program=None):
         # The translator identity (build_xlate.py identity) hashes every file under vendor/ryujinx, README.md included.
         copy_tree(ROOT / 'tools' / d, out / 'tools' / d,
                   lambda r, d=d: '__pycache__' in r or (r.endswith('.md') and d != 'vendor/ryujinx'))
+
+
+def build_sources(out, *, setup_program=None):
+    copy_tree(ROOT / 'recomp', out / 'recomp', lambda r: not r.endswith(('.py', '.txt')) or '__pycache__' in r)
+    copy_tools(out)
     (out / 'data').mkdir(exist_ok=True)
     if GAME == 'totk':   # the TotK installer reads the shared shader list; the Bananza one does not
         text = shader_list.history(MAIN_ROOT / 'refs' / 'MacNativeGames', MNG_COMMIT)

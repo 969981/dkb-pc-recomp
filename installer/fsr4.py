@@ -30,6 +30,12 @@ FILES = (
     ('Kits/FidelityFX/signedbin/amd_fidelityfx_upscaler_vk.dll', 'amd_fidelityfx_upscaler_vk.dll', 36135696,
      '4a7e895af6e0b615d40a84d59eb8c2b1054ad91cdd0c739567940270d51bdab7'),
 )
+# AMD's frame generation library of the same release, for frame_gen_by = fsr4 on Linux (installer/fsr4fi.py). The
+# release's license lists it among the MIT files with the two above. Setup fetches it into its work folder, never
+# beside the game: nothing loads it. tools/fsr4fi/static.py cuts the pack's shaders and weights out of it by the
+# description of exactly this file (tools/fsr4fi/desc/fg-<first 12 hex digits of the SHA-256>.json).
+FG_FILE = ('Kits/FidelityFX/signedbin/amd_fidelityfx_framegeneration_vk.dll', 'amd_fidelityfx_framegeneration_vk.dll',
+           36806928, 'd002dabff8c5e71eaa715fc99438cd4dc81230262a7897b16bc402efec3498b4')
 CHUNK = 1 << 20
 TIMEOUT = 60
 # What a download can raise besides our own refusal: a connection or HTTP error (URLError, a subclass of OSError), a
@@ -109,13 +115,28 @@ def installed(folder):
 def fetch(folder, progress=None, repo=REPO):
     """Fetches the license and the libraries of TAG into folder, each checked before it takes its name. A file
     already there with the pinned hash is kept. progress(done_bytes) reports the bytes fetched so far."""
+    _fetch_into(folder, (LICENSE, *FILES), progress, repo)
+
+
+def fg_total_bytes():
+    return LICENSE[2] + FG_FILE[2]
+
+
+def fetch_fg(folder, progress=None, repo=None):
+    """Fetches the license and the frame generation library of TAG (FG_FILE) into folder, as fetch() does, and returns
+    the library's path. repo: REPO when None."""
+    _fetch_into(folder, (LICENSE, FG_FILE), progress, repo or REPO)
+    return Path(folder) / FG_FILE[1]
+
+
+def _fetch_into(folder, entries, progress, repo):
     folder = Path(folder)
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as e:
         raise FetchError(str(folder), str(e)) from e
     done = 0
-    for path, name, size, sha in (LICENSE, *FILES):
+    for path, name, size, sha in entries:
         out = folder / name
         try:
             keep = out.stat().st_size == size and _sha256(out) == sha

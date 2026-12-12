@@ -587,6 +587,14 @@ static int rh_slot_claimed[RH_MAX_PADS];
 static int rh_slot_stand_in[RH_MAX_PADS];
 static volatile LONG rh_enabled = 1;
 static volatile LONG rh_enabled_host_set = 0;
+static volatile LONG rh_ds_speaker_percent = RENHDRUM_HD_HAPTICS_SPEAKER_PERCENT;
+
+static int rh_ds_speaker_level(void) {
+    LONG v = InterlockedCompareExchange(&rh_ds_speaker_percent, 0, 0);
+    if (v < 0) return 0;
+    if (v > 100) return 100;
+    return (int)v;
+}
 
 static void rh_pads_clear_claimed(void) {
     AcquireSRWLockExclusive(&rh_pads_lock);
@@ -1044,6 +1052,7 @@ static void rh_ds_sync_hd_haptics_slot(int slot_idx) {
     joy = slot->joy;
     int want = rh_has_hd_haptics_api() && u.enable_hd_rumble &&
                u.dualsense_haptics && u.dualsense_hd_haptics;
+    int speaker_pct = want ? rh_ds_speaker_level() : 0;
     int bt36 = want && slot->is_bt && rh.ds_build_bt36_report != NULL;
     slot->bt_report36 = bt36;
 
@@ -1086,31 +1095,36 @@ static void rh_ds_sync_hd_haptics_slot(int slot_idx) {
     }
 
     if (!slot->is_bt) {
-        if (want && (slot->audio_stream || slot->dev2) && !slot->speaker_on) {
+        if (speaker_pct > 0 && (slot->audio_stream || slot->dev2)) {
             AcquireSRWLockExclusive(&slot->dsp_lock);
             if (slot->dsp && rh.ds_set_speaker) {
-                rh.ds_set_speaker(slot->dsp, RENHDRUM_HD_HAPTICS_SPEAKER_PERCENT);
+                rh.ds_set_speaker(slot->dsp, speaker_pct);
             }
             ReleaseSRWLockExclusive(&slot->dsp_lock);
-            slot->speaker_on = 1;
-            open_speaker = 1;
-            if (!slot->speaker_logged) {
-                slot->speaker_logged = 1;
-                log_speaker = 1;
+            if (!slot->speaker_on) {
+                slot->speaker_on = 1;
+                open_speaker = 1;
+                if (!slot->speaker_logged) {
+                    slot->speaker_logged = 1;
+                    log_speaker = 1;
+                }
             }
-        } else if (!want && slot->speaker_on) {
+        } else {
             AcquireSRWLockExclusive(&slot->dsp_lock);
             if (slot->dsp && rh.ds_set_speaker) {
                 rh.ds_set_speaker(slot->dsp, 0);
             }
             ReleaseSRWLockExclusive(&slot->dsp_lock);
-            slot->speaker_on = 0;
-            close_speaker = 1;
+            if (slot->speaker_on) {
+                slot->speaker_on = 0;
+                slot->speaker_logged = 0;
+                close_speaker = 1;
+            }
         }
     } else {
         AcquireSRWLockExclusive(&slot->dsp_lock);
         if (slot->dsp && rh.ds_set_speaker) {
-            rh.ds_set_speaker(slot->dsp, bt36 ? RENHDRUM_HD_HAPTICS_SPEAKER_PERCENT : 0);
+            rh.ds_set_speaker(slot->dsp, bt36 ? speaker_pct : 0);
         }
         if (!want) {
             memset(slot->bt_effect_set, 0, sizeof(slot->bt_effect_set));
@@ -1140,7 +1154,7 @@ static void rh_ds_sync_hd_haptics_slot(int slot_idx) {
             sdl.send_effect(joy, blk, RENHDRUM_DS5_EFFECTS_SIZE);
         }
         if (log_speaker) {
-            hos_log("renhdrum: dualsense speaker on (%d%%)", RENHDRUM_HD_HAPTICS_SPEAKER_PERCENT);
+            hos_log("renhdrum: dualsense speaker on (%d%%)", speaker_pct);
         }
     }
     if (log_trigger) {
@@ -1151,6 +1165,7 @@ static void rh_ds_sync_hd_haptics_slot(int slot_idx) {
         if (rh.hd_speaker_block(0, blk) == RENHDRUM_OK) {
             sdl.send_effect(joy, blk, RENHDRUM_DS5_EFFECTS_SIZE);
         }
+        hos_log("renhdrum: dualsense speaker off");
     }
 }
 
@@ -2437,8 +2452,9 @@ static void rh_apply_settings_live(void) {
                 rh_ds_sync_game_audio_dsp(new_dsp);
                 AcquireSRWLockExclusive(&slot->lock);
                 if (slot->active && slot->dsp) {
-                    if (rh.ds_set_speaker && (slot->speaker_on || (slot->is_bt && slot->bt_report36))) {
-                        rh.ds_set_speaker(new_dsp, RENHDRUM_HD_HAPTICS_SPEAKER_PERCENT);
+                    if (rh.ds_set_speaker) {
+                        int spk = (slot->speaker_on || (slot->is_bt && slot->bt_report36)) ? rh_ds_speaker_level() : 0;
+                        rh.ds_set_speaker(new_dsp, spk);
                     }
                     AcquireSRWLockExclusive(&slot->dsp_lock);
                     old_dsp = slot->dsp;
@@ -3295,6 +3311,18 @@ void rh_set_enabled(int on) {
     }
     ReleaseSRWLockShared(&rh_pads_lock);
     for (int i = 0; i < n; i++) rh_attach(pads[i]);
+}
+
+void rh_set_speaker_volume(int percent) {
+    if (percent < 0) percent = 0;
+    if (percent > 100) percent = 100;
+    LONG next = (LONG)percent;
+    LONG prev = InterlockedExchange(&rh_ds_speaker_percent, next);
+    if (prev == next) return;
+    if (InterlockedCompareExchange(&rh_load_tried_fast, 0, 0) == 0) return;
+    for (int i = 0; i < RH_MAX_PADS; i++) {
+        rh_ds_sync_hd_haptics_slot(i);
+    }
 }
 
 const char *rh_status_line(void) {

@@ -29,7 +29,7 @@ UI_LANGUAGES = ('en', 'ru', 'zh')
 NUP_SEP = '|'   # between the files of the .nup field: not a character a Windows file name can hold
 STEP_ORDER = ('check', 'extract', 'lift', 'compile', 'prepare', 'cleanup')
 DKB_STEP_ORDER = ('check', 'dkb_data', 'dkb_translator', 'lift', 'compile', 'dkb_shaders', 'dkb_wide', 'dkb_prompts',
-                  'dkb_fsr4', 'dkb_dlss', 'dkb_renhdrum', 'dkb_verify', 'cleanup')
+                  'dkb_fsr4', 'dkb_fsr4fi', 'dkb_dlss', 'dkb_renhdrum', 'dkb_verify', 'cleanup')
 # message parameter -> catalog id prefix of the names that replace its raw values
 PARAM_NAMES = {'lang': 'lang.', 'known': 'lang.', 'step': 'step.', 'input': 'param.input.'}
 LANG_RU = 0x19   # primary language id of Russian in a Windows LANGID
@@ -140,6 +140,7 @@ class Form:
     renhdrum: str = ''   # Bananza: 'off' when the RenHDrum box is cleared, '' otherwise (on is the default)
     wide_layouts: bool = True   # Bananza: build the optional UltraWide and 16:10 RomFS overlays
     fsr4: str = ''   # Bananza: 'accept' (the user accepted AMD's license in the window), 'off', or '' to keep the record
+    fsr4fi: str = ''   # Bananza, Linux: the same for the FSR 4 frame generation pack
 
     def installed_state(self):
         """The recorded state of the install folder (totk-install.json), or None. Never raises."""
@@ -221,6 +222,8 @@ class Form:
             cmd.append('--romfs-in-place')
         if self.game == 'bananza' and self.fsr4:
             cmd += ['--fsr4', self.fsr4]
+        if self.game == 'bananza' and self.fsr4fi:
+            cmd += ['--fsr4fi', self.fsr4fi]
         if self.game == 'bananza' and self.dlss:
             cmd += ['--dlss', self.dlss]
         if self.game == 'bananza' and self.renhdrum:
