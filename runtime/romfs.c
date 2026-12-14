@@ -676,25 +676,32 @@ static void heapdef_overlay(void) {
 }
 
 // Bananza's decoration draw distance (draw_distance.c): draw_distance = 25..400 percent, 100 the game's own.
-static int draw_percent;
+// decoration_margin = 0 (the game's 50, or lowered with draw_distance below 100) or 10..200 percent past the view's edges.
+static int draw_percent, draw_margin;
 static int draw_models(const void *in, size_t n, void **out, size_t *out_n) {
-    return dd_build(in, n, draw_percent, 0, out, out_n) > 0;
+    return dd_build(in, n, draw_percent, 0, 0, out, out_n) > 0;
 }
 static int draw_system(const void *in, size_t n, void **out, size_t *out_n) {
-    return dd_build(in, n, draw_percent, 1, out, out_n) > 0;
+    return dd_build(in, n, draw_percent, 1, draw_margin, out, out_n) > 0;
 }
 
 static void draw_overlay(void) {
     if (rt_game_version) return;
     draw_percent = cfg_int("DKB_DRAW_DISTANCE");
-    if (!draw_percent || draw_percent == 100) return;
+    draw_margin = cfg_int("DKB_DECORATION_MARGIN");
+    if (draw_margin && (draw_margin < 10 || draw_margin > 200)) {
+        rt_log("RomFS: decoration_margin = %d is outside 10..200; the game's own margin stays", draw_margin);
+        draw_margin = 0;
+    }
+    if (!draw_percent) draw_percent = 100;
     if (draw_percent < 25 || draw_percent > 400) {
         rt_log("RomFS: draw_distance = %d is outside 25..400; the game's own distance stays", draw_percent);
-        return;
+        draw_percent = 100;
     }
     const char *keeps = "the game's own decoration distance stays";
-    if (derived_overlay("ClusteredRendering/ModelSettings.alsarc.zs", "draw", "decoration distance", keeps, draw_models) &&
-        draw_percent < 100)
+    int models = draw_percent == 100 ||
+                 derived_overlay("ClusteredRendering/ModelSettings.alsarc.zs", "draw", "decoration distance", keeps, draw_models);
+    if (models && (draw_margin || draw_percent < 100))
         derived_overlay("ClusteredRendering/SystemSettings.alsarc.zs", "draw", "decoration margin", keeps, draw_system);
 }
 
@@ -828,6 +835,10 @@ static void keys_prompts_init(void) {
     input_map_face_spec_cfg(input_pad_layout_pick(layout, 0), spec);
     const char *style = cfg_value("DKB_PAD_PROMPTS");
     if (!strcasecmp(style, "keyboard")) {   // the key each button has, from tools/dkb_ps_prompts.py --keyboard
+        if (romfs_keyboard_prompts_state() == 2) {
+            rt_log("RomFS overlay: keyboard prompts were made for other bindings. Run setup again to rebuild them");
+            return;
+        }
         if (snprintf(dir, sizeof dir, "%s/romfs-patches-keyboard", index_dir) < (int)sizeof dir &&
             snprintf(manifest, sizeof manifest, "%s/manifest.tsv", dir) < (int)sizeof manifest &&
             plat_file_exists(manifest)) {
