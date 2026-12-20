@@ -723,7 +723,6 @@ int romfs_xbox_prompts_active(void) { return xbox_prompts_active; }
 // next to the other overlays (the wide layouts replace Layout archives); when a mod already replaces one of their
 // Font archives, the prompts are skipped and the mod's file stays (ps_prompts_init).
 static int ps_prompts_active;
-int romfs_ps_prompts_active(void) { return ps_prompts_active; }
 static int prompt_layout = -1;
 int romfs_prompt_layout(void) { return prompt_layout; }
 static const char *prompt_style;
@@ -1194,6 +1193,31 @@ uint32_t romfs_open(uint64_t *out, const char *path, int mode) {
     plat_mutex_unlock(&lock);
     free(mem);
     rt_fatal("RomFS file handle table full (%d)", NH);
+}
+
+// A whole file by its path below the RomFS root (StageData/...), read through the game's mount with its overlays; NULL
+// before the game mounted the RomFS or when the file is missing. The caller frees it.
+int romfs_mounted(void) {
+    plat_mutex_lock_shared(&lock);
+    int mounted = *mount_name != 0;
+    plat_mutex_unlock_shared(&lock);
+    return mounted;
+}
+
+void *romfs_load(const char *rel, uint64_t *n) {
+    char path[600];
+    uint64_t h, got = 0;
+    int64_t size = 0;
+    plat_mutex_lock_shared(&lock);
+    int mounted = *mount_name != 0;
+    if (mounted) snprintf(path, sizeof path, "%s:/%s", mount_name, rel);
+    plat_mutex_unlock_shared(&lock);
+    if (!mounted || romfs_open(&h, path, FS_OPEN_READ)) return NULL;
+    void *b = romfs_size(&size, h) || size <= 0 ? NULL : malloc((size_t)size);
+    if (b && (romfs_read(&got, h, 0, b, (uint64_t)size) || got != (uint64_t)size)) free(b), b = NULL;
+    romfs_close(h);
+    if (b) *n = (uint64_t)size;
+    return b;
 }
 
 // The handle's index row (an added file's is empty: its bytes are all in its overlay), and where its bytes come from:
