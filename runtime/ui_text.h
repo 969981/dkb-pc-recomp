@@ -91,6 +91,7 @@ typedef enum {
     UI_MENU_REALTIME, UI_MENU_REALTIME_DESC, UI_MENU_DKB_REALTIME, UI_MENU_DKB_REALTIME_DESC,
     UI_MENU_CLOTH_REALTIME, UI_MENU_CLOTH_REALTIME_DESC, UI_MENU_ANTILAG, UI_MENU_ANTILAG_DESC,
     UI_MENU_REFLEX, UI_MENU_REFLEX_DESC, UI_MENU_REFLEX_ON, UI_MENU_REFLEX_BOOST,
+    UI_MENU_REFLEX2, UI_MENU_REFLEX2_DESC,
     UI_MENU_HIGHFPS_FIX, UI_MENU_HIGHFPS_FIX_DESC,
     UI_MENU_GAME_LANG, UI_MENU_GAME_LANG_DESC, UI_MENU_GAME_LANG_AUTO,
     UI_MENU_OPERATION_MODE, UI_MENU_OPERATION_MODE_DESC, UI_MENU_MODE_DOCKED, UI_MENU_MODE_HANDHELD,
@@ -305,3 +306,4 @@ const char *ui_text_lang(const char *switch_code);
 // Portuguese, else English. Follows a live change of
 // the setting.
 const char *menu_text(UiTextId id);
+const char *menu_lang(void);   // the language menu_text uses now: a row code of ui_text.c ("en", "ja", "pt-BR"...)
