@@ -65,7 +65,7 @@ static const char *const known[] = {
     "RENDER_SCALE", "RENHDRUM", "RENHDRUM_SPEAKER", "SCENE_RES", "SCHED_HANDOFF", "REPLAY_ASYNC", "REPLAY_HELPERS", "REPLAY_PAR", "REPLAY_THREADS", "CALL_REF", "RESET_BATCH", "RESET_CPU_LIST", "RESET_FAST",
     "REPLAY_CHECK", "RESOLVE_CHECK", "ROMFS", "ROMFS_DIR", "ROMFS_INDEX", "ROMFS_MMAP", "ROMFS_MODS", "ROMFS_NUP", "ROMFS_PATCHES",
     "ROMFS_PROOF_DIR", "ROMFS_VERIFY", "RUMBLE", "RUMBLE_CURVE", "RUMBLE_HD", "RUMBLE_STRENGTH", "RUMBLE_TRIGGERS", "SHADER_CACHE",
-    "SHADER_LOAD_QUEUE", "SHADER_MEMO", "SHADOW", "SHADOW_CMP", "SHADOW_CHECK", "SHADOW_FAR", "SHADOW_HIGH", "SHADOW_RATE", "SHADOW_RESYNC", "SHADOW_SNAP", "SHARED_FONTS", "SHARPNESS", "SHOTS", "SHOT_ASYNC", "SHOTS_DIR", "SHOTS_FULL", "SKIP_CS", "SKIP_FS", "SKIP_VS", "SMAA", "SMAA_BYPASS", "SPARSE_MIRROR_COPY", "SPEED_PROBE", "SPIRV_INLINE", "STALL_DUMP", "SPIN", "SPIN_HANDOFF_US", "SPLASH", "SPLASH_SHOTS", "SPLASH_TEST", "SPLASH_WATCH", "SPLIT_DRAWS", "SPLIT_US", "STAGED_BLK_CHECK", "STAGED_FETCH_TEST", "STAGED_INJECT", "STAGED_READ_PROBE", "STAGED_WB", "STAMP_BATCH", "STICK_DEADZONE", "TRIGGER_THRESHOLD", "SVC_SLOW", "SWITCH2", "SWKBD_ANSWER",
+    "SHADER_LOAD_QUEUE", "SHADER_MEMO", "SHADOW", "SHADOW_CMP", "SHADOW_CHECK", "SHADOW_FAR", "SHADOW_HIGH", "SHADOW_RATE", "SHADOW_RESYNC", "SHADOW_SNAP", "SHARED_FONTS", "SHARPNESS", "SHOTS", "SHOT_ASYNC", "SHOTS_DIR", "SHOTS_FULL", "SKIP_CS", "SKIP_FS", "SKIP_VS", "SMAA", "SMAA_BYPASS", "SPARSE_MIRROR_COPY", "SPEED_PROBE", "SPIRV_INLINE", "STALL_DUMP", "SPIN", "SPIN_HANDOFF_US", "SPLASH", "SPLASH_SHOTS", "SPLASH_TEST", "SPLASH_WATCH", "SPLIT_DRAWS", "SPLIT_US", "STAGED_BLK_CHECK", "STAGED_FETCH_TEST", "STAGED_INJECT", "STAGED_READ_PROBE", "STAGED_WB", "STAMP_BATCH", "STICK_DEADZONE", "STICK_DEADZONE_LEFT", "STICK_DEADZONE_RIGHT", "TRIGGER_THRESHOLD", "SVC_SLOW", "SWITCH2", "SWKBD_ANSWER",
     "SWKBD_TEST", "TEST_PAD", "TEST_PREPARE_SHADERS", "TEX_ALIAS", "TEX_CHECK_SHARE", "TEX_FRAME_EPOCH", "TEX_HASH", "TEX_MEMO", "TEX_REPEAT", "TEX_UMA_HOST", "CS_BARRIER", "TEX_VRAM_PRESSURE", "TIMER_1MS", "TOOLS_VERSION", "TOUCH_MAP", "REC_BATCH", "TRACE", "UBO_SNAPSHOT", "UPSCALER", "USNAP_DROP_LOCAL", "USNAP_FAST", "USNAP_LIST", "USNAP_LIST_CHECK", "USNAP_OPT", "VK_DYN_A2C", "VK_DYN_VERTEX", "VK_NO_FLOAT64",
     "VK_PRESENT", "VK_RECORDER", "VK_SSBO_ALIGN", "VK_SUBGROUP", "VK_SUBGROUP_PIN", "VK_VALIDATION", "VOLUME", "VULKAN_DRIVER", "VRAM_HEADROOM", "VRAM_LIMIT", "VS_OUTS",
     "ULTRAWIDE", "HUD_MINIMAL", "HUD_COUNTERS", "HUD_OBJECTIVE", "HUD_HEARTS", "HUD_PANES", "HUD_POSITION", "FENCE_EARLY", "WB_AHEAD", "WB_ASYNC", "WB_EARLY", "WB_EXACT", "WB_FENCE_LIMIT", "WB_LAZY", "WB_SAME", "WARM_THREADS", "WB_UNLOCKED", "WINDOW_FILTER", "WINDOW_MODE", "WINDOW_SIZE", "WW_SLOW_MS", "WW_FAST", "XLATE", "XLATE_ID", "XLATE_PROCS", "ZSTD_CHECK", "ZSTD_NATIVE",
@@ -89,7 +89,7 @@ static const struct { const char *key, *section; } sections[] = {
     {"VOLUME", "audio"}, {"MUSIC_VOLUME", "audio"}, {"AUDIO_CHANNELS", "audio"}, {"AUDIO_PERIOD", "audio"},
     {"MOTION", "input"}, {"GYRO_CALIBRATION", "input"}, {"GYRO_AUTO_BIAS", "input"}, {"GYRO_BIAS_X", "input"},
     {"GYRO_BIAS_Y", "input"}, {"GYRO_BIAS_Z", "input"}, {"GYRO_BIAS_PAD", "input"}, {"RUMBLE_STRENGTH", "input"}, {"RUMBLE_CURVE", "input"}, {"RUMBLE_TRIGGERS", "input"}, {"RUMBLE_HD", "input"}, {"RENHDRUM", "input"}, {"RENHDRUM_SPEAKER", "input"}, {"SWITCH2", "input"}, {"COOP", "input"}, {"COOP_PAD_DEVICE", "input"},
-    {"PAD_BACKGROUND", "input"}, {"PAD_DEVICE", "input"}, {"PAD2_DEVICE", "input"}, {"PAD_FULLSCREEN_HOLD", "input"}, {"PAD_SHORTCUTS", "input"}, {"PAD_LAYOUT", "input"}, {"PAD_LIBUSB", "input"}, {"PAD_PROMPTS", "input"}, {"STICK_DEADZONE", "input"}, {"TRIGGER_THRESHOLD", "input"}, {"MOUSE_CAMERA", "input"}, {"MOUSE_SENS", "input"}, {"INPUT_RECORD", "input"},
+    {"PAD_BACKGROUND", "input"}, {"PAD_DEVICE", "input"}, {"PAD2_DEVICE", "input"}, {"PAD_FULLSCREEN_HOLD", "input"}, {"PAD_SHORTCUTS", "input"}, {"PAD_LAYOUT", "input"}, {"PAD_LIBUSB", "input"}, {"PAD_PROMPTS", "input"}, {"STICK_DEADZONE", "input"}, {"STICK_DEADZONE_LEFT", "input"}, {"STICK_DEADZONE_RIGHT", "input"}, {"TRIGGER_THRESHOLD", "input"}, {"MOUSE_CAMERA", "input"}, {"MOUSE_SENS", "input"}, {"INPUT_RECORD", "input"},
     {"BIND_A", "input"}, {"BIND_B", "input"}, {"BIND_X", "input"}, {"BIND_Y", "input"}, {"BIND_LCLICK", "input"},
     {"BIND_RCLICK", "input"}, {"BIND_L", "input"}, {"BIND_R", "input"}, {"BIND_ZL", "input"}, {"BIND_ZR", "input"},
     {"BIND_PLUS", "input"}, {"BIND_MINUS", "input"}, {"BIND_LEFT", "input"}, {"BIND_UP", "input"},
@@ -197,7 +197,7 @@ static const CfgMeta metas[] = {
     {"HDR_SHOULDER", "1", "0|1", RESTART},
     {"DEVICE_PROFILE", "auto", "auto|desktop|deck|ally|legiongo|claw", RESTART},
     // Game
-    {"FPS_LIMIT", "60", "30|40|45|60|90|120|144|display|match|unlimited", LIVE}, {"FPS60", "1", "0|1", LIVE},
+    {"FPS_LIMIT", "60", "30|40|45|60|90|120|144|240|display|match|unlimited", LIVE}, {"FPS60", "1", "0|1", LIVE},
     {"REALTIME", "1", "0|1", RESTART}, {"CLOTH_REALTIME", "1", "0|1", RESTART},
     {"ANTILAG", "0", "0|1", LIVE},   // vk_antilag.c: AMD Anti-Lag 2, where the device has VK_AMD_anti_lag
     {"REFLEX", "0", "0|1|2", LIVE},   // vk_reflex.c: NVIDIA Reflex (off|on|on + boost), where the device has VK_NV_low_latency2
@@ -229,7 +229,7 @@ static const CfgMeta metas[] = {
     // input.c pad_in_background: 0 drops the gamepads while another window is in front, as the keyboard always is
     {"PAD_BACKGROUND", "1", "0|1", LIVE},
     {"PAD_DEVICE", "auto", NULL, LIVE}, {"PAD2_DEVICE", "auto", NULL, LIVE}, {"PAD_FULLSCREEN_HOLD", "0", "0|1", LIVE}, {"PAD_SHORTCUTS", "1", "0|1", LIVE}, {"PAD_PROMPTS", "auto", "auto|switch|nintendo|xbox|playstation|keyboard", RESTART},
-    {"STICK_DEADZONE", "8", "0..50", LIVE}, {"TRIGGER_THRESHOLD", "50", "5..95", LIVE}, {"MOUSE_CAMERA", "0", "0|1", LIVE}, {"MOUSE_SENS", "1", "0..10", LIVE},
+    {"STICK_DEADZONE", "8", "0..50", LIVE}, {"STICK_DEADZONE_LEFT", "8", "0..50", LIVE}, {"STICK_DEADZONE_RIGHT", "8", "0..50", LIVE}, {"TRIGGER_THRESHOLD", "50", "5..95", LIVE}, {"MOUSE_CAMERA", "0", "0|1", LIVE}, {"MOUSE_SENS", "1", "0..10", LIVE},
     {"MENU_LANG", "", "en|ja|fr|de|it|es|nl|ru|zh-Hans|zh-Hant|ko|pt-BR|pl|th", LIVE}, {"MENU_THEME", "dk", "dk|classic", LIVE},
     {"MENU_SCALE", "100", "50..200", LIVE},   // ui/menu.cpp menu_scale: percent on top of the window-height size
     {"MENU_HINT", "1", "0|1", LIVE},   // ui/menu.cpp menu_overlay_frame: the start-up hint about the settings menu
@@ -712,6 +712,10 @@ const CfgMeta *cfg_meta(const char *key) {
 const char *cfg_value(const char *name) {
     const char *e = cfg_get(name);
     if (e && *e) return e;
+    // Independent stick settings inherit the legacy shared value until explicitly set.
+    if (!strcmp(name, "DKB_STICK_DEADZONE_LEFT") || !strcmp(name, "DKB_STICK_DEADZONE_RIGHT") ||
+        !strcmp(name, "STICK_DEADZONE_LEFT") || !strcmp(name, "STICK_DEADZONE_RIGHT"))
+        return cfg_value("DKB_STICK_DEADZONE");
     const CfgMeta *m = cfg_meta(name);
     if (!m) rt_fatal("cfg: %s has no row in the settings table", name);
     return m->def;

@@ -283,9 +283,10 @@ static unsigned limit_seen;
 static int limit_read;
 static int limit_hz = -1;   // 0: display; LIMIT_NONE: unlimited; -1 before the first read
 // Bananza with the real-time step: the highest frame rate the pacer allows, whatever the limit (DKB_REALTIME_MAX_FPS,
-// default 120, 30 to 240). The ceiling cannot be lifted: issue #411's reporter played the 3.2.0 Emerald Rush challenge
-// through at every ceiling from 120 to 240 and crashed in the draw-record merge only without one, where very short
-// frames (a level transition) hand the game steps of 1 to 4 ms. So 0 or a value above 240 means 240.
+// default 120, or the limit itself when that is a higher number; 30 to 240). The ceiling cannot be lifted: issue #411's
+// reporter played the 3.2.0 Emerald Rush challenge through at every ceiling from 120 to 240 and crashed in the
+// draw-record merge only without one, where very short frames (a level transition) hand the game steps of 1 to 4 ms. So
+// 0 or a value above 240 means 240.
 #define REALTIME_MAX_HZ 240
 static int rt_max_hz;
 
@@ -316,11 +317,12 @@ static void frame_limit_live(void) {
     limit_read = 1;
     limit_seen = v;
     const char *mx = cfg_get("DKB_REALTIME_MAX_FPS");
-    int asked = mx && *mx ? atoi(mx) : 120, max_hz = asked;
+    int hz = limit_parse();
+    // A number above 120 in the limit is the player's own choice, so it raises the default ceiling with it (#813).
+    int asked = mx && *mx ? atoi(mx) : hz > 120 ? hz < REALTIME_MAX_HZ ? hz : REALTIME_MAX_HZ : 120, max_hz = asked;
     if (asked <= 0 || asked > REALTIME_MAX_HZ) max_hz = REALTIME_MAX_HZ;
     else if (asked < LIMIT_MIN_HZ) max_hz = LIMIT_MIN_HZ;
     if (!step_word || rt_game_version) max_hz = 0;   // not Bananza with the real-time step: no ceiling to hold
-    int hz = limit_parse();
     if (hz == limit_hz && max_hz == rt_max_hz) return;
     if (max_hz != rt_max_hz) {
         step_min = max_hz && !fixed_step ? 1.0f / max_hz : 0.0f;

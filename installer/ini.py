@@ -79,11 +79,11 @@ def get_value(text, key):
 
 
 def set_value(text, key, value, section):
-    """text with the active `key = value` line rewritten, or added to [section]; value None removes active lines."""
+    """text with the last active `key = value` line (the one that counts) rewritten, or added to [section]; value None removes active lines."""
     active = re.compile(r'^\s*(?:dkb_)?' + re.escape(key) + r'\s*=', re.IGNORECASE)
     lines = [line for line in text.splitlines() if value is not None or not active.match(line)]
     if value is not None:
-        at = next((i for i, line in enumerate(lines) if active.match(line)), None)
+        at = next((i for i in reversed(range(len(lines))) if active.match(lines[i])), None)
         if at is not None:
             lines[at] = f'{key} = {value}'
         else:

@@ -273,11 +273,12 @@ class Form:
 # and the values it lists. A fixed choice is a readonly list; an editable one offers common values and takes others.
 INI_KEYS = (
     ('window_mode', 'display', 'windowed', ('windowed', 'borderless', 'fullscreen'), False),
-    ('output_res', 'display', '1920x1080', ('1280x720', '1920x1080', '2560x1440', '3840x2160'), True),
+    ('output_res', 'display', '2880x1620', ('1280x720', '1920x1080', '2560x1440', '2880x1620', '3840x2160'), True),
     ('scene_res', 'display', 'auto', ('auto', 'full', '1.5', '2.0', '3.0'), True),
-    ('upscaler', 'display', 'fsr', ('fsr', 'bilinear', 'dlss', 'fsr3', 'fsr4'), False),
+    ('upscaler', 'display', 'fsr', ('fsr', 'bilinear', 'dlss', 'fsr3', 'fsr4', 'xess'), False),
     ('aspect', 'display', 'fit', ('fit', 'stretch'), False),
-    ('fps_limit', 'frame rate', '60', ('30', '40', '45', '60', '90', '120', '144', 'display', 'unlimited'), True),
+    ('fps_limit', 'frame rate', '60', ('30', '40', '45', '60', '90', '120', '144', '240', 'display', 'match',
+                                         'unlimited'), True),
     ('volume', 'audio', '100', ('0', '25', '50', '75', '100'), True),
     ('rumble', 'input', '1', ('0', '1'), False),
     ('rumble_strength', 'input', '130', ('0', '50', '100', '130', '200', '300'), True),

@@ -323,6 +323,17 @@ class IniSettingsTest(unittest.TestCase):
         self.assertNotIn('fps_limit', out)
         self.assertEqual(ini_changes(text, old, old), text.rstrip('\n') + '\n')
 
+    def test_a_smaller_picture_than_the_default_is_written(self):
+        old = ini_values('')
+        self.assertEqual(old['output_res'], '2880x1620')   # runtime/cfg.c dkb_output
+        self.assertIn('output_res = 1920x1080', ini_changes('', old, {**old, 'output_res': '1920x1080'}))
+
+    def test_of_a_repeated_key_the_line_that_counts_is_changed(self):
+        text = '[audio]\nvolume = 10\nvolume = 20\n'
+        old = ini_values(text)
+        self.assertEqual(old['volume'], '20')
+        self.assertEqual(ini_values(ini_changes(text, old, {**old, 'volume': '50'}))['volume'], '50')
+
     def test_a_missing_section_is_created(self):
         old = ini_values('')
         out = ini_changes('', old, {**old, 'rumble': '0'})

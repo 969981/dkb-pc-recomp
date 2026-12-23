@@ -22,7 +22,7 @@ out.mkdir(parents=True, exist_ok=True)
 # Compile the actual sampling functions with a fake window backend and real cfg.c. This keeps
 # the test independent of SDL, a foreground window and game files while exercising live settings.
 source = (src/'runtime/input.c').read_text()
-functions = source[source.index('static float mouse_sens ='):source.index('static float stick_dead =')]
+functions = source[source.index('static float mouse_sens ='):source.index('static float stick_dead[')]
 functions += source[source.index('int input_mouse_direct('):source.index('int input_cursor_allowed(')]
 code = r'''
 #include <assert.h>

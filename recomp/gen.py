@@ -638,11 +638,12 @@ def run_chunks(ctx, jobs, initargs, tasks, fn=_emit_chunk):
     """Yield fn(task) for every task, in completion order. A multiprocessing.Pool whose worker dies loses that task and
     waits for it forever (CPython bpo-22393); ProcessPoolExecutor raises BrokenProcessPool instead. The tasks with no
     result yet then run again in a fresh pool, at most POOL_RETRIES times, and after that in this process. Chunk writes
-    are atomic and idempotent, so a chunk that was half done when its worker died is simply emitted again."""
+    are atomic and idempotent, so a chunk that was half done when its worker died is simply emitted again. Windows
+    allows a pool 61 workers at most."""
     todo = dict(enumerate(tasks))
     for attempt in range(POOL_RETRIES + 1):
         try:
-            with ProcessPoolExecutor(max(1, min(jobs, len(todo))), mp_context=ctx, initializer=_worker_init,
+            with ProcessPoolExecutor(max(1, min(jobs, len(todo), 61)), mp_context=ctx, initializer=_worker_init,
                                      initargs=initargs) as pool:
                 futures = {pool.submit(fn, t): i for i, t in todo.items()}
                 for f in as_completed(futures):

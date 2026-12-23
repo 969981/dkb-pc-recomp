@@ -477,16 +477,19 @@ static void mouse_camera(int32_t out[2]) {
     out[1] = held[1];
 }
 
-static float stick_dead = -1;              // DKB_STICK_DEADZONE as a fraction of full deflection; live (cfg_version)
+static float stick_dead[2] = {-1, -1};
 static unsigned stick_dead_seen;
 
-static float stick_dead_get(void) {
+static float stick_dead_get(int right) {
     unsigned ver = cfg_version();
-    if (stick_dead >= 0 && ver == stick_dead_seen) return stick_dead;
-    stick_dead_seen = ver;
-    double v = cfg_double("DKB_STICK_DEADZONE");
-    stick_dead = (float)(v < 0 ? 0 : v > 50 ? 50 : v) / 100.f;
-    return stick_dead;
+    if (stick_dead[0] < 0 || ver != stick_dead_seen) {
+        stick_dead_seen = ver;
+        for (int i = 0; i < 2; i++) {
+            double v = cfg_double(i ? "DKB_STICK_DEADZONE_RIGHT" : "DKB_STICK_DEADZONE_LEFT");
+            stick_dead[i] = (float)(v < 0 ? 0 : v > 50 ? 50 : v) / 100.f;
+        }
+    }
+    return stick_dead[right];
 }
 
 static int trigger_on = -1;                // DKB_TRIGGER_THRESHOLD as a raw SDL trigger axis value; live (cfg_version)
@@ -1112,9 +1115,9 @@ static int pad_read(uint64_t *b, int32_t sl[2], int32_t sr[2]) {
     if (!pad_physical(pd)) return 0;
     if (pad_dropped) return 1;   // connected, nothing held, sticks centred
     *b |= input_map_pad_buttons(pd, pad_layout_get());
-    float dead = stick_dead_get();
-    stick(SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY, dead, sl);
-    stick(SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY, dead, sr);
+
+    stick(SDL_GAMEPAD_AXIS_LEFTX, SDL_GAMEPAD_AXIS_LEFTY, stick_dead_get(0), sl);
+    stick(SDL_GAMEPAD_AXIS_RIGHTX, SDL_GAMEPAD_AXIS_RIGHTY, stick_dead_get(1), sr);
     if (pad_any_held(pd) || abs(sl[0]) > STICK_DIR || abs(sl[1]) > STICK_DIR || abs(sr[0]) > STICK_DIR ||
         abs(sr[1]) > STICK_DIR)
         pad1_used = 1;
@@ -1378,9 +1381,9 @@ int input_poll2(uint64_t *buttons, int32_t *lx, int32_t *ly, int32_t *rx, int32_
             for (int p = PAD_ZR + 1; p < PAD_COUNT; p++) pd[p] = SDL_GetGamepadButton(pad2, pad_sdl[p]);
             if (!input_background_gate(&pad2_bg_latch, pad_in_background(), pad_any_held(pd))) {
                 b = input_map_pad_buttons(pd, input_pad_layout_pick(cfg_value("DKB_PAD_LAYOUT"), pad2_east_a));
-                float dead = stick_dead_get();
-                input_pad_stick(SDL_GetGamepadAxis(pad2, SDL_GAMEPAD_AXIS_LEFTX), -(int32_t)SDL_GetGamepadAxis(pad2, SDL_GAMEPAD_AXIS_LEFTY), dead, sl);
-                input_pad_stick(SDL_GetGamepadAxis(pad2, SDL_GAMEPAD_AXIS_RIGHTX), -(int32_t)SDL_GetGamepadAxis(pad2, SDL_GAMEPAD_AXIS_RIGHTY), dead, sr);
+
+                input_pad_stick(SDL_GetGamepadAxis(pad2, SDL_GAMEPAD_AXIS_LEFTX), -(int32_t)SDL_GetGamepadAxis(pad2, SDL_GAMEPAD_AXIS_LEFTY), stick_dead_get(0), sl);
+                input_pad_stick(SDL_GetGamepadAxis(pad2, SDL_GAMEPAD_AXIS_RIGHTX), -(int32_t)SDL_GetGamepadAxis(pad2, SDL_GAMEPAD_AXIS_RIGHTY), stick_dead_get(1), sr);
                 // Player 2 plays while player 1's gamepad never has: hand player 1 over at the next scan_pads
                 // (pad_physical). Marking pad1_used keeps a failed open from asking again on every poll.
                 if (!pad1_used && pad && SDL_GamepadConnected(pad) &&

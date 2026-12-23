@@ -2656,6 +2656,13 @@ a=sys.argv; out=pathlib.Path(a[a.index('--out')+1]); out.mkdir(parents=True)
                              sorted(re.findall(r'\{\w+\}', russian[key])), key)
 
 
+class DefaultJobsTest(unittest.TestCase):
+    def test_processors_and_memory_bound_the_workers(self):
+        from installer.layout import default_jobs
+        for cpus, gib, want in ((2, 4, 2), (4, 8, 4), (8, 8, 6), (16, 16, 8), (16, 32, 12), (32, 16, 8), (32, 64, 24)):
+            self.assertEqual(default_jobs(cpus, gib << 30), want, (cpus, gib))
+
+
 class ModZipTest(unittest.TestCase):
     def unpack(self, dest):
         warnings = []

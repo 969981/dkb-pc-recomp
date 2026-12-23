@@ -166,6 +166,18 @@ int main(int argc, char **argv) {
         slow_frames(15000000, 65000000);
     } else if (!strcmp(mode, "resets")) {
         resets();
+    } else if (!strcmp(mode, "numeric")) {
+        // No ceiling set: 120, except that a number above it in the limit raises it, up to 240 (#813).
+        static const struct { const char *limit, *ceiling; uint64_t period; } rows[] = {
+            {"unlimited", NULL, 8333333}, {"display", NULL, 8333333}, {"match", NULL, 8333333}, {"60", NULL, 16666667},
+            {"144", NULL, 6944444}, {"240", NULL, 4166667}, {"360", NULL, 4166667}, {"144", "120", 8333333},
+            {"unlimited", NULL, 8333333}};
+        for (unsigned i = 0; i < sizeof rows / sizeof *rows; i++) {
+            limit = rows[i].limit;
+            ceiling = rows[i].ceiling;
+            revision++;
+            CHECK(frame_step_cap_ns() == rows[i].period);
+        }
     } else if (!strcmp(mode, "original")) {
         present(display_ns + 1000000);
         CHECK(display_ns == 1016666666 && guest_rate() == 0 && guest_float(4) == 0);

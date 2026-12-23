@@ -4,7 +4,7 @@
 # '#' and ';' start a comment; [sections] only group lines.
 
 [frame rate]
-# Frame rate limit: 30, 40, 45, 60, 90, 120, 144, any whole rate from 30 to 360, display (the refresh rate of the
+# Frame rate limit: 30, 40, 45, 60, 90, 120, 144, 240, any whole rate from 30 to 360, display (the refresh rate of the
 # window's monitor) or unlimited (no wait; with vk_present = fifo the monitor still caps it). Above 60 and unlimited
 # are experimental and need realtime = 1. Changes while the game runs take effect at once.
 # fps_limit = 60
@@ -199,7 +199,8 @@
 # gets the camera's view but a 16:9 HUD, stretched over the picture, unless you build its layout with
 # tools/make_romfs_patches.py --aspect WxH. Read at start.
 # Sizes from 640x360 (from evolis-game's low-spec fork) to 7680x4320 are accepted on Bananza.
-# output_res = 1920x1080
+# Bananza's default is 2880x1620.
+# output_res = 2880x1620
 # 3D render scale: the scene's size relative to the game resolution, game (5/6, the game's own 1600x900 at 1080p) or
 # a percentage (25 to 400, at most 4096 pixels a side); above 100 supersamples the scene (anti-aliasing). Read at start.
 # TotK only: Bananza draws at the game's own size, and the HUD and dkb.log report its upscaler's input and output sizes.
@@ -371,8 +372,8 @@
 # lang = en-US
 # System mode reported to the game: docked or handheld.
 # operation_mode = docked
-# Language of the settings menu and the overlay: en, ru, zh-Hans, pt-BR or it. Default: the system language, Chinese,
-# Russian, Portuguese or Italian, English if it is none of them.
+# Language of the settings menu and the overlay: en, ja, fr, de, it, es, nl, ru, zh-Hans, zh-Hant, ko, pt-BR, pl or th.
+# Default: the system language, English if it is none of them.
 # menu_lang = en
 # Show a short hint about the settings menu (F1, or Minus + Plus on a controller) for 15 seconds at start-up: 0 or 1.
 # menu_hint = 1
@@ -482,7 +483,10 @@
 # pad_prompts = auto
 # Gamepad stick dead zone in percent of full deflection (0 to 50). Raise it for a stick that drifts: inside the circle
 # the stick reads centred, and the rest of its travel is scaled to start there.
+# Legacy shared value, inherited by either stick unless its independent setting is present.
 # stick_deadzone = 8
+# stick_deadzone_left = 8
+# stick_deadzone_right = 8
 # How far ZL and ZR must be pressed, in percent of their travel (5 to 95), to count as the Switch's digital buttons.
 # trigger_threshold = 50
 # Mouse camera sensitivity (0 to 10; 0 = no mouse camera and no cursor capture).

@@ -714,10 +714,10 @@ static void row_game_lang(void) {
 // The frame limit (frame_rate.c): unset, the older fps60 = 0 still means 30. The monitor choice shows the rate it gives.
 static void row_fps_limit() {
     // 40 and 45: the Steam Deck's screen runs at 40 to 60 Hz (the OLED to 90); 40 divides 40 and 120 Hz evenly
-    static const char *const vals[] = {"30", "40", "45", "60", "90", "120", "144", "display", "match", "unlimited"};
+    static const char *const vals[] = {"30", "40", "45", "60", "90", "120", "144", "240", "display", "match", "unlimited"};
     static const UiTextId ids[] = {UI_MENU_FPS_30, UI_MENU_FPS_40,  UI_MENU_FPS_45,  UI_MENU_FPS_60,
-                                   UI_MENU_FPS_90, UI_MENU_FPS_120, UI_MENU_FPS_144, UI_MENU_FPS_DISPLAY,
-                                   UI_MENU_FPS_MATCH, UI_MENU_FPS_UNLIMITED};
+                                   UI_MENU_FPS_90, UI_MENU_FPS_120, UI_MENU_FPS_144, UI_MENU_FPS_240,
+                                   UI_MENU_FPS_DISPLAY, UI_MENU_FPS_MATCH, UI_MENU_FPS_UNLIMITED};
     enum { N = sizeof vals / sizeof *vals };
     const char *names[N];
     for (int i = 0; i < N; i++) names[i] = menu_text(ids[i]);
@@ -1290,7 +1290,8 @@ static void rows_controller(void) {
         static const UiTextId names[] = {UI_MENU_AUTO, UI_MENU_ON, UI_MENU_OFF};
         opt_choice("DKB_PAD_LIBUSB", UI_MENU_PAD_LIBUSB, names, 3, UI_MENU_PAD_LIBUSB_DESC);
     }
-    opt_slider("DKB_STICK_DEADZONE", UI_MENU_STICK_DEADZONE, 0, 50, UI_MENU_STICK_DEADZONE_DESC, 1, "%.0f %%");
+    opt_slider("DKB_STICK_DEADZONE_LEFT", UI_MENU_STICK_DEADZONE_LEFT, 0, 50, UI_MENU_STICK_DEADZONE_DESC, 1, "%.0f %%");
+    opt_slider("DKB_STICK_DEADZONE_RIGHT", UI_MENU_STICK_DEADZONE_RIGHT, 0, 50, UI_MENU_STICK_DEADZONE_DESC, 1, "%.0f %%");
     opt_slider("DKB_TRIGGER_THRESHOLD", UI_MENU_TRIGGER_THRESHOLD, 5, 95, UI_MENU_TRIGGER_THRESHOLD_DESC, 1, "%.0f %%");
     opt_toggle("DKB_PAD_SHORTCUTS", UI_MENU_PAD_SHORTCUTS, UI_MENU_PAD_SHORTCUTS_DESC);
     opt_toggle("DKB_PAD_FULLSCREEN_HOLD", UI_MENU_PAD_FULLSCREEN_HOLD, UI_MENU_PAD_FULLSCREEN_HOLD_DESC);

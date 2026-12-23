@@ -1914,7 +1914,7 @@ def main(argv=None):
     ap.add_argument('--game', choices=('bananza', 'totk'), default='bananza')
     for name in ('package', 'toolchain', 'deps', 'ninja', 'dll-dir', 'translator', 'dotnet'):
         ap.add_argument('--' + name, type=Path)
-    ap.add_argument('--jobs', type=int, default=6)
+    ap.add_argument('--jobs', type=int, default=layouts.default_jobs())
     ap.add_argument('--source', type=Path, help='prefill the game field: a .nup file, or a folder with exefs/ and romfs/')
     ap.add_argument('--dest', type=Path, help='prefill the install folder')
     ap.add_argument('--no-update-check', action='store_true', help='do not look for a newer release (or DKB_NO_UPDATE_CHECK=1)')

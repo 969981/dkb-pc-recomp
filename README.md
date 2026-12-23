@@ -28,9 +28,10 @@ As far as we know, no other static recompilation of a Switch 2 game is public.
 ## Status
 
 **Playable on recent NVIDIA cards, well past the first level.** Players report runs through layer -101, sublayer 200,
-the Glacier layer, Snow World (Layer 500), the Resort and the Tempest layer. The current release is 0.7.2
-(17 December), a patch on 0.7.0 about the launcher: updates that recompile only what changed (about a minute instead
-of ten), a launcher that asks before each update and has a Settings page, and the DLC folder in the setup window.
+the Glacier layer, Snow World (Layer 500), the Resort and the Tempest layer. The current release is 0.7.3
+(23 December), a patch on 0.7.1: updates that recompile only what changed (about a minute instead of ten), a launcher
+that asks before each update and has a Settings page, achievements through RecompLauncher, all 14 languages of the
+game in the menu and the installer, sound that comes back when the output stops, and frame rate limits above 120.
 0.7.1 (17 December) added a dynamic HUD, a trigger threshold and fixes for RecompLauncher, the Groove Layer, ultrawide
 ambient occlusion, macOS and the Steam Deck. 0.7.0 (12 December) brought ambient occlusion, FXAA, Intel XeSS, high-resolution and far shadows, a draw distance setting, a
 Minimal HUD, NVIDIA Reflex, a choice of DLSS model, DLSS on Linux, AMD's machine-learning frame generation on Linux,
@@ -148,7 +149,7 @@ RecompLauncher on Linux and macOS: [docs/recomp-launcher.md](docs/recomp-launche
 | F2 NVN 2 | ✅ | 700 NVN 2 entry points answered; the game loop runs. 51 new command buffer calls (mesh shaders, VRS, DLSS, push constants…) are accepted but not recorded yet. |
 | F3 Shaders | ✅ | All 4,820 Ampere shader stages of the first 3D scene go through Eglantine's Ampere-to-Maxwell lowering and TotK Recomp's translator to SPIR-V. |
 | F4 Vulkan | ✅ | The title screen and the tutorial's 3D scene render. |
-| F5 Playable | ✅ | Controller, guide movies (VP9), push constants, installer and releases 0.1.0 to 0.7.2. |
+| F5 Playable | ✅ | Controller, guide movies (VP9), push constants, installer and releases 0.1.0 to 0.7.3. |
 | F6 Stability | 🚧 | Device lost on NVIDIA and AMD, RADV hangs and guest crashes in later areas. |
 | F7 Performance | 🚧 | A heavy scene runs at about 58 fps on `bananza`, with a stall of about 0.45 s on area loads. |
 | F8 Image | 🚧 | Missing effects, some textures and terrain details. |

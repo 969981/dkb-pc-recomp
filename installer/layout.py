@@ -34,9 +34,33 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 WIN = os.name == 'nt'
+LIFT_WORKER_MEM = 3 << 29   # 1.5 GiB: the largest worker the setup starts (recomp/gen.py WORKER_MEM)
 EXE = '.exe' if WIN else ''
 UCRT = Path(r'C:\msys64\ucrt64\bin')
 SUPPORTED = ('1.2.1', '1.4.3', '1.1.1')   # updates the installer builds; the check identifies the player's by hash
+
+
+def total_ram():
+    """Bytes of physical memory, or None when the system does not say."""
+    try:
+        if not WIN:
+            return os.sysconf('SC_PAGE_SIZE') * os.sysconf('SC_PHYS_PAGES')
+        import ctypes
+        kib = ctypes.c_ulonglong()
+        return kib.value * 1024 if ctypes.windll.kernel32.GetPhysicallyInstalledSystemMemory(ctypes.byref(kib)) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def default_jobs(cpus=None, ram=None):
+    """Workers of the lift and the compile: three quarters of the logical processors, and no more than 80% of the memory
+    holds. Never fewer than the 6 (or every processor below 6) that earlier releases always used."""
+    cpus = cpus or os.cpu_count() or 6
+    ram = ram or total_ram()
+    jobs = cpus * 3 // 4
+    if ram:
+        jobs = min(jobs, ram * 4 // 5 // LIFT_WORKER_MEM)
+    return max(min(6, cpus), jobs)
 
 
 def version_tag(version):

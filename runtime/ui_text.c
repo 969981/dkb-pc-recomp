@@ -301,7 +301,7 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_LIMIT_DESC] = "The most frames per second the game draws. Above 60 is experimental and needs Game speed "
                                "follows the clock. Unlimited is experimental.",
     [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
-    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
+    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS", [UI_MENU_FPS_240] = "240 FPS",
     // the monitor's refresh rate; printf format with the rate in Hz when it is known
     [UI_MENU_FPS_DISPLAY] = "Monitor refresh", [UI_MENU_FPS_DISPLAY_HZ] = "Monitor refresh (%.0f Hz)",
     // the monitor's rate divided evenly (frame_rate.c match_hz); printf format with that frame rate when it is known
@@ -412,6 +412,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_PROMPTS_KEYBOARD] = "Keyboard",
     [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "Keyboard prompts need the setup run again (or tools/dkb_ps_prompts.py --keyboard)",
     [UI_MENU_STICK_DEADZONE] = "Stick dead zone",
+    [UI_MENU_STICK_DEADZONE_LEFT] = "Left stick dead zone",
+    [UI_MENU_STICK_DEADZONE_RIGHT] = "Right stick dead zone",
     [UI_MENU_STICK_DEADZONE_DESC] = "Sets how far either stick must move before it registers. Raise it if the character or camera drifts.",
     [UI_MENU_TRIGGER_THRESHOLD] = "Trigger threshold",
     [UI_MENU_TRIGGER_THRESHOLD_DESC] = "How far ZL and ZR must be pressed to count as pressed. Lower reacts sooner.",
@@ -895,7 +897,7 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_LIMIT_DESC] = "Наибольшее число кадров в секунду. Выше 60 — экспериментальный режим, нужна «Скорость "
                                "игры по часам». «Без ограничения» — экспериментально.",
     [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
-    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
+    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS", [UI_MENU_FPS_240] = "240 FPS",
     [UI_MENU_FPS_DISPLAY] = "Частота экрана", [UI_MENU_FPS_DISPLAY_HZ] = "Частота экрана (%.0f Гц)",
     [UI_MENU_FPS_MATCH] = "Кратно частоте экрана", [UI_MENU_FPS_MATCH_HZ] = "Кратно частоте экрана (%.0f FPS)",
     [UI_MENU_FPS_UNLIMITED] = "Без ограничения",
@@ -992,6 +994,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_PROMPTS_KEYBOARD] = "Клавиатура",
     [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "Для подсказок клавиатуры нужно снова запустить установку (или tools/dkb_ps_prompts.py --keyboard)",
     [UI_MENU_STICK_DEADZONE] = "Мёртвая зона стиков",
+    [UI_MENU_STICK_DEADZONE_LEFT] = "Мёртвая зона левого стика",
+    [UI_MENU_STICK_DEADZONE_RIGHT] = "Мёртвая зона правого стика",
     [UI_MENU_STICK_DEADZONE_DESC] = "Насколько нужно отклонить стик геймпада, чтобы игра это заметила. Увеличьте, если персонаж или камера двигаются сами.",
     [UI_MENU_TRIGGER_THRESHOLD] = "Порог триггеров",
     [UI_MENU_TRIGGER_THRESHOLD_DESC] = "Насколько нужно нажать ZL и ZR, чтобы нажатие засчиталось. Чем ниже, тем раньше срабатывают.",
@@ -1547,7 +1551,7 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_60] = "60 FPS",
     [UI_MENU_FPS_90] = "90 FPS",
     [UI_MENU_FPS_120] = "120 FPS",
-    [UI_MENU_FPS_144] = "144 FPS",
+    [UI_MENU_FPS_144] = "144 FPS", [UI_MENU_FPS_240] = "240 FPS",
     [UI_MENU_FPS_DISPLAY] = "跟随显示器刷新",
     [UI_MENU_FPS_DISPLAY_HZ] = "跟随显示器刷新（%.0f Hz）",
     [UI_MENU_FPS_MATCH] = "匹配显示器（整除）",
@@ -1627,6 +1631,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_LAYOUT_PROMPTS_MISSING] = "缺少提示文件：请重新运行安装程序",
     [UI_MENU_PAD_LAYOUT_PROMPTS_RESTART] = "重启后提示才会改变",
     [UI_MENU_STICK_DEADZONE] = "摇杆死区",
+    [UI_MENU_STICK_DEADZONE_LEFT] = "左摇杆死区",
+    [UI_MENU_STICK_DEADZONE_RIGHT] = "右摇杆死区",
     [UI_MENU_STICK_DEADZONE_DESC] = "设置摇杆需要移动多远才开始响应。角色或镜头自行偏移时调高。",
     [UI_MENU_TRIGGER_THRESHOLD] = "扳机阈值",
     [UI_MENU_TRIGGER_THRESHOLD_DESC] = "ZL 和 ZR 需要按下多深才算按下。数值越低，响应越早。",
@@ -2277,7 +2283,7 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_LIMIT_DESC] = "O máximo de quadros por segundo que o jogo desenha. Acima de 60 é experimental e requer que a Velocidade do jogo "
                                "siga o relógio. Ilimitado é experimental.",
     [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
-    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
+    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS", [UI_MENU_FPS_240] = "240 FPS",
     // the monitor's refresh rate; printf format with the rate in Hz when it is known
     [UI_MENU_FPS_DISPLAY] = "Taxa do monitor", [UI_MENU_FPS_DISPLAY_HZ] = "Taxa do monitor (%.0f Hz)",
     [UI_MENU_FPS_MATCH] = "Igualar ao monitor", [UI_MENU_FPS_MATCH_HZ] = "Igualar ao monitor (%.0f FPS)",
@@ -2387,6 +2393,8 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_PROMPTS_KEYBOARD] = "Teclado",
     [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "As indicações de teclado exigem executar a instalação de novo (ou tools/dkb_ps_prompts.py --keyboard)",
     [UI_MENU_STICK_DEADZONE] = "Zona morta do analógico",
+    [UI_MENU_STICK_DEADZONE_LEFT] = "Zona morta do analógico esquerdo",
+    [UI_MENU_STICK_DEADZONE_RIGHT] = "Zona morta do analógico direito",
     [UI_MENU_STICK_DEADZONE_DESC] = "Define quanto um analógico precisa se mover para ser registrado. Aumente se o personagem ou a câmera andar sozinho.",
     [UI_MENU_TRIGGER_THRESHOLD] = "Limiar dos gatilhos",
     [UI_MENU_TRIGGER_THRESHOLD_DESC] = "Quanto ZL e ZR precisam ser pressionados para contar como pressionados. Valores menores reagem mais cedo.",
@@ -2897,7 +2905,7 @@ static const char *const text_it[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_LIMIT_DESC] = "Il massimo di frame al secondo disegnati dal gioco. Oltre 60 è sperimentale e richiede Velocità di gioco "
                                "legata all'orologio. Illimitato è sperimentale.",
     [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
-    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
+    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS", [UI_MENU_FPS_240] = "240 FPS",
     // the monitor's refresh rate; printf format with the rate in Hz when it is known
     [UI_MENU_FPS_DISPLAY] = "Frequenza del monitor", [UI_MENU_FPS_DISPLAY_HZ] = "Frequenza del monitor (%.0f Hz)",
     // the monitor's rate divided evenly (frame_rate.c match_hz); printf format with that frame rate when it is known
@@ -3007,6 +3015,8 @@ static const char *const text_it[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_PROMPTS_KEYBOARD] = "Tastiera",
     [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "Per le icone tastiera riesegui il setup (o tools/dkb_ps_prompts.py --keyboard)",
     [UI_MENU_STICK_DEADZONE] = "Zona morta levette",
+    [UI_MENU_STICK_DEADZONE_LEFT] = "Zona morta levetta sinistra",
+    [UI_MENU_STICK_DEADZONE_RIGHT] = "Zona morta levetta destra",
     [UI_MENU_STICK_DEADZONE_DESC] = "Quanto una levetta deve muoversi prima di essere rilevata. Aumentala se il personaggio o la camera si muovono da soli.",
     [UI_MENU_TRIGGER_THRESHOLD] = "Soglia grilletti",
     [UI_MENU_TRIGGER_THRESHOLD_DESC] = "Quanto vanno premuti ZL e ZR per contare come premuti. Un valore basso reagisce prima.",
@@ -3541,7 +3551,7 @@ static const char *const text_ja[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_LIMIT_DESC] = "ゲームが1秒間に描画するフレーム数の上限です。60を超える設定は試験的で、「ゲームの速度を時計に合わせる」が必要です。"
                                "「無制限」は試験的です。",
     [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
-    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
+    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS", [UI_MENU_FPS_240] = "240 FPS",
     // the monitor's refresh rate; printf format with the rate in Hz when it is known
     [UI_MENU_FPS_DISPLAY] = "モニターの更新レート", [UI_MENU_FPS_DISPLAY_HZ] = "モニターの更新レート (%.0f Hz)",
     // the monitor's rate divided evenly (frame_rate.c match_hz); printf format with that frame rate when it is known
@@ -3658,6 +3668,8 @@ static const char *const text_ja[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_PROMPTS_KEYBOARD] = "キーボード",
     [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "キーボード表示を使うには、セットアップをもう一度実行してください（またはtools/dkb_ps_prompts.py --keyboard）",
     [UI_MENU_STICK_DEADZONE] = "スティックのデッドゾーン",
+    [UI_MENU_STICK_DEADZONE_LEFT] = "左スティックのデッドゾーン",
+    [UI_MENU_STICK_DEADZONE_RIGHT] = "右スティックのデッドゾーン",
     [UI_MENU_STICK_DEADZONE_DESC] = "スティックを傾けたときに、どこから入力として認識するかを設定します。キャラクターやカメラが勝手に動くときは、値を上げてください。",
     [UI_MENU_TRIGGER_THRESHOLD] = "トリガーのしきい値",
     [UI_MENU_TRIGGER_THRESHOLD_DESC] = "ZLとZRをどこまで押すと押したとみなすかを設定します。低いほど早く反応します。",
@@ -4170,7 +4182,7 @@ static const char *const text_fr[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_LIMIT_DESC] = "Le nombre maximal d'images par seconde que dessine le jeu. Au-delà de 60, c'est expérimental et cela nécessite que la vitesse du jeu "
                                "suive l'horloge. Illimitée est expérimental.",
     [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
-    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
+    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS", [UI_MENU_FPS_240] = "240 FPS",
     // the monitor's refresh rate; printf format with the rate in Hz when it is known
     [UI_MENU_FPS_DISPLAY] = "Fréquence de l'écran", [UI_MENU_FPS_DISPLAY_HZ] = "Fréquence de l'écran (%.0f Hz)",
     // the monitor's rate divided evenly (frame_rate.c match_hz); printf format with that frame rate when it is known
@@ -4280,6 +4292,8 @@ static const char *const text_fr[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_PROMPTS_KEYBOARD] = "Clavier",
     [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "Les indications du clavier nécessitent de relancer l'installation (ou tools/dkb_ps_prompts.py --keyboard)",
     [UI_MENU_STICK_DEADZONE] = "Zone morte des sticks",
+    [UI_MENU_STICK_DEADZONE_LEFT] = "Zone morte du stick gauche",
+    [UI_MENU_STICK_DEADZONE_RIGHT] = "Zone morte du stick droit",
     [UI_MENU_STICK_DEADZONE_DESC] = "Définit de combien un stick doit bouger avant d'être pris en compte. Augmentez-la si le personnage ou la caméra dérive.",
     [UI_MENU_TRIGGER_THRESHOLD] = "Seuil des gâchettes",
     [UI_MENU_TRIGGER_THRESHOLD_DESC] = "De combien ZL et ZR doivent être enfoncées pour être prises en compte. Une valeur plus basse réagit plus tôt.",
@@ -4847,7 +4861,7 @@ static const char *const text_de[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_LIMIT_DESC] = "Die höchste Zahl an Bildern pro Sekunde, die das Spiel zeichnet. Über 60 ist experimentell und "
                                "erfordert „Spieltempo folgt der Uhr“. „Unbegrenzt“ ist experimentell.",
     [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
-    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
+    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS", [UI_MENU_FPS_240] = "240 FPS",
     // the monitor's refresh rate; printf format with the rate in Hz when it is known
     [UI_MENU_FPS_DISPLAY] = "Monitor-Bildwiederholrate", [UI_MENU_FPS_DISPLAY_HZ] = "Monitor-Bildwiederholrate (%.0f Hz)",
     // the monitor's rate divided evenly (frame_rate.c match_hz); printf format with that frame rate when it is known
@@ -4977,6 +4991,8 @@ static const char *const text_de[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "Tastaturhinweise erfordern, dass das Setup erneut ausgeführt wird "
                                            "(oder tools/dkb_ps_prompts.py --keyboard)",
     [UI_MENU_STICK_DEADZONE] = "Stick-Totzone",
+    [UI_MENU_STICK_DEADZONE_LEFT] = "Linke Stick-Totzone",
+    [UI_MENU_STICK_DEADZONE_RIGHT] = "Rechte Stick-Totzone",
     [UI_MENU_STICK_DEADZONE_DESC] = "Legt fest, wie weit ein Stick bewegt werden muss, bevor er erkannt wird. "
                                     "Erhöhe den Wert, wenn die Figur oder die Kamera driftet.",
     [UI_MENU_TRIGGER_THRESHOLD] = "Trigger-Schwelle",
@@ -5533,7 +5549,7 @@ static const char *const text_es[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_LIMIT_DESC] = "El máximo de fotogramas por segundo que dibuja el juego. Por encima de 60 es experimental y necesita que la velocidad del juego "
                                "siga al reloj. Ilimitado es experimental.",
     [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
-    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
+    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS", [UI_MENU_FPS_240] = "240 FPS",
     // the monitor's refresh rate; printf format with the rate in Hz when it is known
     [UI_MENU_FPS_DISPLAY] = "Frecuencia del monitor", [UI_MENU_FPS_DISPLAY_HZ] = "Frecuencia del monitor (%.0f Hz)",
     // the monitor's rate divided evenly (frame_rate.c match_hz); printf format with that frame rate when it is known
@@ -5643,6 +5659,8 @@ static const char *const text_es[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_PROMPTS_KEYBOARD] = "Teclado",
     [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "Las indicaciones de teclado necesitan volver a ejecutar la instalación (o tools/dkb_ps_prompts.py --keyboard)",
     [UI_MENU_STICK_DEADZONE] = "Zona muerta de las palancas",
+    [UI_MENU_STICK_DEADZONE_LEFT] = "Zona muerta de la palanca izquierda",
+    [UI_MENU_STICK_DEADZONE_RIGHT] = "Zona muerta de la palanca derecha",
     [UI_MENU_STICK_DEADZONE_DESC] = "Define cuánto debe moverse una palanca para que se registre. Súbela si el personaje o la cámara se desplazan solos.",
     [UI_MENU_TRIGGER_THRESHOLD] = "Umbral de los gatillos",
     [UI_MENU_TRIGGER_THRESHOLD_DESC] = "Cuánto hay que pulsar ZL y ZR para que cuenten como pulsados. Un valor bajo reacciona antes.",
@@ -6152,7 +6170,7 @@ static const char *const text_nl[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_LIMIT_DESC] = "Het maximale aantal frames per seconde dat het spel tekent. Boven 60 is experimenteel en vereist dat Spelsnelheid "
                                "de klok volgt. Onbeperkt is experimenteel.",
     [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
-    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
+    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS", [UI_MENU_FPS_240] = "240 FPS",
     // the monitor's refresh rate; printf format with the rate in Hz when it is known
     [UI_MENU_FPS_DISPLAY] = "Verversing van monitor", [UI_MENU_FPS_DISPLAY_HZ] = "Verversing van monitor (%.0f Hz)",
     // the monitor's rate divided evenly (frame_rate.c match_hz); printf format with that frame rate when it is known
@@ -6262,6 +6280,8 @@ static const char *const text_nl[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_PROMPTS_KEYBOARD] = "Toetsenbord",
     [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "Toetsenbordaanwijzingen vereisen dat de installatie opnieuw wordt uitgevoerd (of tools/dkb_ps_prompts.py --keyboard)",
     [UI_MENU_STICK_DEADZONE] = "Dode zone van stick",
+    [UI_MENU_STICK_DEADZONE_LEFT] = "Dode zone linker stick",
+    [UI_MENU_STICK_DEADZONE_RIGHT] = "Dode zone rechter stick",
     [UI_MENU_STICK_DEADZONE_DESC] = "Stelt in hoe ver een stick moet bewegen voordat hij meetelt. Verhoog hem als het personage of de camera wegdrijft.",
     [UI_MENU_TRIGGER_THRESHOLD] = "Triggerdrempel",
     [UI_MENU_TRIGGER_THRESHOLD_DESC] = "Hoe ver ZL en ZR moeten worden ingedrukt om als ingedrukt te tellen. Lager reageert sneller.",
@@ -6792,7 +6812,7 @@ static const char *const text_zh_hant[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_LIMIT_DESC] = "遊戲每秒最多繪製的影格數。超過 60 屬於實驗性，且需要開啟「遊戲速度依時鐘」。"
                                "無限制屬於實驗性。",
     [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
-    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
+    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS", [UI_MENU_FPS_240] = "240 FPS",
     // the monitor's refresh rate; printf format with the rate in Hz when it is known
     [UI_MENU_FPS_DISPLAY] = "螢幕更新率", [UI_MENU_FPS_DISPLAY_HZ] = "螢幕更新率 (%.0f Hz)",
     // the monitor's rate divided evenly (frame_rate.c match_hz); printf format with that frame rate when it is known
@@ -6909,6 +6929,8 @@ static const char *const text_zh_hant[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_PROMPTS_KEYBOARD] = "鍵盤",
     [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "鍵盤提示需要重新執行安裝程式（或 tools/dkb_ps_prompts.py --keyboard）",
     [UI_MENU_STICK_DEADZONE] = "搖桿死區",
+    [UI_MENU_STICK_DEADZONE_LEFT] = "左搖桿死區",
+    [UI_MENU_STICK_DEADZONE_RIGHT] = "右搖桿死區",
     [UI_MENU_STICK_DEADZONE_DESC] = "設定搖桿要推多遠才會被偵測。若角色或鏡頭會自行漂移，請調高。",
     [UI_MENU_TRIGGER_THRESHOLD] = "扳機門檻",
     [UI_MENU_TRIGGER_THRESHOLD_DESC] = "ZL 與 ZR 要按多深才算按下。數值越低，反應越快。",
@@ -7431,7 +7453,7 @@ static const char *const text_ko[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_LIMIT_DESC] = "게임이 초당 그리는 최대 프레임 수예요. 60 초과는 실험적이며 게임 속도가 "
                                "시계를 따르도록 해야 해요. 무제한은 실험적이에요.",
     [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
-    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
+    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS", [UI_MENU_FPS_240] = "240 FPS",
     // the monitor's refresh rate; printf format with the rate in Hz when it is known
     [UI_MENU_FPS_DISPLAY] = "모니터 주사율", [UI_MENU_FPS_DISPLAY_HZ] = "모니터 주사율 (%.0f Hz)",
     // the monitor's rate divided evenly (frame_rate.c match_hz); printf format with that frame rate when it is known
@@ -7541,6 +7563,8 @@ static const char *const text_ko[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_PROMPTS_KEYBOARD] = "키보드",
     [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "키보드 안내를 쓰려면 설치 프로그램을 다시 실행해야 해요(또는 tools/dkb_ps_prompts.py --keyboard)",
     [UI_MENU_STICK_DEADZONE] = "스틱 데드존",
+    [UI_MENU_STICK_DEADZONE_LEFT] = "왼쪽 스틱 데드존",
+    [UI_MENU_STICK_DEADZONE_RIGHT] = "오른쪽 스틱 데드존",
     [UI_MENU_STICK_DEADZONE_DESC] = "스틱을 얼마나 움직여야 입력으로 인식할지 정해요. 캐릭터나 카메라가 저절로 움직이면 높이세요.",
     [UI_MENU_TRIGGER_THRESHOLD] = "트리거 인식 기준",
     [UI_MENU_TRIGGER_THRESHOLD_DESC] = "ZL과 ZR을 얼마나 눌러야 눌린 것으로 인식할지 정해요. 낮을수록 빨리 반응해요.",
@@ -8064,7 +8088,7 @@ static const char *const text_pl[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_LIMIT_DESC] = "Największa liczba klatek na sekundę, jaką rysuje gra. Powyżej 60 jest eksperymentalne i wymaga opcji Szybkość gry "
                                "podąża za zegarem. Bez limitu jest eksperymentalne.",
     [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
-    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
+    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS", [UI_MENU_FPS_240] = "240 FPS",
     // the monitor's refresh rate; printf format with the rate in Hz when it is known
     [UI_MENU_FPS_DISPLAY] = "Odświeżanie monitora", [UI_MENU_FPS_DISPLAY_HZ] = "Odświeżanie monitora (%.0f Hz)",
     // the monitor's rate divided evenly (frame_rate.c match_hz); printf format with that frame rate when it is known
@@ -8174,6 +8198,8 @@ static const char *const text_pl[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_PROMPTS_KEYBOARD] = "Klawiatura",
     [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "Podpowiedzi klawiatury wymagają ponownego uruchomienia instalatora (lub tools/dkb_ps_prompts.py --keyboard)",
     [UI_MENU_STICK_DEADZONE] = "Martwa strefa gałek",
+    [UI_MENU_STICK_DEADZONE_LEFT] = "Martwa strefa lewej gałki",
+    [UI_MENU_STICK_DEADZONE_RIGHT] = "Martwa strefa prawej gałki",
     [UI_MENU_STICK_DEADZONE_DESC] = "Ustawia, jak daleko musi się wychylić dowolna gałka, aby wychylenie zostało zarejestrowane. Zwiększ, jeśli postać lub kamera dryfuje.",
     [UI_MENU_TRIGGER_THRESHOLD] = "Próg spustów",
     [UI_MENU_TRIGGER_THRESHOLD_DESC] = "Jak mocno trzeba nacisnąć ZL i ZR, aby uznać je za wciśnięte. Niższa wartość reaguje szybciej.",
@@ -8693,7 +8719,7 @@ static const char *const text_th[UI_TEXT_COUNT] = {
     [UI_MENU_FPS_LIMIT_DESC] = "จำนวนเฟรมต่อวินาทีสูงสุดที่เกมวาด เกิน 60 เป็นการทดลองและต้องเปิด ความเร็วเกม "
                                "ตามนาฬิกา ไม่จำกัดเป็นการทดลอง",
     [UI_MENU_FPS_30] = "30 FPS", [UI_MENU_FPS_40] = "40 FPS", [UI_MENU_FPS_45] = "45 FPS",
-    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS",
+    [UI_MENU_FPS_60] = "60 FPS", [UI_MENU_FPS_90] = "90 FPS", [UI_MENU_FPS_120] = "120 FPS", [UI_MENU_FPS_144] = "144 FPS", [UI_MENU_FPS_240] = "240 FPS",
     // the monitor's refresh rate; printf format with the rate in Hz when it is known
     [UI_MENU_FPS_DISPLAY] = "ตามอัตรารีเฟรมของจอ", [UI_MENU_FPS_DISPLAY_HZ] = "ตามอัตรารีเฟรมของจอ (%.0f Hz)",
     // the monitor's rate divided evenly (frame_rate.c match_hz); printf format with that frame rate when it is known
@@ -8803,6 +8829,8 @@ static const char *const text_th[UI_TEXT_COUNT] = {
     [UI_MENU_PAD_PROMPTS_KEYBOARD] = "คีย์บอร์ด",
     [UI_MENU_PAD_PROMPTS_KEYBOARD_SETUP] = "ข้อความแนะนำของคีย์บอร์ดต้องรันการติดตั้งอีกครั้ง (หรือ tools/dkb_ps_prompts.py --keyboard)",
     [UI_MENU_STICK_DEADZONE] = "โซนไร้ผลของก้านอนาล็อก",
+    [UI_MENU_STICK_DEADZONE_LEFT] = "โซนไร้ผลของก้านอนาล็อกซ้าย",
+    [UI_MENU_STICK_DEADZONE_RIGHT] = "โซนไร้ผลของก้านอนาล็อกขวา",
     [UI_MENU_STICK_DEADZONE_DESC] = "กำหนดว่าต้องเลื่อนก้านอนาล็อกไกลแค่ไหนจึงจะรับค่า เพิ่มค่านี้หากตัวละครหรือกล้องเลื่อนเอง",
     [UI_MENU_TRIGGER_THRESHOLD] = "ค่าเริ่มของทริกเกอร์",
     [UI_MENU_TRIGGER_THRESHOLD_DESC] = "ต้องกด ZL และ ZR ลึกแค่ไหนจึงนับว่ากด ค่าต่ำกว่าตอบสนองเร็วกว่า",

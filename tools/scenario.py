@@ -104,6 +104,12 @@ def load(name):
     return s
 
 
+def last_press(s):
+    """The second of game time (60 frames each) at which the scenario's input script does its last thing."""
+    lines = ((s['dir'] or ROOT) / s['input']).read_text(encoding='utf-8').splitlines()
+    return max((int(w[0]) for w in map(str.split, lines) if w and w[0].isdigit()), default=0) / 60
+
+
 def save_dir(s):
     return s['dir'] or SAVES / s['save']
 
@@ -800,6 +806,11 @@ def main(argv=None):
         if not sep:
             ap.error(f'--env needs KEY=VALUE, got {item!r}')
         extra[k] = v
+    if a.seconds and a.seconds <= last_press(s):
+        # The release suite once played 20 "layers" for 25 s each with a script whose first press is at 25 s: every run
+        # ended on the title screen, which passes the HUD and black checks.
+        ap.error(f'--seconds {a.seconds:g} ends before the input script does ({last_press(s):.0f} s): the run would not '
+                 'reach the save')
     if not 1 <= a.jobs <= MAX_JOBS:
         ap.error(f'--jobs takes 1 to {MAX_JOBS}')
     faulting = {e.partition('=')[0]: e.partition('=')[2] for e in a.env}.get('DKB_FIX_VS_FAULT') == '0'

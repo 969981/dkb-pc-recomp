@@ -1,4 +1,4 @@
-DKB Recomp 0.7.2: a static recompilation of *Donkey Kong Bananza* (Switch 2) to a native Windows exe with a Vulkan renderer. It is still experimental (0.x). This is a patch release on top of 0.7.1: updates that recompile only what changed, a launcher that asks before each update and has a Settings page, achievements through RecompLauncher, the menu and the installer in all 14 languages the game ships, sound that comes back when the output stops, NVIDIA Reflex 2 Frame Warp, and Linux on AArch64.
+DKB Recomp 0.7.3: a static recompilation of *Donkey Kong Bananza* (Switch 2) to a native Windows exe with a Vulkan renderer. It is still experimental (0.x). This is a patch release on top of 0.7.1 (0.7.2 was never published; its changes are all here): updates that recompile only what changed, a launcher that asks before each update and has a Settings page, achievements through RecompLauncher, the menu and the installer in all 14 languages the game ships, sound that comes back when the output stops, NVIDIA Reflex 2 Frame Warp, and Linux on AArch64.
 
 **The packages hold no game data, and no release ever will.** You build the game on your own PC from your own dump of **1.0.0 or the 3.2.0 update**, given as a `.nup` or `.nx` file or as ExeFS and RomFS folders. Other updates are not supported.
 
@@ -6,8 +6,9 @@ DKB Recomp 0.7.2: a static recompilation of *Donkey Kong Bananza* (Switch 2) to 
 
 ### Updates in about a minute instead of ten
 - **An update recompiles only what changed.** Until now every update relifted the game and recompiled all 431 objects: on a Ryzen 7 5700X (6 jobs, the default) going from 0.7.1 to the next version took 682 s, 487 of them compiling. The setup now keeps its work folder (`.dkb-setup`, about 1.2 GB) beside the install folder instead of inside each new release folder, keeps the generated C and objects after the install, and compiles from a copy of the runtime that changes only where the files do. On the same PC an update with one runtime file changed took **58 s** (0.8 s of compiling), one with no code change **52 s**. This works the same through RecompLauncher.
-- **The update to 0.7.2 itself still builds everything once**, because the work folder moves. The updates after it are the quick ones.
+- **The update to 0.7.3 itself still builds everything once**, because the work folder moves. The updates after it are the quick ones.
 - The finish screen's *Delete build files* and `--clean` still free the 1.2 GB if you need the space; the next update then builds everything again.
+- **A full build uses more of your processor (thanks @byronlai99, #811)**: three quarters of the logical processors instead of always 6, as far as the memory allows (8 on a PC with 16 threads and 16 GB, 12 with 32 GB). `--jobs` still sets the number.
 
 ### The launcher (`DKB-Launcher.exe`)
 - **It asks about each new release (thanks @belezuera, #778)**: it checks when it opens, again every 6 hours while it stays open, and every 15 minutes when it is offline, then asks: *Update now*, *Later* or *Skip this version*. A skipped version stays skipped; a newer one asks again.
@@ -16,12 +17,16 @@ DKB Recomp 0.7.2: a static recompilation of *Donkey Kong Bananza* (Switch 2) to 
 
 ### Achievements through RecompLauncher
 - **The game reports the 56 achievements of the community's RecompLauncher list**: clearing each layer, the bosses and the ending, the five Bananzas, every fossil of a layer, the Challenge Courses and the four Countries, the quizzes, the outfits, the skill tree and more. They are read from your save, so what you already earned counts, and they arrive when the game saves.
-- **They need two things**: starting the game from RecompLauncher, and the list being published there. It was sent to RecompLauncher's team for review on 21 December; until it is approved, RecompLauncher shows none. Without RecompLauncher nothing changes and nothing is sent.
+- **They need two things**: starting the game from RecompLauncher, and the list being published there. RecompLauncher's team looked at it and asked for a public release with the achievements in it first, which is this one; the list goes back to them now, and until it is approved RecompLauncher shows none. Without RecompLauncher nothing changes and nothing is sent.
 - Checked on copies of players' saves, where 49 of the 56 are reached. The other seven need more than any of those saves has, so they are only tested on edited ones or not at all: every outfit, every outfit upgraded, the whole skill tree, every Quiztone quiz, every Smashintone challenge, every Bananza Rehearsal, and 20 minutes in DK Artist. Please report one that comes too early or not at all.
 
 ### Menu, languages and HUD
 - **The settings menu, the installer window and `DKB-Launcher.exe` speak all 14 languages the game ships**: English, Portuguese, Spanish, French, German, Italian (menu thanks to alewe), Dutch, Polish, Russian, Japanese, Korean, Thai, and Simplified and Traditional Chinese. They follow the system language; `menu_lang` sets the menu's. Corrections from native speakers are welcome.
 - **Hidden HUD elements are really hidden (#704, thanks @SixelAlexiS90)**: the counters and the objective stayed faintly visible at about 15 %.
+
+### Frame rate and controller
+- **A frame rate limit above 120 is held (#813, thanks @zigzagulouszagger)**: with 144 chosen in F1 > Display, or any higher number in `fps_limit`, the game still stopped at 120 because of a second, hidden ceiling. The number you choose now counts, up to 240, and the menu has a 240 choice. *Monitor refresh* and *Unlimited* still stop at 120 unless `realtime_max_fps` says otherwise.
+- **A dead zone for each stick (thanks @byronlai99, #809)**: F1 > Controls has separate sliders for the left and the right stick. The value you had applies to both until you move one.
 
 ### Graphics and platforms
 - **NVIDIA Reflex 2 Frame Warp (thanks @wbkepler, #746)**: `reflex2 = 1` moves each finished frame to the newest mouse turn just before it is shown, so the camera feels quicker. Off by default, for NVIDIA cards, and it needs `nvngx_latewarp.dll`, which is not included. Its author tested it on an RTX 5090.
@@ -35,11 +40,11 @@ DKB Recomp 0.7.2: a static recompilation of *Donkey Kong Bananza* (Switch 2) to 
 
 ## Issues fixed or answered
 
-#704 (faint HUD), #762, #776 (logging), #778, #784. Still waiting on players: #450, #769, #775, #776 (`fmz = 0`), #807.
+#704 (faint HUD), #762, #776 (logging), #778, #784, #813. Still waiting on players: #450, #769, #775, #776 (`fmz = 0`), #807.
 
 ## Thanks
 
-wbkepler (#746), joske (#777), brunoweierich-ctrl (#786 to #790), belezuera (#778), alewe (the Italian menu), icaromiguelxbox-art (#762), gagawawa (#776), SixelAlexiS90 (#704), the authors of the achievement list on RecompLauncher, elripalda (the achievements library), and everyone who sent logs, saves and recordings. Thank you.
+wbkepler (#746), joske (#777), byronlai99 (#809, #811), brunoweierich-ctrl (#786 to #790), belezuera (#778), alewe (the Italian menu), icaromiguelxbox-art (#762), gagawawa (#776), SixelAlexiS90 (#704), the authors of the achievement list on RecompLauncher, elripalda (the achievements library), and everyone who sent logs, saves and recordings. Thank you.
 
 ## Download
 
@@ -50,7 +55,7 @@ wbkepler (#746), joske (#777), brunoweierich-ctrl (#786 to #790), belezuera (#77
 | `dkb-release.txt` | the launcher | The version, file names, sizes and SHA-256 the launcher checks. |
 | `DKB-Setup-<version>-linux-x86_64.tar.gz` | Linux x86-64, kernel 6.7 or later | Preview. Source package with `setup.sh`. You install the system packages it lists (`./setup.sh --check`), then it runs the command-line installer. |
 | `DKB-Setup-<version>-x86_64.AppImage` | Linux x86-64 (SteamOS, any distribution with glibc 2.31 or later) | Preview. Self-contained: bundles Python, LLVM and a sysroot, so no system packages are needed. Make it executable and run it. |
-| `DKB-Setup-<version>-aarch64.AppImage` | Linux on 64-bit ARM | Preview, new in 0.7.2. The same as the x86-64 AppImage. |
+| `DKB-Setup-<version>-aarch64.AppImage` | Linux on 64-bit ARM | Preview, new in 0.7.3. The same as the x86-64 AppImage. |
 | `DKB-Setup-<version>-macos-arm64.zip` | macOS 14.4 or later, Apple silicon | Preview. Same idea with `setup.command`; the game runs on MoltenVK. The native Metal back end (`DKB_GPU=metal`) needs macOS 26 and a build with the macOS 26 SDK (Xcode 26); otherwise the game stays on MoltenVK and says why. |
 
 ## Requirements (Windows)
@@ -63,6 +68,7 @@ wbkepler (#746), joske (#777), brunoweierich-ctrl (#786 to #790), belezuera (#77
 ## Known issues
 
 - Crashes without a reproduction here yet: #126 (Lagoon to Hilltop tunnel), #642 and #573 (game objects freed while in use), #707, and one save that closes the game while it loads (#807). A save or an input recording (F1) helps most.
+- On AMD cards on Windows, the first visit to a scene can stop for a few seconds while the driver builds its pipelines (#794); the next visits do not.
 - Stray particles (sparks, orange droplets) in some places on AMD's Windows driver (#524, #571), and on one laptop a coloured haze around the player that comes and goes (#450).
 - On CPUs with 4 to 6 threads, heavy scenes such as the Hilltop Layer stay around 50 to 56 fps on 4 threads, limited by the game's own code (#141). `draw_distance = 50` draws about 45 % fewer objects.
 - macOS runs well below full speed: Metal has no geometry stage and no 64-bit floats, so both are emulated (#769, #151).
@@ -70,7 +76,7 @@ wbkepler (#746), joske (#777), brunoweierich-ctrl (#786 to #790), belezuera (#77
 
 ## Reporting a bug
 
-Open an issue with the log (`logs/dkb.log`), the build line at its top (`dkb 0.7.2+<commit>`), your GPU and driver, and what you did before it failed. F1 > Menu > Save bug report packs the logs, `dkb.ini` and the last input recording into one zip. **Never share generated files, keys or screenshots that show game content.** Questions and chat: the [Discord server](https://discord.gg/kCkDsqu37y) (#help, #bugs, and #brasil in Portuguese).
+Open an issue with the log (`logs/dkb.log`), the build line at its top (`dkb 0.7.3+<commit>`), your GPU and driver, and what you did before it failed. F1 > Menu > Save bug report packs the logs, `dkb.ini` and the last input recording into one zip. **Never share generated files, keys or screenshots that show game content.** Questions and chat: the [Discord server](https://discord.gg/kCkDsqu37y) (#help, #bugs, and #brasil in Portuguese).
 
 ## Support the project
 
@@ -78,4 +84,4 @@ Tips go to [ko-fi.com/lucasblippng](https://ko-fi.com/lucasblippng) or [GitHub S
 
 Roadmap: #10.
 
-**Full Changelog**: https://github.com/Lucas-blip-png/dkb-pc-recomp/compare/v0.7.1...v0.7.2
+**Full Changelog**: https://github.com/Lucas-blip-png/dkb-pc-recomp/compare/v0.7.1...v0.7.3

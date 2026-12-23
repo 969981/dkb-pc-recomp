@@ -24,7 +24,7 @@ def main():
                            extract_function(nvn, 'static uint64_t present_period('),
                            extract_function(nvn, 'static uint64_t pace('),
                            extract_function(nvn, 'NVN_API(nvnQueuePresentTexture)')]), encoding='utf-8')
-        bananza = ['jitter', 'subms', 'slow', 'alternating', 'resets', 'live', 'startup', 'off', 'fixed', 'original']
+        bananza = ['jitter', 'subms', 'slow', 'alternating', 'resets', 'live', 'startup', 'off', 'fixed', 'original', 'numeric']
         for title, modes in [(0, bananza), (143, ['totk'])]:
             exe = Path(tmp) / ('step.exe' if os.name == 'nt' else 'step')
             subprocess.run([args.cc, '-std=gnu11', '-O2', f'-DTEST_TITLE={title}', '-I', source / 'runtime',

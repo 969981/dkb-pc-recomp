@@ -205,7 +205,8 @@ def main(argv=None):
                          'on (the default): generate them. A later setup keeps the choice')
     ap.add_argument('--add-mod', type=Path, action='append',
                     help='copy a mod .zip into <dest>/mods/ and unpack it (repeatable); nothing is rebuilt')
-    ap.add_argument('--jobs', type=int, default=6, help='Bananza worker limit (default 6)')
+    ap.add_argument('--jobs', type=int, default=layouts.default_jobs(),
+                    help='Bananza worker limit (default: 75%% of the logical processors, as far as the memory allows)')
     ap.add_argument('--no-update-check', action='store_true',
                     help='do not ask GitHub for a newer release (also DKB_NO_UPDATE_CHECK=1)')
     args = ap.parse_args(argv)
