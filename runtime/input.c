@@ -7,6 +7,7 @@
 // thread of its own (input_motion_start). Every SDL call on the gamepad is made under `lock`.
 #include <math.h>
 #include <stdarg.h>
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -724,7 +725,18 @@ void hos_log(const char *fmt, ...) {
     rt_log("%s", buf);
 }
 int64_t hos_now_ns(void) { return (int64_t)plat_now_ns(); }
-int hos_sdl_init(uint32_t subsystems) { return SDL_InitSubSystem(subsystems) ? 1 : 0; }
+// Takes one reference on each subsystem for the whole run, however often it is asked. The bridge asks again every 5 s
+// while a DualSense shows no audio device of its own, and SDL counts its callers in 8 bits: the 256th made SDL start its
+// audio over, which frees the game's output stream. The game went silent after 21 minutes (#762), and opening the
+// stalled output again then crashed on the freed stream (#821).
+int hos_sdl_init(uint32_t subsystems) {
+    static _Atomic uint32_t held;
+    uint32_t want = subsystems & ~atomic_load(&held);
+    if (!want) return 1;
+    if (!SDL_InitSubSystem(want)) return 0;
+    atomic_fetch_or(&held, want);
+    return 1;
+}
 
 static int hd_is_loaded(void) { return plat_cas32(&hd_loaded, 0, 0); }
 static volatile int32_t hd_speaker_ver = -1;
