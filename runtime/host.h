@@ -306,6 +306,14 @@ extern const int rt_exefs_sha256_count;
 typedef struct { const char *module; uint32_t offset, size; const uint8_t *data; } RtModPatch;
 extern const RtModPatch rt_mod_patches[];
 extern const int rt_mod_patch_count;
+// subsdk modules added by mods (installer/exefs_patch.py write_modules). They are loaded from mod-exefs beside the
+// ExeFS folder, and need not have the SDK's start-up code.
+extern const char *const rt_mod_modules[];
+extern const int rt_mod_module_count;
+bool ldr_is_mod_module(const char *name);
+// The most modules a build may have: main, sdk and subsdk0..9. The runtime library is compiled before the layout is
+// known (the release ships it prebuilt), so its arrays have this size and rt_layout_count says how many there are.
+#define RT_MAX_MODULES 12
 extern const char rt_default_exefs[], rt_default_romfs[], rt_default_profile[];
 extern const int rt_game_version;                          // the game build: 111 (1.1.1), 121 (1.2.1) or 143 (1.4.3)
 extern const char rt_game_target[];                        // build target, including dkb100 and dkb458752
@@ -401,6 +409,7 @@ void dkb_native_aa_live(void);                             // re-read the Upscal
 float dkb_dlss_mode_ratio(const char *mode);
 int dkb_ui_overlay(void);                                  // wider than 16:9, or taller with Vert+
 int dkb_wide_fov(int pct);                                 // DKB_FOV through the Vert+ sites; 0 without them
+int dkb_wide_fov_eyes(float k);                            // stereo.c: k times the view for the eyes' edges; the same
 int dkb_wide_output(unsigned out[2]);                      // active mode; optional output gets its size or the stock size
 void dkb_wide_upscale_output(unsigned out[2]);             // Bananza: the size the game's upscaler writes
 int res_sizes(unsigned out[2], unsigned scene[2]);         // the output and scene sizes in effect (the game's own
@@ -426,8 +435,11 @@ void *rt_patch_page(void);                                 // the page the patch
 void rt_guard_stats(uint64_t *checks, uint64_t *misses);   // pointer guards run and page-cache misses since the last call
 void dkb_camera_init(void);                                // camera patch callbacks, before hostfn_seal
 void dkb_hud_init(void);                                   // HUD pane builder callback (dkb_hud.c), before hostfn_seal
-void dkb_hud_tick(void);                                   // hud_counters/objective/hearts fades; each present
+void dkb_hud_tick(void);                                   // the hud_* element fades (dkb_hud.c); each present
+uint64_t ov_hid_buttons(void);                             // ov_input.c: player 1's buttons at the game's last read
 void dkb_map_init(void);                                   // map screen enter and exit callbacks, before hostfn_seal
+void dkb_pad_actions_init(void);                           // the player action callbacks (trigger_effect_left/right), before hostfn_seal
+void dkb_pad_actions_tick(void);                           // hands the actions' trigger effects to the pad; each present
 void dkb_map_file_opened(const char *path);                // a stage file open ends the map bindings (input.c)
 void frame_step_init(void);                                // after rt_patches_init: the real-time step's first value
 int frame_step_realtime(void);                             // the real-time step is on: presents ignore the interval
