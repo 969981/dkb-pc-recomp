@@ -11,6 +11,7 @@ import hashlib
 import copy
 import importlib.util
 import json
+import lzma
 import os
 import platform
 import sys
@@ -49,6 +50,7 @@ NUP_SELECT = ('latest', 'base')
 POSIX = os.name != 'nt'
 EXE = '.exe' if os.name == 'nt' else ''
 CHUNK = 8 << 20
+PIPELINES = Path(__file__).with_name('pipelines.xz')   # a pipeline-keys.bin (runtime/pipe_keys.h): shader ids and draw states
 WIDE_SIZES = ('2560x1080', '3440x1440', '3840x1600', '5120x2160', '3840x1080', '5120x1440')
 # 16:10 screens: the UI keeps a centred 16:9 area and the overlay fills the bands above and below it; no edge HUD.
 TALL_SIZES = ('1280x800', '1680x1050', '1920x1200', '2560x1600')
@@ -1467,7 +1469,7 @@ class Shaders(Step):
 
     def key(self, ctx):
         return digest(ctx.keys['compile'], ctx.keys['dkb_translator'], ctx.keys['dkb_data'],
-                      sha256(ctx.layout.tools / 'dkb_shader_census.py'))
+                      sha256(ctx.layout.tools / 'dkb_shader_census.py'), sha256(PIPELINES))
 
     def current(self, ctx, record):
         return record.get('prepared') is True and (ctx.dest / 'shader-cache').exists()
@@ -1494,7 +1496,23 @@ class Shaders(Step):
             libraries = False
             ctx.reporter.warning('warn.dkb_libraries_failed', code=error.params.get('code'),
                                  log=str(error.params.get('log')))
+        if libraries and sys.platform != 'darwin':   # MoltenVK and Metal keep no such cache of the driver's
+            self.pipelines(ctx)
         return {'prepared': True, 'libraries': libraries}
+
+    def pipelines(self, ctx):
+        """Build the pipelines that runs through every stage met once, so the driver's disk cache has them on a first visit
+        (runtime/vk_pipeline.c vk_pipeline_warm_pipelines). Only an optimisation: a failure is logged and setup goes on."""
+        folder = ctx.temp / 'build' / 'pipelines'
+        owned_dir(ctx, folder)
+        try:
+            (folder / 'pipeline-keys.bin').write_bytes(lzma.decompress(PIPELINES.read_bytes()))
+            run_tool(ctx, self.id, [ctx.dest / ('dkb' + EXE), '--warm-pipelines'], cwd=ctx.dest,
+                     env={'DKB_PIPELINE_CACHE': str(folder / 'pipeline-cache.bin')}, name=f'{self.id}-pipelines')
+        except InstallError as error:
+            if error.id != 'dkb.tool_failed':
+                raise
+            ctx.reporter.log(f'{self.id}: the pipelines were not prepared (code {error.params.get("code")})')
 
 
 class WideLayouts(Step):
@@ -1845,6 +1863,15 @@ class Renhdrum(Step):
     download warns and setup goes on without it; the next setup tries again. --renhdrum off, recorded as
     state['renhdrum'] = 'off' so a later setup keeps it, fetches nothing and leaves files already there untouched."""
     id = 'dkb_renhdrum'
+
+    def enabled(self, ctx):
+        return renhdrum_platform() and ctx.state.get('renhdrum') != 'off'
+
+    def on_skip(self, ctx, reason):
+        if reason == 'disabled':
+            ctx.reporter.log('renhdrum: disabled; nothing fetched, files already there stay')
+            if renhdrum_platform() and renhdrum.outdated(ctx.dest):   # the new game refuses an older library
+                ctx.reporter.warning('warn.dkb_renhdrum_old')
 
     def key(self, ctx):
         return digest('renhdrum', renhdrum.TAG, ctx.state.get('renhdrum') or 'on')

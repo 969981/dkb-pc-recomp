@@ -499,3 +499,4 @@ int vk_pipeline_prepare_shaders(void);                     // vk_pipeline.c: --p
 int vk_pipeline_translate_shaders(void);                  // vk_pipeline.c: --translate-shaders (installer/bananza.py)
 int vk_pipeline_warm_shaders(void);                       // vk_pipeline.c: --warm-shaders (tools/build_game.py)
 int vk_pipeline_warm_shaders_if_needed(void);             // vk_pipeline.c: --warm-shaders-if-needed (launcher)
+int vk_pipeline_warm_pipelines(void);                     // vk_pipeline.c: --warm-pipelines (installer/bananza.py)

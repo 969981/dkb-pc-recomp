@@ -369,6 +369,7 @@
  "step.dkb_renhdrum": "RenHDrum-controllerhaptiek (kleine download van GitHub)",
  "phase.dkb_renhdrum.dkb_fetch": "De bibliotheek van RenHDrum downloaden uit zijn GitHub-release",
  "warn.dkb_renhdrum_failed": "RenHDrum kon niet worden gedownload ({file}: {detail}); de installatie gaat zonder verder. Voer de installatie opnieuw uit om het nogmaals te proberen.",
+ "warn.dkb_renhdrum_old": "In de installatie staat een oudere RenHDrum-bibliotheek die deze versie van het spel niet laadt. Vink de RenHDrum-optie aan en voer de installatie opnieuw uit om de gedetailleerde haptiek te behouden.",
  "warn.dkb_mod_zip_refused": "Mod-zip {zip} is niet uitgepakt: {detail}. Hij blijft in mods/; repareer of verwijder hem.",
  "warn.dkb_mod_zip_exists": "Mod-zip {zip} niet uitgepakt: de map mods/{folder} bestaat al. Verwijder de map om de zip opnieuw uit te pakken.",
  "info.dkb_mod_zip_unpacked": "Mod-zip {zip} uitgepakt naar mods/{folder}; de zip is verplaatst naar mods/.zips/.",

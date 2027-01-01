@@ -369,6 +369,7 @@
  "step.dkb_renhdrum": "Wibracje kontrolera RenHDrum (małe pobranie z GitHuba)",
  "phase.dkb_renhdrum.dkb_fetch": "Pobieranie biblioteki RenHDrum z jej wydania na GitHubie",
  "warn.dkb_renhdrum_failed": "Nie udało się pobrać RenHDrum ({file}: {detail}); instalator będzie kontynuował bez niego. Uruchom instalator ponownie, aby spróbować jeszcze raz.",
+ "warn.dkb_renhdrum_old": "W instalacji znajduje się starsza biblioteka RenHDrum, której ta wersja gry nie wczytuje. Aby zachować szczegółową haptykę, zaznacz opcję RenHDrum i uruchom instalator ponownie.",
  "warn.dkb_mod_zip_refused": "Archiwum zip moda {zip} nie zostało rozpakowane: {detail}. Pozostaje w mods/; napraw je lub usuń.",
  "warn.dkb_mod_zip_exists": "Archiwum zip moda {zip} nie zostało rozpakowane: folder mods/{folder} już istnieje. Usuń folder, aby rozpakować archiwum ponownie.",
  "info.dkb_mod_zip_unpacked": "Archiwum zip moda {zip} zostało rozpakowane do mods/{folder}; archiwum przeniesiono do mods/.zips/.",

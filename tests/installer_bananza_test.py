@@ -1139,6 +1139,18 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.assertEqual(self.run_install()[0], 0)
         self.assertEqual(self.calls, [], 'a retry must not run the crashing library build again')
 
+    @unittest.skipIf(sys.platform == 'darwin', 'no driver cache to fill there')
+    def test_shipped_pipelines_are_prepared_and_optional(self):
+        magic = []
+        def crash(ctx, step, command):
+            if str(command[-1]) == '--warm-pipelines':
+                magic.append((ctx.temp / 'build/pipelines/pipeline-keys.bin').read_bytes()[:12])
+                raise b.InstallError('dkb.tool_failed', step=step, code=1, log='pipelines.log')
+        code, events = self.run_install(crash)
+        self.assertEqual(code, 0, events)
+        self.assertEqual(magic, [b'TOTKPKEY' + (3).to_bytes(4, 'little')])   # runtime/pipe_keys.h KEYS_VERSION
+        self.assertTrue(b.statefile.load(self.dest, b.STATE)['steps']['dkb_shaders']['libraries'])
+
     def test_shader_cache_is_packed(self):
         code, events = self.run_install()
         self.assertEqual(code, 0, events)
@@ -1408,7 +1420,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         (self.romfs/'other.bin').write_bytes(b'a changed source')
         self.calls.clear()
         self.assertEqual(self.run_install()[0], 0)
-        self.assertEqual([step for step, _ in self.calls], ['dkb_data','lift','compile','dkb_shaders','dkb_shaders','dkb_shaders','dkb_wide']+['dkb_prompts']*12+['dkb_verify','dkb_verify'])
+        self.assertEqual([step for step, _ in self.calls], ['dkb_data','lift','compile','dkb_shaders','dkb_shaders','dkb_shaders','dkb_shaders','dkb_wide']+['dkb_prompts']*12+['dkb_verify','dkb_verify'])
 
     def test_source_mutation_during_pack_is_not_installed(self):
         def mutate(ctx, step, command):
@@ -1466,7 +1478,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         code, events = self.run_install()
         self.assertEqual(code, 0, events)
         self.assertEqual([step for step, _ in self.calls],
-                         ['compile', 'dkb_shaders', 'dkb_shaders', 'dkb_shaders', 'dkb_verify', 'dkb_verify'])
+                         ['compile', 'dkb_shaders', 'dkb_shaders', 'dkb_shaders', 'dkb_shaders', 'dkb_verify', 'dkb_verify'])
         self.assertEqual(generated.stat().st_mtime_ns, timestamp)
 
     def update_fixture(self):
@@ -1527,7 +1539,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.calls.clear()
         self.assertEqual(self.run_install()[0], 0)
         self.assertEqual([step for step, _ in self.calls],
-                         ['lift', 'compile', 'dkb_shaders', 'dkb_shaders', 'dkb_shaders', 'dkb_verify', 'dkb_verify'])
+                         ['lift', 'compile', 'dkb_shaders', 'dkb_shaders', 'dkb_shaders', 'dkb_shaders', 'dkb_verify', 'dkb_verify'])
 
     def test_corrupt_generated_output_is_regenerated_when_rebuilding(self):
         self.update_fixture()   # only the update keeps generated code and objects
@@ -1538,7 +1550,7 @@ assert '--full-build' in a and pathlib.Path(a[a.index('--expected')+1]).name=='e
         self.calls.clear()
         self.assertEqual(self.run_install()[0], 0)
         self.assertEqual([step for step, _ in self.calls],
-                         ['lift', 'compile', 'dkb_shaders', 'dkb_shaders', 'dkb_shaders', 'dkb_verify', 'dkb_verify'])
+                         ['lift', 'compile', 'dkb_shaders', 'dkb_shaders', 'dkb_shaders', 'dkb_shaders', 'dkb_verify', 'dkb_verify'])
 
     def test_already_packed_input_is_verified_and_copied(self):
         packed = self.root / 'packed input'

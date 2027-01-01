@@ -369,6 +369,7 @@
  "step.dkb_renhdrum": "RenHDrum controller haptics (small download from GitHub)",
  "phase.dkb_renhdrum.dkb_fetch": "Downloading RenHDrum's library from its GitHub release",
  "warn.dkb_renhdrum_failed": "RenHDrum could not be downloaded ({file}: {detail}); setup will continue without it. Rerun setup to try again.",
+ "warn.dkb_renhdrum_old": "An older RenHDrum library is in the install, and this version of the game does not load it. To keep detailed haptics, tick the RenHDrum option and run setup again.",
  "warn.dkb_mod_zip_refused": "Mod zip {zip} was not unpacked: {detail}. It stays in mods/; fix or remove it.",
  "warn.dkb_mod_zip_exists": "Mod zip {zip} not unpacked: the folder mods/{folder} already exists. Remove the folder to unpack the zip again.",
  "info.dkb_mod_zip_unpacked": "Mod zip {zip} unpacked into mods/{folder}; the zip moved to mods/.zips/.",

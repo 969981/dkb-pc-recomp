@@ -3591,7 +3591,9 @@ static void par_flush(VkExec *ex) {
 // held pass were still recording, 32-63 ms came before the walk's first change.
 static int par_defer_ok(const VkExec *ex) {
     if (par_defer_mode < 0) {
-        par_defer_mode = rt_knob("PAR_DEFER", "1");
+        // Off on Intel: with two replay threads, closing the map lost the device on an Iris Xe there (Windows, driver
+        // 101.x), and with the slices waited for it did not (#814).
+        par_defer_mode = rt_knob("PAR_DEFER", vk_caps.intel ? "0" : "1");
         rt_log("vk: the end of a sliced pass %s for its slices (DKB_PAR_DEFER=%s)",
                par_defer_mode == 2 ? "does not wait in the B blocks" : par_defer_mode ? "does not wait" : "waits",
                par_defer_mode == 2 ? "ab" : par_defer_mode ? "1" : "0");

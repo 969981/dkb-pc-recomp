@@ -369,6 +369,7 @@
  "step.dkb_renhdrum": "Vibración háptica del mando RenHDrum (descarga pequeña desde GitHub)",
  "phase.dkb_renhdrum.dkb_fetch": "Descargando la biblioteca de RenHDrum de su versión en GitHub",
  "warn.dkb_renhdrum_failed": "No se pudo descargar RenHDrum ({file}: {detail}); la instalación continuará sin él. Ejecuta la instalación de nuevo para reintentarlo.",
+ "warn.dkb_renhdrum_old": "La instalación tiene una biblioteca RenHDrum antigua y esta versión del juego no la carga. Para conservar la háptica detallada, marca la opción de RenHDrum y ejecuta la instalación de nuevo.",
  "warn.dkb_mod_zip_refused": "El zip del mod {zip} no se descomprimió: {detail}. Se queda en mods/; corrígelo o elimínalo.",
  "warn.dkb_mod_zip_exists": "El zip del mod {zip} no se descomprimió: la carpeta mods/{folder} ya existe. Elimina la carpeta para volver a descomprimir el zip.",
  "info.dkb_mod_zip_unpacked": "El zip del mod {zip} se descomprimió en mods/{folder}; el zip se movió a mods/.zips/.",

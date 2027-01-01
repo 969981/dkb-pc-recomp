@@ -141,8 +141,8 @@ static void test_spin_step_cadence_and_invariants(void) {
     assert(simulate_spin_triggers(240.0, 60.0, 1080.0, 0, 0) == 0);
     assert(simulate_spin_triggers(240.0, 66.7, 1080.0, 0, 0) == 0);
 
-    /* 2. dt >= 0.95 (near-60 FPS or slower) and dt <= 0 are strict no-ops: load s0 = [x0], leave s8 and every other reg intact. */
-    const float slow_dts[] = {0.95f, 0.97f, 0.99f, 1.0f, 1.5f, 2.0f, 0.0f, -1.0f};
+    /* 2. dt within 0.05 of whole ticks loads those ticks, dt <= 0 loads dt; s8 and every other reg stay intact. */
+    const float slow_dts[] = {0.95f, 0.97f, 0.99f, 1.0f, 1.001f, 1.9999999f, 2.0f, 0.0f, -1.0f};
     for (size_t i = 0; i < sizeof slow_dts / sizeof *slow_dts; i++) {
         float dt_mem = slow_dts[i];
         Cpu c, want;
@@ -156,7 +156,7 @@ static void test_spin_step_cadence_and_invariants(void) {
         c.x[0] = (uint64_t)(uintptr_t)&dt_mem;
         set_f32(&c, 8, 19.25f);
         want = c;
-        set_f32(&want, 0, dt_mem);
+        set_f32(&want, 0, dt_mem > 0 ? roundf(dt_mem) : dt_mem);
         spin_step(&c);
         assert(memcmp(&c, &want, sizeof c) == 0);
     }
@@ -285,10 +285,9 @@ static void test_spin_step_cadence_and_invariants(void) {
         c.x[19] = key;
         set_f32(&c, 8, 18.0f);
         want = c;
-        set_f32(&want, 0, dt_bypass);
+        set_f32(&want, 0, 1.0f);
         spin_step(&c);
         assert(memcmp(&c, &want, sizeof c) == 0);
-        assert(reg_f32(&c, 0) == dt_bypass);
         assert(reg_f32(&c, 8) == 18.0f);
 
         g_now_ns += 10000000ull;
@@ -322,17 +321,65 @@ static void test_spin_step_cadence_and_invariants(void) {
             float sx = (float)cos(rad), sy = (float)sin(rad);
             g_now_ns += (uint64_t)llround(frame_s * 1e9);
             spin_sim_step(&sim, sx, sy, dt, key, 1);
-            assert(sim.last_eff_dt == dt);
+            assert(sim.last_eff_dt == 1.0f);
             assert(sim.last_eff_rate == sim.last_raw_rate);
             if (sim.out_streak >= 15.0f && fabsf(sim.out_avg) >= 15.0f) hits++;
             t += frame_s;
         }
         assert(hits > 0);
     }
+
+    /* 8. Between 30 and 60 fps the ring gets one sample per 60 Hz tick, and the turn they add up to is the stick's. */
+    for (float fps = 33; fps < 58; fps += 4) {
+        float dt = 60.0f / fps;
+        uint64_t key = 0x9990020 + (uint64_t)fps;
+        double pushed = 0, turn = 0, want = 0;
+        g_now_ns += 1000000000ull;
+        for (int f = 0; f < 600; f++) {
+            Cpu c;
+            memset(&c, 0, sizeof c);
+            c.x[0] = (uint64_t)(uintptr_t)&dt;
+            c.x[19] = key;
+            float rate = 10.0f + (float)(f % 7);
+            set_f32(&c, 8, rate);
+            g_now_ns += (uint64_t)(dt / 60 * 1e9);
+            spin_step(&c);
+            float n = reg_f32(&c, 0);
+            assert(n == floorf(n));
+            pushed += n, turn += n * reg_f32(&c, 8), want += rate * dt;
+        }
+        assert(fabs(pushed - 600.0 * dt) <= 1.01 && fabs(turn - want) <= 17.0);
+    }
+}
+
+/* The game's loop after the hook: v = a * v + b until the step runs out. */
+static float follow(float v, float target, float a, float step) {
+    Cpu c;
+    memset(&c, 0, sizeof c);
+    set_f32(&c, 0, v), set_f32(&c, 1, step), set_f32(&c, 2, target * (1 - a)), set_f32(&c, 3, a);
+    follow_ticks(&c);
+    assert(reg_f32(&c, 4) == -1.0f);
+    float s = reg_f32(&c, 1);
+    v = reg_f32(&c, 0);
+    do v = v * reg_f32(&c, 3) + reg_f32(&c, 2), s += reg_f32(&c, 4);
+    while (s > 0);
+    return v;
+}
+
+static void test_follow_ticks(void) {
+    const float steps[] = {1.0f, 1.28f, 1.5f, 1.9f, 2.0f, 0.5f};
+    for (size_t i = 0; i < sizeof steps / sizeof *steps; i++) {
+        float v = 0, t = 0;
+        for (int f = 0; f < 40; f++) {
+            v = follow(v, 3.0f, 0.9f, steps[i]), t += steps[i];
+            assert(fabsf(v - 3.0f * (1 - powf(0.9f, t))) < 2e-5f);
+        }
+    }
 }
 
 int main(void) {
     test_spin_step_cadence_and_invariants();
+    test_follow_ticks();
     puts("stick_spin_test: ok");
     return 0;
 }

@@ -9,11 +9,12 @@ warning and setup goes on without the library. A newer release is taken by bumpi
 lets setup check each file. --renhdrum off (the window's checkbox) fetches nothing and leaves files already there alone.
 """
 import sys
+import platform
 from pathlib import Path
 
 from .fsr4 import FetchError, _get, _sha256
 
-TAG = 'v0.7.2'
+TAG = 'v0.9.1'
 RELEASE = 'https://github.com/trzz1214/RenHDrum/releases/download/' + TAG + '/'
 RAW = 'https://raw.githubusercontent.com/trzz1214/RenHDrum/' + TAG + '/'
 # (url, name in the install folder, size, SHA-256)
@@ -22,16 +23,19 @@ LICENSES = (
      'c5da914f2cab69c1719b4729f9a8af6db1dda3a721589846d3f06ec0703e9baf'),
     (RAW + 'LICENSE-APACHE', 'RenHDrum-LICENSE-APACHE', 11340,
      '484dc440af8a5875f0da8a64b127a155a9eca0c9006437e7d2bf811a84ab36af'),
-    (RAW + 'NOTICE', 'RenHDrum-NOTICE', 6179,
-     '60aaaf441287912ef8633f63ebaa5a582ac41085ef14daea0057eba0c7bacc6e'),
+    (RAW + 'NOTICE', 'RenHDrum-NOTICE', 9661,
+     'd525ce3db07b22ce60705e22ddc0e065da728304fd01d17ebd560745697f4a22'),
 )
-WINDOWS_FILES = ((RELEASE + 'renhdrum.dll', 'renhdrum.dll', 994304,
-                  '07fc2ca91172016d467016a556bd40fe50c6a884dd3ac03801180534a037c63d'),) + LICENSES
-LINUX_FILES = ((RELEASE + 'librenhdrum.so', 'librenhdrum.so', 1012168,
-                'fd444f1ef824ecbecb783fbab7860fad629fdfc63249afd8bfca8edea70cc5d7'),) + LICENSES
+WINDOWS_FILES = ((RELEASE + 'renhdrum.dll', 'renhdrum.dll', 2088960,
+                  '4961f1d3d03e64c74fbb0905c4b96c677b0744475defee9678a7007993885bfc'),) + LICENSES
+LINUX_X64_FILES = ((RELEASE + 'librenhdrum-linux-x64.so', 'librenhdrum.so', 2067688,
+                    '1f0c099bd1eab0a6c5da78a65486fbaf2d2164c90256fd4879e571d2e352d391'),) + LICENSES
+LINUX_ARM64_FILES = ((RELEASE + 'librenhdrum-linux-arm64.so', 'librenhdrum.so', 1942256,
+                      '78fb4e6afc331bb34c167445f1215692088b0eafb628809e84c189f482c7cb0c'),) + LICENSES
+LINUX_FILES = LINUX_ARM64_FILES if platform.machine().lower() in ('aarch64', 'arm64') else LINUX_X64_FILES
 FILES = LINUX_FILES if sys.platform.startswith('linux') else WINDOWS_FILES
 
-__all__ = ['FetchError', 'TAG', 'FILES', 'WINDOWS_FILES', 'LINUX_FILES', 'total_bytes', 'installed', 'fetch']
+__all__ = ['FetchError', 'TAG', 'FILES', 'WINDOWS_FILES', 'LINUX_FILES', 'total_bytes', 'installed', 'fetch', 'outdated']
 
 
 def total_bytes():
@@ -43,6 +47,15 @@ def installed(folder):
     try:
         return all((Path(folder) / name).stat().st_size == size and _sha256(Path(folder) / name) == sha
                    for _, name, size, sha in FILES)
+    except OSError:
+        return False
+
+
+def outdated(folder):
+    """True when folder holds a library other than the pinned one."""
+    _, name, _, sha = FILES[0]
+    try:
+        return _sha256(Path(folder) / name) != sha
     except OSError:
         return False
 

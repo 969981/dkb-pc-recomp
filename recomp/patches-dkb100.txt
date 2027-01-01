@@ -13,7 +13,7 @@ site hidproxy main 73bea0 9404d9d0 2a1f03e0   # bl sub_71008725E0 -> mov w0, wzr
 # x8 is dead here: 1ead28 calls 1eaf30, whose first instruction writes w8 before
 # reading it. Keep the controller's present interval at +0x40 and its original
 # load at 1ead2c; nvn_api_obj.c present_period uses the host cap with realtime on.
-set realtime DKB_REALTIME 0
+set realtime DKB_REALTIME 1
 site realtime main 1ead24 aa1303e0 @page:x8 b9400d01 b9005281 b9005681 aa1303e0
 
 # Clock producers divide 60 by the controller's integer FPS. Read the precise
@@ -42,6 +42,16 @@ site realtime main 1241c78 1e2e100c 9448397a  # fmov s12, #1.0, the loop bound
 site realtime main 1241c8c 2f00e40b d503201f  # movi d11, #0 on the path that skips the loop
 site realtime main 1241c90 2f00e40a d503201f  # movi d10, #0
 site realtime main 1241c94 2f00e409 d503201f  # movi d9, #0
+
+# The stick-spin detector pushes the stick's turn rate (s8) into a 90-entry ring ceil(dt) times per frame, loading dt
+# from [x0] into s0. runtime/frame_rate.c spin_step (patch page +0x280) gives one sample per 60 Hz tick at any step.
+site realtime main 2b1ccc bd400000 9486796d  # ldr s0, [x0] in stick spin ring update
+
+# Two envelope followers run v = a * v + (1 - a) * target once per started 60 Hz tick, ceil(step) times, so a fractional
+# step between 30 and 60 fps smoothed too often. runtime/frame_rate.c follow_ticks (patch page +0x310) stands in for the
+# fmov s4, #-1.0 before each loop and gives the closed form for a fractional step. The function saves LR in its prologue.
+site realtime main e4ea14 1e3e1004 9458063f  # fmov s4, #-1.0
+site realtime main e4ea98 1e3e1004 9458061e  # fmov s4, #-1.0
 
 # Optional Bananza virtual display and camera aspect. Values are supplied by
 # runtime/dkb_wide.c at page +0x100 (width), +0x104 (height), +0x108 (aspect),

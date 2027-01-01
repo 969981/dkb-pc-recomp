@@ -544,15 +544,15 @@ int probe_cfg(void) {
     int listed = 0;
     plat_setenv("DKB_REALTIME", NULL);
     plat_setenv("DKB_REALTIME", NULL);
-    CHECK(cfg_bool("DKB_REALTIME") == (rt_game_version != 0), "real-time default: Bananza off, TotK on");
-    CHECK(!cfg_meta("REALTIME")->live, "real-time opt-in needs a restart");
+    CHECK(cfg_bool("DKB_REALTIME"), "real-time default: on");
+    CHECK(!cfg_meta("REALTIME")->live, "the real-time step needs a restart");
     cfg_set("DKB_REALTIME", "1");
-    CHECK(cfg_bool("DKB_REALTIME"), "explicit real-time opt-in overrides the default");
+    CHECK(cfg_bool("DKB_REALTIME"), "explicit real-time on");
     cfg_set("DKB_REALTIME", "0");
     CHECK(!cfg_bool("DKB_REALTIME"), "explicit real-time opt-out overrides the default");
     static const char *const realtime_key[] = {"REALTIME"};
     cfg_reset(realtime_key, 1);
-    CHECK(cfg_bool("DKB_REALTIME") == (rt_game_version != 0), "reset restores the game's real-time default");
+    CHECK(cfg_bool("DKB_REALTIME"), "reset restores the real-time default");
     for (int i = 0; cfg_meta_at(i); i++) {
         const CfgMeta *m = cfg_meta_at(i);
         if (!*m->def) continue;

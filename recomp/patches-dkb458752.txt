@@ -4,13 +4,12 @@
 # InitializeNpad directly (main+0x758650, a 458752 address) and the host overrides that.
 
 
-# Experimental host-paced frame timing. The controller's common exit passes the
-# measured simulation rate from patch page +12 to the framework. Opt-in until
-# physics, camera and cutscene timing have been qualified across frame rates.
+# Host-paced frame timing. The controller's common exit passes the
+# measured simulation rate from patch page +12 to the framework.
 # x8 is dead here: 1ead28 calls 1eaf30, whose first instruction writes w8 before
 # reading it. Keep the controller's present interval at +0x40 and its original
 # load at 1ead2c; nvn_api_obj.c present_period uses the host cap with realtime on.
-set realtime DKB_REALTIME 0
+set realtime DKB_REALTIME 1
 site realtime main 204a54 aa1303e0 @page:x8 b9400d01 b9005281 b9005681 aa1303e0  # 1.0.0 1ead24
 
 # Clock producers divide 60 by the controller's integer FPS. Read the precise
@@ -49,7 +48,13 @@ site realtime main 13fada4 2f00e409 d503201f  # movi d9, #0
 # rate inserts repeated zero-delta pushes that break the 15-entry streak or dilute the average.
 # runtime/frame_rate.c spin_step (patch page +0x280) accumulates sub-60 Hz steps per detector instance (x19) and emits
 # one normalized 60 Hz sample each time accumulated dt reaches 1.0, returning s0 = 0.0 on intermediate frames.
-site realtime main 240b2c bd400000 94973dd5  # ldr s0, [x0] in stick spin ring update  [3.2.0 only]
+site realtime main 240b2c bd400000 94973dd5  # ldr s0, [x0] in stick spin ring update  [1.0.0 2b1ccc]
+
+# Two envelope followers run v = a * v + (1 - a) * target once per started 60 Hz tick, ceil(step) times, so a fractional
+# step between 30 and 60 fps smoothed too often. runtime/frame_rate.c follow_ticks (patch page +0x310) stands in for the
+# fmov s4, #-1.0 before each loop and gives the closed form for a fractional step. The function saves LR in its prologue.
+site realtime main f87170 1e3e1004 94622468  # fmov s4, #-1.0  [1.0.0 e4ea14]
+site realtime main f871f4 1e3e1004 94622447  # fmov s4, #-1.0  [1.0.0 e4ea98]
 
 # Optional Bananza virtual display and camera aspect. Values are supplied by
 # runtime/dkb_wide.c at page +0x100 (width), +0x104 (height), +0x108 (aspect),

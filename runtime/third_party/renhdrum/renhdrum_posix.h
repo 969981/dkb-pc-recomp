@@ -13,7 +13,10 @@
 #include <sched.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <strings.h>
+#include <sys/syscall.h>
 #include <time.h>
+#include <unistd.h>
 
 typedef int32_t LONG;
 typedef int64_t LONG64;
@@ -22,6 +25,7 @@ typedef uint32_t ULONG;
 typedef int BOOL;
 typedef void *HMODULE;
 typedef void *FARPROC;
+typedef uint64_t ULONGLONG;
 typedef union { int64_t QuadPart; } LARGE_INTEGER;
 
 #define WINAPI
@@ -144,5 +148,26 @@ static inline BOOL CloseHandle(HANDLE h) {
     free(h);
     return 1;
 }
+
+static inline DWORD GetCurrentThreadId(void) { return (DWORD)syscall(SYS_gettid); }
+static inline ULONGLONG GetTickCount64(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (ULONGLONG)t.tv_sec * 1000u + (ULONGLONG)t.tv_nsec / 1000000u;
+}
+#define _stricmp strcasecmp
+
+// A pthread condition cannot wait on a rwlock, so this one polls: callers re-check their state in a loop.
+typedef int CONDITION_VARIABLE;
+#define CONDITION_VARIABLE_INIT 0
+static inline BOOL SleepConditionVariableSRW(CONDITION_VARIABLE *cv, SRWLOCK *l, DWORD ms, ULONG flags) {
+    (void)cv; (void)ms; (void)flags;
+    struct timespec ts = {0, 200000L};
+    ReleaseSRWLockExclusive(l);
+    nanosleep(&ts, NULL);
+    AcquireSRWLockExclusive(l);
+    return 1;
+}
+static inline void WakeAllConditionVariable(CONDITION_VARIABLE *cv) { (void)cv; }
 
 #endif

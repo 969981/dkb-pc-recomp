@@ -369,6 +369,7 @@
  "step.dkb_renhdrum": "RenHDrumコントローラーハプティクス (GitHubからの小さなダウンロード)",
  "phase.dkb_renhdrum.dkb_fetch": "RenHDrumのGitHubリリースからライブラリをダウンロードしています",
  "warn.dkb_renhdrum_failed": "RenHDrumをダウンロードできませんでした ({file}: {detail})。セットアップはそれなしで続行します。やり直すには、セットアップをもう一度実行してください。",
+ "warn.dkb_renhdrum_old": "インストール先に古いRenHDrumライブラリがありますが、このバージョンのゲームでは読み込まれません。詳細な触覚を使い続けるには、RenHDrumのオプションにチェックを入れて、セットアップをもう一度実行してください。",
  "warn.dkb_mod_zip_refused": "Modのzip {zip}は展開されませんでした: {detail}。zipはmods/に残っています。修正するか、削除してください。",
  "warn.dkb_mod_zip_exists": "Modのzip {zip}は展開されませんでした: フォルダーmods/{folder}がすでに存在します。zipをもう一度展開するには、そのフォルダーを削除してください。",
  "info.dkb_mod_zip_unpacked": "Modのzip {zip}をmods/{folder}に展開しました。zipはmods/.zips/に移動しました。",

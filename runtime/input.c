@@ -744,11 +744,26 @@ static int hd_speaker_cfg(void) {
     int v = cfg_int("DKB_RENHDRUM_SPEAKER");
     return v < 0 ? 0 : v > 100 ? 100 : v;
 }
+static void hd_settings_apply(void) {
+    const char *keys[] = {"trigger_strength", "trigger_sensitivity"};
+    const char *cfgs[] = {"DKB_RENHDRUM_TRIGGER_STRENGTH", "DKB_RENHDRUM_TRIGGER_SENSITIVITY"};
+    const int max[] = {125, 2};
+    static int pushed[2];
+    for (int i = 0; i < 2; i++) {
+        // An unset key leaves what renhdrum.ini holds; one that was set and then reset goes back to the default.
+        if (!cfg_is_set(cfgs[i]) && !pushed[i]) continue;
+        pushed[i] = 1;
+        int v = cfg_int(cfgs[i]), old;
+        v = v < 0 ? 0 : v > max[i] ? max[i] : v;
+        if (rh_option_get(keys[i], &old) == 0 && old != v) rh_option_set(keys[i], v);
+    }
+}
 static void hd_speaker_sync(void) {
     if (!hd_is_loaded()) return;
     int32_t v = (int32_t)cfg_version();
     if (plat_xchg32(&hd_speaker_ver, v) == v) return;
     rh_set_speaker_volume(hd_speaker_cfg());
+    hd_settings_apply();
 }
 static void hd_attach(SDL_Gamepad *p) {
     // The bridge can claim virtual Pro Controller 2 devices. Our virtual Bluetooth pads
@@ -1034,6 +1049,7 @@ static void start(void) {
             plat_xchg32(&hd_speaker_ver, (int32_t)cfg_version());
             plat_xchg32(&hd_loaded, rh_load());
             int en = plat_cas32(&hd_enabled, -1, -1);
+            if (hd_is_loaded()) hd_settings_apply();
             if (hd_is_loaded() && en >= 0) rh_set_enabled(en);   // a setting applied before the library loaded
             rt_log(hd_is_loaded() ? "input: RenHDrum loaded (%s)" : "input: RenHDrum not used (%s)", rh_status_line());
         }

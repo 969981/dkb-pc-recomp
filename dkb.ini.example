@@ -5,13 +5,13 @@
 
 [frame rate]
 # Frame rate limit: 30, 40, 45, 60, 90, 120, 144, 240, any whole rate from 30 to 360, display (the refresh rate of the
-# window's monitor) or unlimited (no wait; with vk_present = fifo the monitor still caps it). Above 60 and unlimited
-# are experimental and need realtime = 1. Changes while the game runs take effect at once.
+# window's monitor) or unlimited (no wait; with vk_present = fifo the monitor still caps it). Anything other than 60
+# needs realtime = 1 (the default); above 60 is experimental. Changes while the game runs take effect at once.
 # fps_limit = 60
 # Older key, read only while fps_limit is unset: fps60 = 0 means a limit of 30.
 # fps60 = 1
-# Real-time frame step: game speed follows the clock instead of the frame count.
-# Bananza: experimental, defaults to 0. TotK: defaults to 1. Changing this needs a restart.
+# Real-time frame step: game speed follows the clock instead of the frame count, so one late frame costs its own delay
+# and does not drop the game to 30 fps. 0 keeps the game's own timing. Changing this needs a restart.
 # realtime = 1
 # Cloth simulation on the real-time clock. Needs realtime = 1.
 # cloth_realtime = 1
@@ -153,7 +153,7 @@
 [display]
 # Device profile: auto (the handheld the firmware names), desktop (none), deck, ally, legiongo or claw. Under a profile the
 # keys this file does not set default to fullscreen = 1, render_scale = game, vk_present = fifo and, per profile,
-# window_size = output_res = 1280x800 (deck, legiongo) or 1920x1080 (ally, claw), fps_limit = 40.
+# window_size = output_res = 1280x800 (deck, legiongo) or 1920x1080 (ally, claw).
 # Starting points, not measured yet. Read at start.
 # device_profile = auto
 # Presentation mode: mailbox (default when the driver offers it, vsync otherwise), fifo (vsync) or immediate.
@@ -481,13 +481,17 @@
 # HD rumble (Switch Pro Controller / Joy-Con): auto uses it on genuine pads, off (the default) sends plain rumble; several third-party Switch Pro pads broke with it (#363, #383).
 # rumble_hd = off
 # Detailed haptics through RenHDrum (DualSense, Switch Pro, Xbox pads) on Windows and Linux: auto uses its library
-# (renhdrum.dll, librenhdrum.so on Linux) when it sits next to the game (setup downloads RenHDrum 0.7.2), off (the
+# (renhdrum.dll, librenhdrum.so on Linux) when it sits next to the game (setup downloads RenHDrum 0.9.1), off (the
 # default) never loads it. Off by default because it reaches every pad, third-party ones too.
 # It sends HD packets to any 057E:2009 pad regardless of rumble_hd; a third-party Switch Pro pad that drops with rumble_hd = auto will do the same, set renhdrum = off.
 # renhdrum = off
 # DualSense controller speaker volume for RenHDrum's detailed haptics (0..100, live; default 60). 0 mutes the
 # controller speaker while keeping haptic vibration and adaptive triggers.
 # renhdrum_speaker = 60
+# Global trigger force after the independent action strengths (0..125, live; default 100).
+# renhdrum_trigger_strength = 100
+# Trigger sensitivity (0 low, 1 normal, 2 high; live; default 1).
+# renhdrum_trigger_sensitivity = 1
 # Strength of the DualSense trigger effects that follow DK's actions, through RenHDrum (0..100, live; default 70, 0 =
 # off), game version 3.2.0 only: L2 vibrates while he rolls; R2 pushes back while he digs, carries, aims and throws.
 # trigger_effect_left = 70

@@ -1337,18 +1337,48 @@ void plat_file_close(PlatFile *f) {
     if (f) CloseHandle((HANDLE)f);
 }
 
-int64_t plat_file_pread(PlatFile *f, void *buf, uint32_t n, uint64_t off) {
+// One positional read: its byte count with *err 0, or the Win32 error.
+static DWORD pread_once(HANDLE f, void *buf, uint32_t n, uint64_t off, DWORD *err) {
     static __thread HANDLE ev;
-    if (!ev && !(ev = CreateEventW(NULL, TRUE, FALSE, NULL))) return -1;
-    OVERLAPPED ov = {.Offset = (DWORD)off, .OffsetHigh = (DWORD)(off >> 32), .hEvent = ev};
     DWORD got = 0;
-    if (ReadFile((HANDLE)f, buf, n, &got, &ov)) return got;
-    DWORD e = GetLastError();
-    if (e == ERROR_IO_PENDING) {
-        if (GetOverlappedResult((HANDLE)f, &ov, &got, TRUE)) return got;
-        e = GetLastError();
+    *err = 0;
+    if (!ev && !(ev = CreateEventW(NULL, TRUE, FALSE, NULL))) return *err = GetLastError(), 0;
+    OVERLAPPED ov = {.Offset = (DWORD)off, .OffsetHigh = (DWORD)(off >> 32), .hEvent = ev};
+    if (ReadFile(f, buf, n, &got, &ov)) return got;
+    *err = GetLastError();
+    if (*err == ERROR_IO_PENDING) *err = GetOverlappedResult(f, &ov, &got, TRUE) ? 0 : GetLastError();
+    return *err ? 0 : got;
+}
+
+// The errors of a system that is out of memory for the moment: the page file is growing, or another program is about to
+// give some back. Nothing is wrong with the file, so the read is worth repeating.
+static int short_of_memory(DWORD e) {
+    return e == ERROR_NO_SYSTEM_RESOURCES || e == ERROR_COMMITMENT_LIMIT || e == ERROR_NOT_ENOUGH_MEMORY ||
+           e == ERROR_OUTOFMEMORY || e == ERROR_WORKING_SET_QUOTA || e == ERROR_NOT_ENOUGH_QUOTA;
+}
+
+// A read that fails because Windows is short of memory is repeated for up to PREAD_RETRY_MS: a caller that gets -1
+// stops the game (romfs.c "RomFS read failure", #851: 18225 of 18225 MB committed).
+#ifndef PREAD_RETRY_MS
+#define PREAD_RETRY_MS 15000u
+#endif
+int64_t plat_file_pread(PlatFile *f, void *buf, uint32_t n, uint64_t off) {
+    DWORD e, got = pread_once((HANDLE)f, buf, n, off, &e);
+    plat_read_err = plat_read_wait_ms = 0;
+    if (e && short_of_memory(e)) {
+        uint64_t t0 = GetTickCount64();
+        plat_read_err = e;
+        do {
+            Sleep(50);
+            got = pread_once((HANDLE)f, buf, n, off, &e);
+        } while (e && short_of_memory(e) && GetTickCount64() - t0 < PREAD_RETRY_MS);
+        plat_read_wait_ms = (uint32_t)(GetTickCount64() - t0);
     }
-    return e == ERROR_HANDLE_EOF ? 0 : e == ERROR_NOACCESS ? -2 : -1;
+    if (!e) return got;
+    if (e == ERROR_HANDLE_EOF) return 0;
+    if (e == ERROR_NOACCESS) return -2;
+    plat_read_err = e;
+    return -1;
 }
 
 int plat_file_id(PlatFile *f, PlatFileId *out) {

@@ -369,6 +369,7 @@
  "step.dkb_renhdrum": "RenHDrum 手把震動（從 GitHub 下載的小檔案）",
  "phase.dkb_renhdrum.dkb_fetch": "正在從 GitHub 發行版下載 RenHDrum 的函式庫",
  "warn.dkb_renhdrum_failed": "無法下載 RenHDrum（{file}：{detail}）；安裝程式會在沒有它的情況下繼續。請重新執行安裝程式再試一次。",
+ "warn.dkb_renhdrum_old": "安裝目錄中有舊版 RenHDrum 函式庫，這個版本的遊戲不會載入它。若要保留精細觸覺回饋，請勾選 RenHDrum 選項並重新執行安裝程式。",
  "warn.dkb_mod_zip_refused": "模組 zip {zip} 未被解壓縮：{detail}。它會保留在 mods/ 中；請修正或移除它。",
  "warn.dkb_mod_zip_exists": "模組 zip {zip} 未解壓縮：資料夾 mods/{folder} 已存在。請移除該資料夾，再重新解壓縮 zip。",
  "info.dkb_mod_zip_unpacked": "模組 zip {zip} 已解壓縮到 mods/{folder}；zip 已移到 mods/.zips/。",

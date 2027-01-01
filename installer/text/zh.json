@@ -351,6 +351,7 @@
  "step.dkb_renhdrum": "RenHDrum 手柄触觉（从 GitHub 小体积下载）",
  "phase.dkb_renhdrum.dkb_fetch": "从 RenHDrum 的 GitHub 发布页下载其库文件",
  "warn.dkb_renhdrum_failed": "无法下载 RenHDrum（{file}：{detail}）；安装程序将在没有它的情况下继续。可重新运行安装程序重试。",
+ "warn.dkb_renhdrum_old": "安装目录中有旧版 RenHDrum 库，此版本的游戏不会加载它。如需保留精细触觉，请勾选 RenHDrum 选项并重新运行安装程序。",
  "warn.dkb_mod_zip_refused": "模组压缩包 {zip} 未解压：{detail}。它仍留在 mods/ 中；请修复或删除。",
  "warn.dkb_mod_zip_exists": "模组压缩包 {zip} 未解压：文件夹 mods/{folder} 已存在。删除该文件夹后可再次解压。",
  "info.dkb_mod_zip_unpacked": "模组压缩包 {zip} 已解压到 mods/{folder}；压缩包已移至 mods/.zips/。",

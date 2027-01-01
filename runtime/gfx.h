@@ -177,7 +177,8 @@ typedef struct {
                                                                // their pass, in-pass barriers, pass restarts, layout
                                                                // transitions
 } GfxExecFrame;
-enum { GFX_TOOL_PREPARE_SHADERS, GFX_TOOL_TRANSLATE_SHADERS, GFX_TOOL_WARM_SHADERS, GFX_TOOL_WARM_SHADERS_IF_NEEDED };   // GfxBackend.shader_tool
+enum { GFX_TOOL_PREPARE_SHADERS, GFX_TOOL_TRANSLATE_SHADERS, GFX_TOOL_WARM_SHADERS, GFX_TOOL_WARM_SHADERS_IF_NEEDED,
+       GFX_TOOL_WARM_PIPELINES };   // GfxBackend.shader_tool
 enum { GFX_SPLASH_START, GFX_SPLASH_GUEST };                                            // GfxBackend.splash
 // GfxBackend.window_api: what the window system makes the window for. NONE opens no window (null back end).
 enum { GFX_WINDOW_NONE, GFX_WINDOW_VULKAN, GFX_WINDOW_METAL };

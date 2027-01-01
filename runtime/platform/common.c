@@ -2,6 +2,8 @@
 // events. Every OS shares them.
 #include "platform.h"
 
+_Thread_local uint32_t plat_read_err, plat_read_wait_ms;
+
 // ---- recursive mutex: owner is the holder's thread id (0 when free); only the holder writes depth.
 
 void plat_rmutex_lock(PlatRMutex *m) {

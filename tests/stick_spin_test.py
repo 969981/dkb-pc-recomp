@@ -43,6 +43,7 @@ def main():
         extract_function(fr_src, 'static float reg_f32('),
         extract_function(fr_src, 'static void set_f32('),
         extract_function(fr_src, 'static float ld_f32('),
+        extract_function(fr_src, 'static void follow_ticks('),
         extract_range(fr_src, '#define SPIN_ENTRIES', 'static void spin_step('),
     ])
 

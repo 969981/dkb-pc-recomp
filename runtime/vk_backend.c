@@ -803,6 +803,7 @@ static void vk_be_cpu_synced(uint64_t fence) {
 static int vk_be_shader_tool(int tool) {
     return tool == GFX_TOOL_PREPARE_SHADERS ? vk_pipeline_prepare_shaders()
          : tool == GFX_TOOL_TRANSLATE_SHADERS ? vk_pipeline_translate_shaders()
+         : tool == GFX_TOOL_WARM_PIPELINES ? vk_pipeline_warm_pipelines()
          : tool == GFX_TOOL_WARM_SHADERS_IF_NEEDED ? vk_pipeline_warm_shaders_if_needed() : vk_pipeline_warm_shaders();
 }
 

@@ -22,7 +22,8 @@
 // One 64-bit and one 32-bit store per present; the guest reads the floats on its own threads, and each stays finite
 // and in range whichever store it sees.
 //
-// Bananza 1.0.0 opts into experimental dynamic timing with DKB_REALTIME=1.
+// Bananza has the real-time step on by default since 0.7.4: with the game's own timing one late frame makes its
+// controller show every frame for two ticks, 30 fps, until it finds the load light again (#819, #853).
 // Its controller consumes an integer rate at patch page +12; its game clocks
 // consume the precise 60 Hz ratio at +8. The existing FPS limit sets the host cap.
 //
@@ -65,8 +66,12 @@ static unsigned sample_count, sample_next;
 
 static void step_store(float seconds) {
     if (seconds < step_min) seconds = step_min;   // a period rounded to ns can fall just below the guest's float
+    float ratio = seconds * 30.0f, interval = seconds * 60.0f, whole = roundf(interval);
+    // Bananza: a step within 1% of whole 60 Hz ticks is that many ticks. Loops that run once per started tick ran twice
+    // at 1.001 (a 59.94 Hz monitor), and code that truncates the step lost one of two at 1.9999999 (a limit of 30).
+    if (!rt_game_version && whole >= 1 && fabsf(interval - whole) <= 0.01f * whole)
+        interval = whole, seconds = whole / 60.0f, ratio = whole * 0.5f;
     step_now = seconds;
-    float ratio = seconds * 30.0f, interval = seconds * 60.0f;
     uint32_t lo, hi, iv;
     memcpy(&lo, &ratio, 4);
     memcpy(&hi, &seconds, 4);
@@ -160,17 +165,29 @@ static void damped_sum(Cpu *c) {
     set_f32(c, 12, INFINITY);
 }
 
-// Bananza 3.2.0 stick-spin ring update (recomp/patches-dkb458752.txt, site at main+240b2c).
-// f_70002409d0 pushes the stick's angular velocity (s8, deg per 60 Hz tick) into a 90-entry ring ceil(dt) times each
-// frame, loading dt into s0 from [x0]. Above 60 fps (0 < dt < 0.95), polling faster than the controller's HID report
+// Bananza envelope followers (the sites at main+f87170 and f871f4 in recomp/patches-dkb458752.txt, main+e4ea14 and
+// e4ea98 in patches-dkb100.txt). Each loop runs v = a * v + (1 - a) * target once per started 60 Hz tick, ceil(step)
+// times, so a step of 1.28 (47 fps) smoothed twice a frame. This stands in for the fmov s4, #-1.0 before the loop: on a
+// fractional step it sets v so that a single pass gives the closed form, target + (v - target) * a^step, and the step
+// to 1. Registers: s0 v, s1 the step, s2 (1 - a) * target, s3 a.
+static void follow_ticks(Cpu *c) {
+    float v = reg_f32(c, 0), step = reg_f32(c, 1), a = reg_f32(c, 3);
+    set_f32(c, 4, -1.0f);
+    if (!(step > 0 && step < 1000) || step == floorf(step) || !(a > 0 && a < 1)) return;
+    float target = reg_f32(c, 2) / (1.0f - a);
+    set_f32(c, 0, target + (v - target) * powf(a, step - 1.0f));
+    set_f32(c, 1, 1.0f);
+}
+
+// Bananza stick-spin ring update (the sites at main+240b2c in recomp/patches-dkb458752.txt, main+2b1ccc in
+// patches-dkb100.txt). The detector pushes the stick's angular velocity (s8, deg per 60 Hz tick) into a 90-entry ring
+// ceil(dt) times each frame, loading dt into s0 from [x0]. Above 60 fps, polling faster than the controller's HID report
 // rate creates repeated zero-delta frames that dilute the 15-entry spin average or break the streak after more than two
-// consecutive zero-delta pushes. This hook stands in for ldr s0, [x0]: at dt >= 0.95 (60 fps or slower, including the
-// near-60-fps bypass band where DKB_REALTIME=1 clock dithering hovers around 1.0) it leaves s0 and s8 as the game sees
-// them and clears any partial bucket for this detector instance (x19) so a stale partial bucket cannot carry across
-// full-tick frames; at 0 < dt < 0.95 it integrates each [0, 1.0] 60 Hz bucket per detector instance (x19), returning
-// s0 = 0.0 while next_dt < 1.0 and emitting one normalized sample (s0 = 1.0, out_rate = angle + rate * (1 - prev_dt))
-// when crossing 1.0 while carrying only rate * (next_dt - 1) into the next bucket so stopping leaves 0.0f remainder
-// without a decay tail.
+// consecutive zero-delta pushes; between 30 and 60 fps a dt of 1.28 pushed two samples a frame, filling the streak
+// early. This hook stands in for ldr s0, [x0]: a dt within 0.05 of whole ticks is that many, with s8 as the game has it,
+// and clears any partial bucket for this detector instance (x19). Any other dt fills 60 Hz buckets per instance: s0 is
+// the number of buckets this frame completes (0.0: none), s8 their mean rate, and only the rest of this frame's turn
+// carries over, so stopping leaves no decay tail.
 #define SPIN_ENTRIES 16
 static struct { uint64_t key, last_ns; float dt, angle; } spin_acc[SPIN_ENTRIES];
 static unsigned spin_next;
@@ -181,7 +198,9 @@ static void spin_step(Cpu *c) {
     set_f32(c, 0, dt);
     if (!(dt > 0.0f)) return;
     uint64_t key = c->x[19];
-    if (!(dt < 0.95f)) {
+    float ticks = roundf(dt);
+    if (dt > 1000.0f || (ticks >= 1.0f && fabsf(dt - ticks) <= 0.0501f)) {
+        if (dt <= 1000.0f) set_f32(c, 0, ticks);
         plat_mutex_lock(&spin_lock);
         for (unsigned i = 0; i < SPIN_ENTRIES; i++) {
             if (spin_acc[i].key == key) {
@@ -218,14 +237,13 @@ static void spin_step(Cpu *c) {
         set_f32(c, 0, 0.0f);
         return;
     }
-    float take = 1.0f - prev_dt;
-    float rem = next_dt - 1.0f;
-    float out_rate = spin_acc[i].angle + rate * take;
+    float whole = floorf(next_dt), rem = next_dt - whole;
+    float out_rate = (spin_acc[i].angle + rate * (whole - prev_dt)) / whole;
     spin_acc[i].dt = rem;
     spin_acc[i].angle = rate * rem;
     plat_mutex_unlock(&spin_lock);
     set_f32(c, 8, out_rate);
-    set_f32(c, 0, 1.0f);
+    set_f32(c, 0, whole);
 }
 
 void frame_step_init(void) {
@@ -246,7 +264,8 @@ void frame_step_init(void) {
             dkb_rate = (_Atomic uint32_t *)((uint8_t *)rt_patch_page() + 12);
             rt_register_host((uint64_t)(uintptr_t)rt_patch_page() + 0x250, blur_frames);   // radial blur lifetimes, both versions
             rt_register_host((uint64_t)(uintptr_t)rt_patch_page() + 0x260, damped_sum);    // damped velocity, both versions
-            rt_register_host((uint64_t)(uintptr_t)rt_patch_page() + 0x280, spin_step);     // stick spin ring cadence, 3.2.0
+            rt_register_host((uint64_t)(uintptr_t)rt_patch_page() + 0x280, spin_step);     // stick spin ring cadence, both versions
+            rt_register_host((uint64_t)(uintptr_t)rt_patch_page() + 0x310, follow_ticks);  // envelope followers, both versions
         }
         step_store((float)STEP_FIRST_S);
     }
@@ -258,8 +277,8 @@ void frame_step_init(void) {
     }
     frame_limit_live();   // DKB_FPS_LIMIT decides the set fps60 from the start
     if (!rt_game_version) {
-        rt_log("frame rate: Bananza %s", step_word ? "experimental dynamic step; host-paced frames" :
-               "original game timing (DKB_REALTIME=1 opts into experimental dynamic timing)");
+        rt_log("frame rate: Bananza %s", step_word ? "real-time step; host-paced frames" :
+               "original game timing (DKB_REALTIME=0)");
         return;
     }
     rt_log("frame rate: present interval %s, %s", rt_patch_enabled(fps60) ? "1..3 (above 30 fps)" : "2..3 (shipping 30 fps)",
@@ -322,6 +341,9 @@ static void frame_limit_live(void) {
     int asked = mx && *mx ? atoi(mx) : hz > 120 ? hz < REALTIME_MAX_HZ ? hz : REALTIME_MAX_HZ : 120, max_hz = asked;
     if (asked <= 0 || asked > REALTIME_MAX_HZ) max_hz = REALTIME_MAX_HZ;
     else if (asked < LIMIT_MIN_HZ) max_hz = LIMIT_MIN_HZ;
+    // At a limit of 60 or less no frame is meant to be shorter than the console's tick, so no step is either: after a
+    // late frame the average dips below 1/60 s, and code that counts whole ticks would lose one each time.
+    if (hz > 0 && hz <= 60 && max_hz > 60) max_hz = 60;
     if (!step_word || rt_game_version) max_hz = 0;   // not Bananza with the real-time step: no ceiling to hold
     if (hz == limit_hz && max_hz == rt_max_hz) return;
     if (max_hz != rt_max_hz) {
@@ -369,6 +391,8 @@ uint64_t frame_step_cap_ns(void) {
     if (limit_hz == LIMIT_MATCH) hz = match_hz(hz);
     if (hz > LIMIT_MAX_HZ) hz = LIMIT_MAX_HZ;
     if (rt_max_hz && hz > rt_max_hz) hz = rt_max_hz;
+    // 59.94 on a 59.94 Hz monitor, as the whole-vsync pacer has it, unless a lower ceiling is set.
+    if (limit_hz == 60 && hz == 60) hz = gfx_vsync_hz();
     return (uint64_t)(1e9 / hz + 0.5);
 }
 

@@ -286,6 +286,14 @@ cmd = ["{python}", "tests/plat_cond_test.py", "--cc", "{cc}"]
 platform = "linux"
 
 [[test]]
+name = "renhdrum-bridge"
+tier = 1
+area = "input"
+platform = "windows"
+cmd = ["{python}", "tests/renhdrum_bridge_test.py", "--cc", "{cc}"]
+paths = ["runtime/third_party/renhdrum/*", "tests/renhdrum_bridge_test.c", "tests/renhdrum_bridge_test.py"]
+
+[[test]]
 name = "renhdrum-posix"
 tier = 1
 area = "input"
@@ -637,6 +645,13 @@ tier = 1
 area = "os"
 cmd = ["{python}", "tests/long_path_test.py", "--cc", "{cc}", "--out", "{out}"]
 platform = "windows"   # MAX_PATH: the limit win32.c works around (#526)
+
+[[test]]
+name = "read-retry"
+tier = 1
+area = "os"
+cmd = ["{python}", "tests/read_retry_test.py", "--cc", "{cc}", "--out", "{out}"]
+platform = "windows"   # ReadFile's out-of-memory errors (#851)
 
 [[test]]
 name = "plat-sleep"

@@ -369,6 +369,7 @@
  "step.dkb_renhdrum": "RenHDrum-Controller-Haptik (kleiner Download von GitHub)",
  "phase.dkb_renhdrum.dkb_fetch": "Die Bibliothek von RenHDrum wird aus seiner GitHub-Veröffentlichung heruntergeladen",
  "warn.dkb_renhdrum_failed": "RenHDrum konnte nicht heruntergeladen werden ({file}: {detail}); das Setup macht ohne es weiter. Führe das Setup erneut aus, um es noch einmal zu versuchen.",
+ "warn.dkb_renhdrum_old": "Im Installationsordner liegt eine ältere RenHDrum-Bibliothek, die diese Version des Spiels nicht lädt. Um die detaillierte Haptik zu behalten, aktiviere die RenHDrum-Option und führe das Setup erneut aus.",
  "warn.dkb_mod_zip_refused": "Das Mod-Zip {zip} wurde nicht entpackt: {detail}. Es bleibt in mods/; korrigiere oder entferne es.",
  "warn.dkb_mod_zip_exists": "Das Mod-Zip {zip} wurde nicht entpackt: Der Ordner mods/{folder} existiert bereits. Entferne den Ordner, um das Zip erneut zu entpacken.",
  "info.dkb_mod_zip_unpacked": "Das Mod-Zip {zip} wurde nach mods/{folder} entpackt; das Zip wurde nach mods/.zips/ verschoben.",

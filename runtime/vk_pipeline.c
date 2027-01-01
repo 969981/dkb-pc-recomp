@@ -2402,6 +2402,7 @@ static struct {
     // prebuild progress (under P.lock)
     int loading;                       // the prewarm still queues records
     int warm;                          // vk_pipeline_prewarm owns the file (prebuild_start leaves it)
+    int tool;                          // --warm-pipelines: no game follows
     uint32_t left;                     // prebuild jobs queued or running
     uint32_t built, failed, promoted;
     double t0;                         // now_ms() when the prebuild started
@@ -3121,6 +3122,7 @@ void vk_pipeline_prewarm(void) {
 
     PlatThread *t[64];
     int nt = 0;
+    if (K.tool && cpus > 8) cpus = 8;   // setup may run beside other programs; a compile holds a lot of memory
     for (int i = 0; i < cpus && i < 64 && queued; i++)
         if ((t[nt] = plat_thread_new(warm_builder, NULL, "pipe prewarm"))) nt++;
     if (!nt) warm_builder(NULL);
@@ -3135,7 +3137,7 @@ void vk_pipeline_prewarm(void) {
     free(K.file);
     K.file = NULL;
     plat_mutex_unlock(&P.lock);
-    lb_start(pr_hist, fs_hist);
+    if (!K.tool) lb_start(pr_hist, fs_hist);
 }
 
 // ensure_init's hook: without a prewarm (DKB_PIPE_PREBUILD=0, or the device came up first elsewhere) the records
@@ -3818,6 +3820,19 @@ int vk_pipeline_warm_shaders(void) {
     }
     lb_warm_prepared(dir);
     return 0;
+}
+
+// dkb.exe --warm-pipelines (installer/bananza.py, after --warm-shaders): builds the pipelines of a key file once, so the
+// driver's disk cache holds them, and keeps nothing else. The installer points DKB_PIPELINE_CACHE at a temporary folder
+// with the list it ships. In the game a first visit then reads each pipeline back instead of compiling it. Handing the
+// game the list itself would stutter still less, but costs 40 s at the first start and 770 MiB of memory for good.
+int vk_pipeline_warm_pipelines(void) {
+    K.tool = 1;
+    vk_pipeline_async_enable();   // the key file is read, and its pipelines are built, only with the queue on, as in the game
+    vk_pipeline_prewarm();
+    if (!K.built) fprintf(stderr, "warm-pipelines: nothing built\n");
+    else printf("warm-pipelines: %u built, %u failed\n", K.built, K.failed);
+    return !K.built;
 }
 
 int vk_pipeline_warm_shaders_if_needed(void) {

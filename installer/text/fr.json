@@ -369,6 +369,7 @@
  "step.dkb_renhdrum": "Retour haptique des manettes RenHDrum (petit téléchargement depuis GitHub)",
  "phase.dkb_renhdrum.dkb_fetch": "Téléchargement de la bibliothèque de RenHDrum depuis sa version sur GitHub",
  "warn.dkb_renhdrum_failed": "Impossible de télécharger RenHDrum ({file} : {detail}) ; l'installation continue sans lui. Relancez l'installation pour réessayer.",
+ "warn.dkb_renhdrum_old": "L'installation contient une ancienne bibliothèque RenHDrum que cette version du jeu ne charge pas. Pour conserver le retour haptique détaillé, cochez l'option RenHDrum et relancez l'installation.",
  "warn.dkb_mod_zip_refused": "Le zip de mod {zip} n'a pas été décompressé : {detail}. Il reste dans mods/ ; corrigez-le ou supprimez-le.",
  "warn.dkb_mod_zip_exists": "Zip de mod {zip} non décompressé : le dossier mods/{folder} existe déjà. Supprimez le dossier pour décompresser de nouveau le zip.",
  "info.dkb_mod_zip_unpacked": "Le zip de mod {zip} a été décompressé dans mods/{folder} ; le zip a été déplacé dans mods/.zips/.",

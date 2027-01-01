@@ -62,7 +62,7 @@ static const char *const known[] = {
     "NVN2_MODE_TRACE", "NVN2_MODE_TRACE_START_MS", "NVN2_MODE_TRACE_DURATION_MS", "OBJMV", "OBJMV_PROGS", "OBJMV_READ", "ONE_PER_CORE", "OPERATION_MODE", "OQ_VISIBLE", "OUT_COMPONENTS", "OUTPUT_RES", "PAD_ACTIONS", "PAD_ACTIONS_TRACE", "PAD_BACKGROUND", "PAD_DEVICE", "PAD2_DEVICE", "PAD_FULLSCREEN_HOLD", "PAD_LAYOUT", "PAD_LIBUSB", "PAD_SHORTCUTS", "PAD_PROMPTS", "PAR_COLLECT_WALK", "PAR_DEFER", "PAR_DEFER_DEPTH", "PAR_FB", "PAR_FB_CHECK", "PAR_INDIRECT", "PASS_GPU", "PATCH_OUTPUT", "PATCH_SCENE", "PCACHE_GATE", "PCACHE_QUIET", "PERF_OVERLAY", "PERF_SLOW_GPU_MS", "PERF_SLOW_MS", "PIPELINE_CACHE", "PIPE_MEMO", "PIPE_PREBUILD", "PIPE_SKIP", "PIPE_SYNC", "PIPE_WAIT", "POOL_FINI_WAIT", "POOL_IMPORT_LOG", "POOL_LAZY",
     "PRESENT_HOLD", "PRESENT_SHOTS", "PREWARM_XLATE", "PROBE_MOVIE", "PROBE_MOVIE_SHOT", "PROFILE", "PROFILE_CHAINS", "PROFILE_DIR", "PROFILE_FRAMES",
     "PROFILE_MAIN", "PROFILE_RENDER", "PROFILE_REPLAY", "PROFILE_SLOW", "PROFILE_VQ", "PUSH_SKIP", "PUSH_STAGE", "RDOC", "RDOC_DIR", "RDOC_DLL", "REACTIVE_MASK", "REALTIME", "REALTIME_MAX_FPS", "REC_BEGIN", "REC_END", "REC_SUBMIT", "REEXEC", "REFLEX", "REFLEX2", "REFLEX2_PATH",
-    "RENDER_SCALE", "RENHDRUM", "RENHDRUM_SPEAKER", "SCENE_RES", "SCHED_HANDOFF", "REPLAY_ASYNC", "REPLAY_HELPERS", "REPLAY_PAR", "REPLAY_THREADS", "CALL_REF", "RESET_BATCH", "RESET_CPU_LIST", "RESET_FAST",
+    "RENDER_SCALE", "RENHDRUM", "RENHDRUM_SPEAKER", "RENHDRUM_TRIGGER_STRENGTH", "RENHDRUM_TRIGGER_SENSITIVITY", "SCENE_RES", "SCHED_HANDOFF", "REPLAY_ASYNC", "REPLAY_HELPERS", "REPLAY_PAR", "REPLAY_THREADS", "CALL_REF", "RESET_BATCH", "RESET_CPU_LIST", "RESET_FAST",
     "REPLAY_CHECK", "RESOLVE_CHECK", "ROMFS", "ROMFS_DIR", "ROMFS_INDEX", "ROMFS_MMAP", "ROMFS_MODS", "ROMFS_NUP", "ROMFS_PATCHES",
     "ROMFS_PROOF_DIR", "ROMFS_VERIFY", "RUMBLE", "RUMBLE_CURVE", "RUMBLE_HD", "RUMBLE_STRENGTH", "RUMBLE_TRIGGERS", "SHADER_CACHE",
     "SHADER_LOAD_QUEUE", "SHADER_MEMO", "SHADOW", "SHADOW_CMP", "SHADOW_CHECK", "SHADOW_FAR", "SHADOW_HIGH", "SHADOW_RATE", "SHADOW_RESYNC", "SHADOW_SNAP", "SHARED_FONTS", "SHARPNESS", "SHOTS", "SHOT_ASYNC", "SHOTS_DIR", "SHOTS_FULL", "SKIP_CS", "SKIP_FS", "SKIP_VS", "SMAA", "SMAA_BYPASS", "SPARSE_MIRROR_COPY", "SPEED_PROBE", "SPIRV_INLINE", "STALL_DUMP", "SPIN", "SPIN_HANDOFF_US", "SPLASH", "SPLASH_SHOTS", "SPLASH_TEST", "SPLASH_WATCH", "SPLIT_DRAWS", "SPLIT_US", "STAGED_BLK_CHECK", "STAGED_FETCH_TEST", "STAGED_INJECT", "STAGED_READ_PROBE", "STAGED_WB", "STAMP_BATCH", "STICK_DEADZONE", "STICK_DEADZONE_LEFT", "STICK_DEADZONE_RIGHT", "TRIGGER_EFFECT_LEFT", "TRIGGER_EFFECT_RIGHT", "TRIGGER_THRESHOLD", "SVC_SLOW", "SWITCH2", "SWKBD_ANSWER",
@@ -92,7 +92,7 @@ static const struct { const char *key, *section; } sections[] = {
     {"MENU_THEME", "menu"}, {"MENU_HINT", "menu"}, {"MENU_SCALE", "menu"}, {"DEBUG_MENU", "menu"}, {"MENU_LANG", "language"}, {"LANG", "language"}, {"OPERATION_MODE", "language"},
     {"VOLUME", "audio"}, {"MUSIC_VOLUME", "audio"}, {"AUDIO_CHANNELS", "audio"}, {"AUDIO_PERIOD", "audio"},
     {"MOTION", "input"}, {"GYRO_CALIBRATION", "input"}, {"GYRO_AUTO_BIAS", "input"}, {"GYRO_BIAS_X", "input"},
-    {"GYRO_BIAS_Y", "input"}, {"GYRO_BIAS_Z", "input"}, {"GYRO_BIAS_PAD", "input"}, {"RUMBLE_STRENGTH", "input"}, {"RUMBLE_CURVE", "input"}, {"RUMBLE_TRIGGERS", "input"}, {"RUMBLE_HD", "input"}, {"RENHDRUM", "input"}, {"RENHDRUM_SPEAKER", "input"}, {"TRIGGER_EFFECT_LEFT", "input"}, {"TRIGGER_EFFECT_RIGHT", "input"}, {"SWITCH2", "input"}, {"COOP", "input"}, {"COOP_PAD_DEVICE", "input"},
+    {"GYRO_BIAS_Y", "input"}, {"GYRO_BIAS_Z", "input"}, {"GYRO_BIAS_PAD", "input"}, {"RUMBLE_STRENGTH", "input"}, {"RUMBLE_CURVE", "input"}, {"RUMBLE_TRIGGERS", "input"}, {"RUMBLE_HD", "input"}, {"RENHDRUM", "input"}, {"RENHDRUM_SPEAKER", "input"}, {"RENHDRUM_TRIGGER_STRENGTH", "input"}, {"RENHDRUM_TRIGGER_SENSITIVITY", "input"}, {"TRIGGER_EFFECT_LEFT", "input"}, {"TRIGGER_EFFECT_RIGHT", "input"}, {"SWITCH2", "input"}, {"COOP", "input"}, {"COOP_PAD_DEVICE", "input"},
     {"PAD_BACKGROUND", "input"}, {"PAD_DEVICE", "input"}, {"PAD2_DEVICE", "input"}, {"PAD_FULLSCREEN_HOLD", "input"}, {"PAD_SHORTCUTS", "input"}, {"PAD_LAYOUT", "input"}, {"PAD_LIBUSB", "input"}, {"PAD_PROMPTS", "input"}, {"STICK_DEADZONE", "input"}, {"STICK_DEADZONE_LEFT", "input"}, {"STICK_DEADZONE_RIGHT", "input"}, {"TRIGGER_THRESHOLD", "input"}, {"MOUSE_CAMERA", "input"}, {"MOUSE_SENS", "input"}, {"INPUT_RECORD", "input"},
     {"BIND_A", "input"}, {"BIND_B", "input"}, {"BIND_X", "input"}, {"BIND_Y", "input"}, {"BIND_LCLICK", "input"},
     {"BIND_RCLICK", "input"}, {"BIND_L", "input"}, {"BIND_R", "input"}, {"BIND_ZL", "input"}, {"BIND_ZR", "input"},
@@ -241,6 +241,7 @@ static const CfgMeta metas[] = {
     {"RUMBLE_STRENGTH", "130", "0..300", LIVE}, {"RUMBLE_CURVE", "0.6", "0.2..1.5", LIVE},
     {"RUMBLE_TRIGGERS", "0", "0|1", LIVE}, {"RUMBLE_HD", "off", "auto|off", LIVE}, {"RENHDRUM", "off", "auto|off", RESTART},
     {"RENHDRUM_SPEAKER", "60", "0..100", LIVE},
+    {"RENHDRUM_TRIGGER_STRENGTH", "100", "0..125", LIVE}, {"RENHDRUM_TRIGGER_SENSITIVITY", "1", "0..2", LIVE},
     // dkb_pad_actions.c: strength of the DualSense trigger effects that follow DK's actions, through RenHDrum; 0 = none
     {"TRIGGER_EFFECT_LEFT", "70", "0..100", LIVE}, {"TRIGGER_EFFECT_RIGHT", "70", "0..100", LIVE},
     {"PAD_LAYOUT", "auto", "auto|nintendo|xbox|xbox_prompts", LIVE},
@@ -410,28 +411,26 @@ int cfg_load(const char *path) {
 //
 // The Steam Deck (LCD Jupiter, OLED Galileo; 1280x800, 16:10, 4 Zen 2 cores, RDNA 2 with 8 CUs sharing 16 GB): the game
 // at the screen's 1280x800 with its own 5/6 scene (the aspect patch gives the camera its 16:10, resolution.c, and the
-// romfs-patches-1280x800 overlay the HUD's); fullscreen and vsync, as gamescope composes Game Mode; 40 fps, which
-// divides 40 Hz (and 120 Hz on the OLED).
+// romfs-patches-1280x800 overlay the HUD's); fullscreen and vsync, as gamescope composes Game Mode.
 // The Windows handhelds follow it. Output sizes are the ones setup has HUD overlays for (tools/dkb_wide_layout.py):
 // 16:9 screens (ROG Ally family 1920x1080, MSI Claw A1M and Claw 7 AI+ 1920x1080) take a plain 1920x1080 and need none;
 // the 16:10 Legion Go (2560x1600) takes the Deck's 1280x800. The Claw 8 AI+ (1920x1200) is 16:10 but shares the claw
-// profile, so it letterboxes the 16:9 output until testers show it needs its own. FPS_LIMIT: 40 everywhere, which divides
-// the 120 Hz panels (Ally, Claw, Legion Go S); on the Legion Go's 144 Hz it does not, but 48 is not a choice of the
-// menu's frame rate row (menu.cpp row_fps_limit), so it waits for testers' numbers. All of these are starting points to replace with testers' numbers
-// (docs/tester-guide.md).
+// profile, so it letterboxes the 16:9 output until testers show it needs its own. No frame limit: the profiles named 40 fps, which
+// did nothing while Bananza kept the game's own timing, and no tester has measured it. All of these are starting points
+// to replace with testers' numbers (docs/tester-guide.md).
 // MENU_SCALE 120: the F1 menu a fifth larger, as a 7 to 8.8 inch screen held in the hands shows the desktop size at
 // well under half its height on a 24 inch monitor; 130 cut the tab names on the Deck's 1280x800.
 typedef struct { const char *name; struct { const char *key, *value; } kv[7]; } DeviceProfile;
 static const DeviceProfile PROFILES[] = {
     {"desktop", {{0}}},   // index 0: none
     {"deck", {{"FULLSCREEN", "1"}, {"WINDOW_SIZE", "1280x800"}, {"OUTPUT_RES", "1280x800"}, {"RENDER_SCALE", "game"},
-              {"VK_PRESENT", "fifo"}, {"FPS_LIMIT", "40"}, {"MENU_SCALE", "120"}}},
+              {"VK_PRESENT", "fifo"}, {"MENU_SCALE", "120"}}},
     {"ally", {{"FULLSCREEN", "1"}, {"WINDOW_SIZE", "1920x1080"}, {"OUTPUT_RES", "1920x1080"}, {"RENDER_SCALE", "game"},
-              {"VK_PRESENT", "fifo"}, {"FPS_LIMIT", "40"}, {"MENU_SCALE", "120"}}},
+              {"VK_PRESENT", "fifo"}, {"MENU_SCALE", "120"}}},
     {"legiongo", {{"FULLSCREEN", "1"}, {"WINDOW_SIZE", "1280x800"}, {"OUTPUT_RES", "1280x800"}, {"RENDER_SCALE", "game"},
-                  {"VK_PRESENT", "fifo"}, {"FPS_LIMIT", "40"}, {"MENU_SCALE", "120"}}},
+                  {"VK_PRESENT", "fifo"}, {"MENU_SCALE", "120"}}},
     {"claw", {{"FULLSCREEN", "1"}, {"WINDOW_SIZE", "1920x1080"}, {"OUTPUT_RES", "1920x1080"}, {"RENDER_SCALE", "game"},
-              {"VK_PRESENT", "fifo"}, {"FPS_LIMIT", "40"}, {"MENU_SCALE", "120"}}},
+              {"VK_PRESENT", "fifo"}, {"MENU_SCALE", "120"}}},
 };
 #define N_PROFILES ((int)(sizeof PROFILES / sizeof *PROFILES))
 static int profile = -1;   // index into PROFILES; -1 until profile_of
@@ -506,7 +505,7 @@ int vk_driver_env_apply(void) { return 0; }
 // nothing; 1..5 is Minimum, Low, Medium, High, Ultra; recommended picks the level the machine fits (cfg_preset_score).
 // A NULL cell leaves the key at the built-in default. On Bananza OUTPUT_RES is the game's virtual display (built-in
 // 2880x1620); the game draws its 3D smaller and upscales it unless SCENE_RES = full (level 4: DLAA with DLSS). No
-// frame limit here: below or above 60 it needs the experimental real-time step (frame_rate.c frame_limit_live).
+// frame limit here: it is the player's choice.
 // "dlss|fsr3" is DLSS in the Windows and Linux builds on an NVIDIA GPU with its model next to the executable
 // (nvngx_dlss.dll, libnvidia-ngx-dlss.so.<version>), FSR 3.1 otherwise (cfg_preset_resolve). Not applied under a
 // device profile, which has its own table.
@@ -720,9 +719,6 @@ const CfgMeta *cfg_meta_at(int i) {
     // no setting is present, including the menu's default marker and Reset.
     static const CfgMeta dkb_output = {"OUTPUT_RES", "2880x1620", NULL, RESTART};
     if (!rt_game_version && !strcmp(metas[i].key, "OUTPUT_RES")) return &dkb_output;
-    // Bananza timing is experimental; TotK retains its established default.
-    static const CfgMeta dkb_realtime = {"REALTIME", "0", "0|1", RESTART};
-    if (!rt_game_version && !strcmp(metas[i].key, "REALTIME")) return &dkb_realtime;
     return &metas[i];
 }
 

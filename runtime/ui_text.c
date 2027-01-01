@@ -342,8 +342,8 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_REALTIME] = "Game speed follows the clock",
     [UI_MENU_REALTIME_DESC] = "Steps the game by real time, so a slow frame does not slow the game down.",
     [UI_MENU_DKB_REALTIME] = "Allow higher frame rates",
-    [UI_MENU_DKB_REALTIME_DESC] = "Unlocks the Frame rate limit setting, including rates above 60 FPS. "
-                                "Game timing adapts as FPS changes. This mode is experimental.",
+    [UI_MENU_DKB_REALTIME_DESC] = "Game speed follows the real frame time, so a late frame no longer drops the game to 30 FPS. "
+                                  "Needed for limits other than 60. Off keeps the console's frame timing.",
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2 (experimental)",
     [UI_MENU_ANTILAG_DESC] = "AMD GPUs: each frame starts as late as it can, for less input delay. Shown only where the "
                              "driver supports it.",
@@ -415,6 +415,10 @@ static const char *const text_en[UI_TEXT_COUNT] = {
     [UI_MENU_TRIGGER_EFFECT_LEFT] = "L2 trigger effects (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_RIGHT] = "R2 trigger effects (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_DESC] = "Strength of the trigger effects that follow DK's actions: L2 vibrates while he rolls, R2 pushes back while he digs, carries, aims and throws. 0% turns them off.",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH] = "RenHDrum trigger strength",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH_DESC] = "Global trigger strength, applied once after the independent L2 and R2 action strengths. 0% disables trigger force.",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY] = "RenHDrum trigger sensitivity",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY_DESC] = "Trigger response sensitivity: 0 low, 1 normal, 2 high.",
     [UI_MENU_RENHDRUM_SPEAKER] = "Controller speaker volume (DualSense)",
     [UI_MENU_RENHDRUM_SPEAKER_DESC] = "Volume of the DualSense controller speaker used by RenHDrum's detailed haptics. Set it to 0% to mute the controller speaker while keeping haptic vibration and adaptive triggers.",
     [UI_MENU_SWITCH2] = "Switch 2 controllers (Bluetooth)",
@@ -970,8 +974,8 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_REALTIME] = "Скорость игры по часам",
     [UI_MENU_REALTIME_DESC] = "Игра идёт по реальному времени, медленный кадр её не замедляет.",
     [UI_MENU_DKB_REALTIME] = "Разрешить высокий FPS",
-    [UI_MENU_DKB_REALTIME_DESC] = "Позволяет выбрать лимит кадров, в том числе выше 60 FPS. "
-                                "Игровое время подстраивается под частоту кадров. Режим экспериментальный.",
+    [UI_MENU_DKB_REALTIME_DESC] = "Скорость игры следует реальному времени кадра, поэтому один поздний кадр больше не роняет игру до 30 FPS. "
+                                  "Нужно для лимитов, отличных от 60. Выкл. — тайминг кадров как на консоли.",
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2 (экспериментально)",
     [UI_MENU_ANTILAG_DESC] = "Видеокарты AMD: каждый кадр начинается как можно позже, задержка ввода меньше. "
                              "Показывается только там, где это поддерживает драйвер.",
@@ -1030,6 +1034,10 @@ static const char *const text_ru[UI_TEXT_COUNT] = {
     [UI_MENU_TRIGGER_EFFECT_LEFT] = "Эффекты курка L2 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_RIGHT] = "Эффекты курка R2 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_DESC] = "Сила эффектов курков, которые следуют за действиями DK: L2 вибрирует, пока он катится, R2 сопротивляется, когда он копает, несёт, целится и бросает. 0 % отключает их.",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH] = "Сила курков RenHDrum",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH_DESC] = "Общая сила курков, применяется один раз после отдельных настроек действий для L2 и R2. 0 % отключает сопротивление курков.",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY] = "Чувствительность курков RenHDrum",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY_DESC] = "Чувствительность отклика курков: 0 низкая, 1 обычная, 2 высокая.",
     [UI_MENU_RENHDRUM_SPEAKER] = "Громкость динамика контроллера (DualSense)",
     [UI_MENU_RENHDRUM_SPEAKER_DESC] = "Громкость встроенного динамика контроллера DualSense для детальной вибрации RenHDrum. Значение 0 % отключает звук динамика, сохраняя тактильную вибрацию и адаптивные триггеры.",
     [UI_MENU_SWITCH2] = "Контроллеры Switch 2 (Bluetooth)",
@@ -1660,7 +1668,8 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_REALTIME] = "游戏速度跟随真实时间",
     [UI_MENU_REALTIME_DESC] = "按真实时间推进游戏，慢帧不会让游戏变慢。",
     [UI_MENU_DKB_REALTIME] = "允许更高帧率",
-    [UI_MENU_DKB_REALTIME_DESC] = "解锁“帧率上限”设置，包括高于 60 FPS 的帧率。游戏计时会随 FPS 变化自适应。此模式属实验性。",
+    [UI_MENU_DKB_REALTIME_DESC] = "游戏速度跟随实际帧时间，偶尔一帧延迟不再让游戏掉到 30 FPS。"
+                                  "60 以外的帧率上限需要此项。关闭则保持主机的帧节奏。",
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2（实验性）",
     [UI_MENU_ANTILAG_DESC] = "AMD 显卡：每帧尽可能晚开始，以降低输入延迟。仅在驱动支持时显示。",
     [UI_MENU_REFLEX] = "NVIDIA Reflex",
@@ -1715,6 +1724,10 @@ static const char *const text_zh_hans[UI_TEXT_COUNT] = {
     [UI_MENU_TRIGGER_EFFECT_LEFT] = "L2 扳机效果（DualSense）",
     [UI_MENU_TRIGGER_EFFECT_RIGHT] = "R2 扳机效果（DualSense）",
     [UI_MENU_TRIGGER_EFFECT_DESC] = "跟随 DK 动作的扳机效果强度：翻滚时 L2 振动，挖掘、搬运、瞄准和投掷时 R2 产生阻力。设为 0% 可关闭。",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH] = "RenHDrum 扳机强度",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH_DESC] = "全局扳机强度，在 L2 和 R2 各自的动作强度之后统一应用一次。0% 会关闭扳机阻力。",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY] = "RenHDrum 扳机灵敏度",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY_DESC] = "扳机响应灵敏度：0 低，1 普通，2 高。",
     [UI_MENU_RENHDRUM_SPEAKER] = "手柄扬声器音量（DualSense）",
     [UI_MENU_RENHDRUM_SPEAKER_DESC] = "RenHDrum 精细触觉使用的 DualSense 手柄扬声器音量。设为 0% 可静音手柄扬声器，同时保留触觉振动和自适应扳机。",
     [UI_MENU_SWITCH2] = "Switch 2 手柄（蓝牙）",
@@ -2425,8 +2438,8 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_REALTIME] = "Velocidade do jogo segue o relógio",
     [UI_MENU_REALTIME_DESC] = "Avança o jogo pelo tempo real, então um quadro lento não deixa o jogo mais lento.",
     [UI_MENU_DKB_REALTIME] = "Permitir taxas de quadros maiores",
-    [UI_MENU_DKB_REALTIME_DESC] = "Libera a opção Limite de taxa de quadros, inclusive taxas acima de 60 FPS. "
-                                "O tempo do jogo se adapta conforme o FPS muda. Este modo é experimental.",
+    [UI_MENU_DKB_REALTIME_DESC] = "A velocidade do jogo segue o tempo real de cada quadro: um quadro atrasado não derruba mais o jogo para 30 FPS. "
+                                  "Necessário para limites diferentes de 60. Desligado, mantém o ritmo de quadros do console.",
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2 (experimental)",
     [UI_MENU_ANTILAG_DESC] = "GPUs AMD: cada quadro começa o mais tarde possível, para menos atraso nos comandos. Aparece só onde o "
                              "driver oferece suporte.",
@@ -2498,6 +2511,10 @@ static const char *const text_pt_br[UI_TEXT_COUNT] = {
     [UI_MENU_TRIGGER_EFFECT_LEFT] = "Efeitos do gatilho L2 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_RIGHT] = "Efeitos do gatilho R2 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_DESC] = "Intensidade dos efeitos de gatilho que acompanham as ações do DK: L2 vibra enquanto ele rola, R2 oferece resistência enquanto ele cava, carrega, mira e arremessa. 0% desativa.",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH] = "Força dos gatilhos do RenHDrum",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH_DESC] = "Força geral dos gatilhos, aplicada uma vez depois das intensidades separadas das ações em L2 e R2. 0% desativa a força dos gatilhos.",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY] = "Sensibilidade dos gatilhos do RenHDrum",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY_DESC] = "Sensibilidade da resposta dos gatilhos: 0 baixa, 1 normal, 2 alta.",
     [UI_MENU_RENHDRUM_SPEAKER] = "Volume do alto-falante do controle (DualSense)",
     [UI_MENU_RENHDRUM_SPEAKER_DESC] = "Volume do alto-falante do controle DualSense usado pela vibração detalhada do RenHDrum. Defina como 0% para silenciar o alto-falante do controle mantendo a vibração háptica e os gatilhos adaptativos.",
     [UI_MENU_SWITCH2] = "Controles do Switch 2 (Bluetooth)",
@@ -3082,8 +3099,8 @@ static const char *const text_it[UI_TEXT_COUNT] = {
     [UI_MENU_REALTIME] = "Velocità di gioco legata all'orologio",
     [UI_MENU_REALTIME_DESC] = "Fa avanzare il gioco in base al tempo reale, così un frame lento non lo rallenta.",
     [UI_MENU_DKB_REALTIME] = "Consenti frame rate più alti",
-    [UI_MENU_DKB_REALTIME_DESC] = "Sblocca l'opzione Limite di fps, compresi i valori sopra 60 FPS. "
-                                "La temporizzazione del gioco si adatta al variare degli FPS. Modalità sperimentale.",
+    [UI_MENU_DKB_REALTIME_DESC] = "La velocità del gioco segue il tempo reale dei frame: un frame in ritardo non fa più scendere il gioco a 30 FPS. "
+                                  "Serve per limiti diversi da 60. Disattivato mantiene i tempi della console.",
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2 (sperimentale)",
     [UI_MENU_ANTILAG_DESC] = "GPU AMD: ogni frame inizia il più tardi possibile, per ridurre il ritardo dei comandi. Visibile solo se il "
                              "driver lo supporta.",
@@ -3154,6 +3171,10 @@ static const char *const text_it[UI_TEXT_COUNT] = {
     [UI_MENU_TRIGGER_EFFECT_LEFT] = "Effetti del grilletto L2 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_RIGHT] = "Effetti del grilletto R2 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_DESC] = "Intensità degli effetti dei grilletti che seguono le azioni di DK: L2 vibra mentre rotola, R2 oppone resistenza mentre scava, trasporta, mira e lancia. 0% li disattiva.",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH] = "Forza dei grilletti RenHDrum",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH_DESC] = "Forza generale dei grilletti, applicata una volta dopo le intensità separate delle azioni di L2 e R2. 0% disattiva la forza dei grilletti.",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY] = "Sensibilità dei grilletti RenHDrum",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY_DESC] = "Sensibilità della risposta dei grilletti: 0 bassa, 1 normale, 2 alta.",
     [UI_MENU_RENHDRUM_SPEAKER] = "Volume altoparlante DualSense",
     [UI_MENU_RENHDRUM_SPEAKER_DESC] = "Volume dell'altoparlante del DualSense usato dall'aptica dettagliata di RenHDrum. Imposta 0% per silenziarlo mantenendo vibrazione aptica e grilletti adattivi.",
     [UI_MENU_SWITCH2] = "Controller Switch 2 (Bluetooth)",
@@ -3762,8 +3783,8 @@ static const char *const text_ja[UI_TEXT_COUNT] = {
     [UI_MENU_REALTIME] = "ゲームの速度を時計に合わせる",
     [UI_MENU_REALTIME_DESC] = "ゲームを実時間で進めるので、処理の遅いフレームがあってもゲームの速度は落ちません。",
     [UI_MENU_DKB_REALTIME] = "高フレームレートを許可",
-    [UI_MENU_DKB_REALTIME_DESC] = "「フレームレート制限」の設定を解放し、60 FPSを超える値も選べるようにします。"
-                                  "FPSが変わるとゲーム内のタイミングも合わせて変わります。このモードは試験的です。",
+    [UI_MENU_DKB_REALTIME_DESC] = "ゲームの進行が実際のフレーム時間に合わせて動くため、1フレーム遅れても30 FPSまで落ちなくなります。"
+                                  "60以外の制限に必要です。オフにすると本体と同じフレームタイミングになります。",
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2（試験的）",
     [UI_MENU_ANTILAG_DESC] = "AMD GPU向け: 各フレームをできるだけ遅く開始し、入力の遅延を減らします。ドライバーが"
                              "対応している場合のみ表示されます。",
@@ -3836,6 +3857,10 @@ static const char *const text_ja[UI_TEXT_COUNT] = {
     [UI_MENU_TRIGGER_EFFECT_LEFT] = "L2トリガーの効果（DualSense）",
     [UI_MENU_TRIGGER_EFFECT_RIGHT] = "R2トリガーの効果（DualSense）",
     [UI_MENU_TRIGGER_EFFECT_DESC] = "DKの動きに合わせたトリガー効果の強さです。転がっている間はL2が振動し、掘る、運ぶ、狙う、投げるときはR2に抵抗がかかります。0%でオフになります。",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH] = "RenHDrumのトリガーの強さ",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH_DESC] = "トリガー全体の強さです。L2とR2それぞれのアクションの強さを適用した後に一度だけ適用します。0%でトリガーの抵抗を無効にします。",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY] = "RenHDrumのトリガー感度",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY_DESC] = "トリガーの反応感度：0は低、1は標準、2は高。",
     [UI_MENU_RENHDRUM_SPEAKER] = "コントローラースピーカーの音量（DualSense）",
     [UI_MENU_RENHDRUM_SPEAKER_DESC] = "RenHDrumの高精細ハプティクスが使う、DualSenseコントローラーのスピーカーの音量です。"
                                       "0%にすると、ハプティクス振動とアダプティブトリガーはそのままで、コントローラーのスピーカーだけを消音します。",
@@ -4427,8 +4452,8 @@ static const char *const text_fr[UI_TEXT_COUNT] = {
     [UI_MENU_REALTIME] = "Vitesse du jeu liée à l'horloge",
     [UI_MENU_REALTIME_DESC] = "Fait avancer le jeu en temps réel : une image lente ne ralentit pas le jeu.",
     [UI_MENU_DKB_REALTIME] = "Autoriser des fréquences d'images plus élevées",
-    [UI_MENU_DKB_REALTIME_DESC] = "Déverrouille le réglage de la limite d'images par seconde, y compris au-delà de 60 FPS. "
-                                "Le rythme du jeu s'adapte aux variations des FPS. Ce mode est expérimental.",
+    [UI_MENU_DKB_REALTIME_DESC] = "La vitesse du jeu suit la durée réelle des images : une image en retard ne fait plus tomber le jeu à 30 FPS. "
+                                  "Nécessaire pour une limite autre que 60. Désactivé, le rythme de la console est conservé.",
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2 (expérimental)",
     [UI_MENU_ANTILAG_DESC] = "GPU AMD : chaque image démarre le plus tard possible, pour réduire le délai de réponse. Affiché uniquement lorsque "
                              "le pilote le prend en charge.",
@@ -4499,6 +4524,10 @@ static const char *const text_fr[UI_TEXT_COUNT] = {
     [UI_MENU_TRIGGER_EFFECT_LEFT] = "Effets de la gâchette L2 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_RIGHT] = "Effets de la gâchette R2 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_DESC] = "Intensité des effets de gâchette qui suivent les actions de DK : L2 vibre quand il roule, R2 résiste quand il creuse, porte, vise et lance. 0 % les désactive.",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH] = "Force des gâchettes RenHDrum",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH_DESC] = "Force globale des gâchettes, appliquée une fois après les intensités séparées des actions sur L2 et R2. 0% désactive la résistance des gâchettes.",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY] = "Sensibilité des gâchettes RenHDrum",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY_DESC] = "Sensibilité de la réponse des gâchettes : 0 faible, 1 normale, 2 élevée.",
     [UI_MENU_RENHDRUM_SPEAKER] = "Volume du haut-parleur de la manette (DualSense)",
     [UI_MENU_RENHDRUM_SPEAKER_DESC] = "Volume du haut-parleur de la manette DualSense utilisé par le retour haptique détaillé de RenHDrum. Réglez-le sur 0 % pour couper le haut-parleur de la manette tout en gardant les vibrations haptiques et les gâchettes adaptatives.",
     [UI_MENU_SWITCH2] = "Manettes Switch 2 (Bluetooth)",
@@ -5140,8 +5169,8 @@ static const char *const text_de[UI_TEXT_COUNT] = {
     [UI_MENU_REALTIME] = "Spieltempo folgt der Uhr",
     [UI_MENU_REALTIME_DESC] = "Schaltet das Spiel nach Echtzeit weiter, sodass ein langsames Bild das Spiel nicht verlangsamt.",
     [UI_MENU_DKB_REALTIME] = "Höhere Bildraten zulassen",
-    [UI_MENU_DKB_REALTIME_DESC] = "Schaltet die Einstellung „Bildratenlimit“ frei, auch für Raten über 60 FPS. "
-                                  "Das Spieltempo passt sich an, wenn sich die FPS ändern. Dieser Modus ist experimentell.",
+    [UI_MENU_DKB_REALTIME_DESC] = "Das Spieltempo folgt der echten Bilddauer: Ein verspätetes Bild lässt das Spiel nicht mehr auf 30 FPS fallen. "
+                                  "Nötig für andere Limits als 60. Aus behält das Bild-Timing der Konsole bei.",
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2 (experimentell)",
     [UI_MENU_ANTILAG_DESC] = "AMD-GPUs: Jedes Bild beginnt so spät wie möglich, für weniger Eingabeverzögerung. "
                              "Wird nur angezeigt, wo der Treiber es unterstützt.",
@@ -5223,6 +5252,10 @@ static const char *const text_de[UI_TEXT_COUNT] = {
     [UI_MENU_TRIGGER_EFFECT_LEFT] = "L2-Triggereffekte (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_RIGHT] = "R2-Triggereffekte (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_DESC] = "Stärke der Triggereffekte, die DKs Aktionen folgen: L2 vibriert, während er rollt, R2 leistet Widerstand, während er gräbt, trägt, zielt und wirft. 0 % schaltet sie aus.",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH] = "RenHDrum-Triggerstärke",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH_DESC] = "Gesamtstärke der Trigger, einmal nach den getrennten Aktionsstärken von L2 und R2 angewendet. 0% schaltet den Triggerwiderstand ab.",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY] = "RenHDrum-Triggerempfindlichkeit",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY_DESC] = "Ansprechempfindlichkeit der Trigger: 0 niedrig, 1 normal, 2 hoch.",
     [UI_MENU_RENHDRUM_SPEAKER] = "Lautstärke des Controller-Lautsprechers (DualSense)",
     [UI_MENU_RENHDRUM_SPEAKER_DESC] = "Lautstärke des DualSense-Lautsprechers, den das detaillierte Haptik-Feedback von RenHDrum "
                                       "nutzt. Bei 0 % ist der Controller-Lautsprecher stumm, Haptik-Vibration und adaptive "
@@ -5862,8 +5895,8 @@ static const char *const text_es[UI_TEXT_COUNT] = {
     [UI_MENU_REALTIME] = "La velocidad del juego sigue al reloj",
     [UI_MENU_REALTIME_DESC] = "Avanza el juego según el tiempo real, de modo que un fotograma lento no ralentiza el juego.",
     [UI_MENU_DKB_REALTIME] = "Permitir más fotogramas por segundo",
-    [UI_MENU_DKB_REALTIME_DESC] = "Desbloquea el ajuste Límite de fotogramas, incluidas las tasas superiores a 60 FPS. "
-                                "El ritmo del juego se adapta a los cambios de FPS. Este modo es experimental.",
+    [UI_MENU_DKB_REALTIME_DESC] = "La velocidad del juego sigue el tiempo real de cada fotograma: uno tardío ya no hace caer el juego a 30 FPS. "
+                                  "Necesario para límites distintos de 60. Desactivado conserva el ritmo de la consola.",
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2 (experimental)",
     [UI_MENU_ANTILAG_DESC] = "GPU de AMD: cada fotograma empieza lo más tarde posible, para reducir el retardo de entrada. Solo se muestra donde el "
                              "controlador lo admite.",
@@ -5934,6 +5967,10 @@ static const char *const text_es[UI_TEXT_COUNT] = {
     [UI_MENU_TRIGGER_EFFECT_LEFT] = "Efectos del gatillo L2 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_RIGHT] = "Efectos del gatillo R2 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_DESC] = "Intensidad de los efectos de gatillo que siguen las acciones de DK: L2 vibra mientras rueda, R2 opone resistencia mientras cava, carga, apunta y lanza. 0% los desactiva.",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH] = "Fuerza de los gatillos de RenHDrum",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH_DESC] = "Fuerza general de los gatillos, aplicada una vez después de las intensidades separadas de las acciones de L2 y R2. 0% desactiva la fuerza de los gatillos.",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY] = "Sensibilidad de los gatillos de RenHDrum",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY_DESC] = "Sensibilidad de la respuesta de los gatillos: 0 baja, 1 normal, 2 alta.",
     [UI_MENU_RENHDRUM_SPEAKER] = "Volumen del altavoz del mando (DualSense)",
     [UI_MENU_RENHDRUM_SPEAKER_DESC] = "Volumen del altavoz del mando DualSense que usa la vibración detallada de RenHDrum. Ponlo al 0% para silenciar el altavoz del mando conservando la vibración háptica y los gatillos adaptativos.",
     [UI_MENU_SWITCH2] = "Mandos de Switch 2 (Bluetooth)",
@@ -6517,8 +6554,8 @@ static const char *const text_nl[UI_TEXT_COUNT] = {
     [UI_MENU_REALTIME] = "Spelsnelheid volgt de klok",
     [UI_MENU_REALTIME_DESC] = "Laat het spel in echte tijd voortgaan, zodat een trage frame het spel niet vertraagt.",
     [UI_MENU_DKB_REALTIME] = "Hogere framerates toestaan",
-    [UI_MENU_DKB_REALTIME_DESC] = "Ontgrendelt de instelling Framerate-limiet, ook voor framerates boven 60 FPS. "
-                                "De timing van het spel past zich aan als de FPS verandert. Deze modus is experimenteel.",
+    [UI_MENU_DKB_REALTIME_DESC] = "De spelsnelheid volgt de echte frametijd: één laat frame laat het spel niet meer naar 30 FPS zakken. "
+                                  "Nodig voor andere limieten dan 60. Uit houdt de frametiming van de console aan.",
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2 (experimenteel)",
     [UI_MENU_ANTILAG_DESC] = "AMD-GPU's: elk frame begint zo laat mogelijk, voor minder invoervertraging. Alleen getoond waar de "
                              "driver het ondersteunt.",
@@ -6589,6 +6626,10 @@ static const char *const text_nl[UI_TEXT_COUNT] = {
     [UI_MENU_TRIGGER_EFFECT_LEFT] = "L2-triggereffecten (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_RIGHT] = "R2-triggereffecten (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_DESC] = "Sterkte van de triggereffecten die de acties van DK volgen: L2 trilt terwijl hij rolt, R2 geeft weerstand terwijl hij graaft, draagt, richt en gooit. 0% zet ze uit.",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH] = "Triggersterkte van RenHDrum",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH_DESC] = "Algemene triggersterkte, eenmaal toegepast na de afzonderlijke actiesterktes van L2 en R2. 0% schakelt de triggerweerstand uit.",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY] = "Triggergevoeligheid van RenHDrum",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY_DESC] = "Gevoeligheid van de triggerrespons: 0 laag, 1 normaal, 2 hoog.",
     [UI_MENU_RENHDRUM_SPEAKER] = "Volume controllerspeaker (DualSense)",
     [UI_MENU_RENHDRUM_SPEAKER_DESC] = "Volume van de speaker van de DualSense-controller die de gedetailleerde haptiek van RenHDrum gebruikt. Zet het op 0% om de controllerspeaker te dempen met behoud van haptische trilling en adaptieve triggers.",
     [UI_MENU_SWITCH2] = "Switch 2-controllers (Bluetooth)",
@@ -7193,8 +7234,8 @@ static const char *const text_zh_hant[UI_TEXT_COUNT] = {
     [UI_MENU_REALTIME] = "遊戲速度依時鐘",
     [UI_MENU_REALTIME_DESC] = "依實際時間推進遊戲，因此單一影格變慢時，遊戲不會跟著變慢。",
     [UI_MENU_DKB_REALTIME] = "允許更高幀率",
-    [UI_MENU_DKB_REALTIME_DESC] = "解除幀率上限設定的限制，包含超過 60 FPS 的幀率。"
-                                  "遊戲的計時會隨 FPS 調整。此模式屬於實驗性。",
+    [UI_MENU_DKB_REALTIME_DESC] = "遊戲速度會跟隨實際影格時間，偶爾一格延遲不再讓遊戲掉到 30 FPS。"
+                                  "60 以外的幀率上限需要此項。關閉則保持主機的影格節奏。",
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2（實驗性）",
     [UI_MENU_ANTILAG_DESC] = "AMD 顯示卡：每個影格盡可能晚才開始，以降低操作延遲。僅在驅動程式支援時顯示。",
     [UI_MENU_REFLEX] = "NVIDIA Reflex",
@@ -7266,6 +7307,10 @@ static const char *const text_zh_hant[UI_TEXT_COUNT] = {
     [UI_MENU_TRIGGER_EFFECT_LEFT] = "L2 扳機效果 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_RIGHT] = "R2 扳機效果 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_DESC] = "跟隨 DK 動作的扳機效果強度：翻滾時 L2 震動，挖掘、搬運、瞄準和投擲時 R2 產生阻力。設為 0% 可關閉。",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH] = "RenHDrum 扳機強度",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH_DESC] = "整體扳機強度，在 L2 與 R2 各自的動作強度之後套用一次。0% 會關閉扳機阻力。",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY] = "RenHDrum 扳機靈敏度",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY_DESC] = "扳機回應靈敏度：0 低，1 一般，2 高。",
     [UI_MENU_RENHDRUM_SPEAKER] = "手把喇叭音量 (DualSense)",
     [UI_MENU_RENHDRUM_SPEAKER_DESC] = "RenHDrum 細緻震動所使用的 DualSense 手把喇叭音量。"
                                       "設為 0% 可讓手把喇叭靜音，同時保留震動與自適應扳機。",
@@ -7868,8 +7913,8 @@ static const char *const text_ko[UI_TEXT_COUNT] = {
     [UI_MENU_REALTIME] = "게임 속도가 시계를 따름",
     [UI_MENU_REALTIME_DESC] = "게임을 실제 시간에 맞춰 진행해서, 느린 프레임이 있어도 게임이 느려지지 않아요.",
     [UI_MENU_DKB_REALTIME] = "더 높은 프레임 레이트 허용",
-    [UI_MENU_DKB_REALTIME_DESC] = "60 FPS를 넘는 값을 포함해 프레임 레이트 제한 설정을 열어요. "
-                                "FPS가 바뀌면 게임 타이밍도 맞춰져요. 이 모드는 실험적이에요.",
+    [UI_MENU_DKB_REALTIME_DESC] = "게임 속도가 실제 프레임 시간을 따라가서 한 프레임이 늦어도 30 FPS로 떨어지지 않아요. "
+                                  "60이 아닌 제한에 필요해요. 끄면 콘솔의 프레임 타이밍을 유지해요.",
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2 (실험적)",
     [UI_MENU_ANTILAG_DESC] = "AMD GPU용이에요. 각 프레임을 가능한 한 늦게 시작해서 입력 지연을 줄여요. 드라이버가 "
                              "지원하는 경우에만 표시돼요.",
@@ -7940,6 +7985,10 @@ static const char *const text_ko[UI_TEXT_COUNT] = {
     [UI_MENU_TRIGGER_EFFECT_LEFT] = "L2 트리거 효과 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_RIGHT] = "R2 트리거 효과 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_DESC] = "DK의 동작을 따라가는 트리거 효과의 세기예요. 구르는 동안 L2가 진동하고, 파고 들고 조준하고 던질 때 R2에 저항이 생겨요. 0%로 하면 꺼져요.",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH] = "RenHDrum 트리거 강도",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH_DESC] = "L2와 R2의 동작별 강도를 적용한 뒤 한 번 적용하는 전체 트리거 강도입니다. 0%는 트리거 저항을 끕니다.",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY] = "RenHDrum 트리거 민감도",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY_DESC] = "트리거 반응 민감도: 0 낮음, 1 보통, 2 높음.",
     [UI_MENU_RENHDRUM_SPEAKER] = "컨트롤러 스피커 음량 (DualSense)",
     [UI_MENU_RENHDRUM_SPEAKER_DESC] = "RenHDrum의 정밀 햅틱이 사용하는 DualSense 컨트롤러 스피커의 음량이에요. 0%로 하면 햅틱 진동과 어댑티브 트리거는 유지한 채 컨트롤러 스피커만 음소거돼요.",
     [UI_MENU_SWITCH2] = "Switch 2 컨트롤러 (Bluetooth)",
@@ -8537,8 +8586,8 @@ static const char *const text_pl[UI_TEXT_COUNT] = {
     [UI_MENU_REALTIME] = "Szybkość gry podąża za zegarem",
     [UI_MENU_REALTIME_DESC] = "Posuwa grę naprzód według czasu rzeczywistego, więc wolna klatka nie spowalnia gry.",
     [UI_MENU_DKB_REALTIME] = "Zezwól na wyższą liczbę klatek",
-    [UI_MENU_DKB_REALTIME_DESC] = "Odblokowuje ustawienie Limit liczby klatek, w tym wartości powyżej 60 FPS. "
-                                "Czas gry dostosowuje się do zmian FPS. Ten tryb jest eksperymentalny.",
+    [UI_MENU_DKB_REALTIME_DESC] = "Tempo gry podąża za rzeczywistym czasem klatki, więc jedna spóźniona klatka nie zbija już gry do 30 FPS. "
+                                  "Potrzebne przy limitach innych niż 60. Wyłączone zachowuje rytm klatek konsoli.",
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2 (eksperymentalne)",
     [UI_MENU_ANTILAG_DESC] = "GPU AMD: każda klatka zaczyna się możliwie jak najpóźniej, co zmniejsza opóźnienie sterowania. Pokazywane tylko tam, gdzie "
                              "obsługuje to sterownik.",
@@ -8609,6 +8658,10 @@ static const char *const text_pl[UI_TEXT_COUNT] = {
     [UI_MENU_TRIGGER_EFFECT_LEFT] = "Efekty spustu L2 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_RIGHT] = "Efekty spustu R2 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_DESC] = "Siła efektów spustów, które podążają za działaniami DK: L2 wibruje, gdy się toczy, a R2 stawia opór, gdy kopie, niesie, celuje i rzuca. 0% je wyłącza.",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH] = "Siła spustów RenHDrum",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH_DESC] = "Ogólna siła spustów, stosowana raz po osobnych siłach działań L2 i R2. 0% wyłącza opór spustów.",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY] = "Czułość spustów RenHDrum",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY_DESC] = "Czułość reakcji spustów: 0 niska, 1 normalna, 2 wysoka.",
     [UI_MENU_RENHDRUM_SPEAKER] = "Głośność głośnika kontrolera (DualSense)",
     [UI_MENU_RENHDRUM_SPEAKER_DESC] = "Głośność głośnika kontrolera DualSense używanego przez szczegółową wibrację RenHDrum. Ustaw 0%, aby wyciszyć głośnik kontrolera, zachowując wibracje haptyczne i adaptacyjne spusty.",
     [UI_MENU_SWITCH2] = "Kontrolery Switch 2 (Bluetooth)",
@@ -9202,8 +9255,8 @@ static const char *const text_th[UI_TEXT_COUNT] = {
     [UI_MENU_REALTIME] = "ความเร็วเกมตามนาฬิกา",
     [UI_MENU_REALTIME_DESC] = "เดินเกมตามเวลาจริง เฟรมที่ช้าจึงไม่ทำให้เกมช้าลง",
     [UI_MENU_DKB_REALTIME] = "อนุญาตเฟรมเรตที่สูงขึ้น",
-    [UI_MENU_DKB_REALTIME_DESC] = "ปลดล็อกการตั้งค่าขีดจำกัดเฟรมเรต รวมถึงอัตราที่สูงกว่า 60 FPS "
-                                "จังหวะของเกมจะปรับตาม FPS ที่เปลี่ยนไป โหมดนี้เป็นการทดลอง",
+    [UI_MENU_DKB_REALTIME_DESC] = "ความเร็วเกมอิงตามเวลาจริงของแต่ละเฟรม เฟรมที่ช้าเฟรมเดียวจึงไม่ทำให้เกมตกไปที่ 30 FPS อีก "
+                                  "จำเป็นสำหรับขีดจำกัดอื่นที่ไม่ใช่ 60 หากปิดจะใช้จังหวะเฟรมแบบเครื่องเกม",
     [UI_MENU_ANTILAG] = "AMD Anti-Lag 2 (ทดลอง)",
     [UI_MENU_ANTILAG_DESC] = "GPU ของ AMD: แต่ละเฟรมเริ่มช้าที่สุดเท่าที่ทำได้ เพื่อลดความหน่วงของการควบคุม แสดงเฉพาะเมื่อ"
                              "ไดรเวอร์รองรับ",
@@ -9274,6 +9327,10 @@ static const char *const text_th[UI_TEXT_COUNT] = {
     [UI_MENU_TRIGGER_EFFECT_LEFT] = "เอฟเฟกต์ทริกเกอร์ L2 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_RIGHT] = "เอฟเฟกต์ทริกเกอร์ R2 (DualSense)",
     [UI_MENU_TRIGGER_EFFECT_DESC] = "ความแรงของเอฟเฟกต์ทริกเกอร์ที่ตามการกระทำของ DK: L2 สั่นขณะกลิ้ง ส่วน R2 มีแรงต้านขณะขุด แบก เล็ง และขว้าง ตั้งเป็น 0% เพื่อปิด",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH] = "ความแรงทริกเกอร์ของ RenHDrum",
+    [UI_MENU_RENHDRUM_TRIGGER_STRENGTH_DESC] = "ความแรงรวมของทริกเกอร์ ใช้หนึ่งครั้งหลังจากความแรงของการกระทำที่ตั้งแยกไว้สำหรับ L2 และ R2 ค่า 0% จะปิดแรงต้านของทริกเกอร์",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY] = "ความไวทริกเกอร์ของ RenHDrum",
+    [UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY_DESC] = "ความไวในการตอบสนองของทริกเกอร์: 0 ต่ำ, 1 ปกติ, 2 สูง",
     [UI_MENU_RENHDRUM_SPEAKER] = "ระดับเสียงลำโพงคอนโทรลเลอร์ (DualSense)",
     [UI_MENU_RENHDRUM_SPEAKER_DESC] = "ระดับเสียงของลำโพงคอนโทรลเลอร์ DualSense ที่ใช้โดยแฮปติกละเอียดของ RenHDrum ตั้งเป็น 0% เพื่อปิดเสียงลำโพงคอนโทรลเลอร์ โดยยังคงการสั่นแบบแฮปติกและอะแดปทีฟทริกเกอร์",
     [UI_MENU_SWITCH2] = "คอนโทรลเลอร์ Switch 2 (บลูทูธ)",

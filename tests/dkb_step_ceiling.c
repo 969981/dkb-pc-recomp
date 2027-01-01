@@ -38,7 +38,8 @@ void *rt_patch_page(void) { return page; }
 void rt_register_host(uint64_t addr, GuestFn fn) {}
 void dkb_native_aa_live(void) {}
 double gfx_window_refresh_hz(void) { return 240.0; }
-double gfx_vsync_hz(void) { return 60.0; }   // gfx_window.c: 240 Hz divides to exactly 60
+static double vsync = 60.0;   // gfx_window.c: 240 Hz divides to exactly 60
+double gfx_vsync_hz(void) { return vsync; }
 uint64_t kern_now_ns(void) { return now; }
 uint64_t plat_now_ns(void) { return now; }
 int kern_core_away(void) { return 0; }
@@ -172,13 +173,39 @@ int main(int argc, char **argv) {
         static const struct { const char *limit, *ceiling; uint64_t period; } rows[] = {
             {"unlimited", NULL, 8333333}, {"display", NULL, 8333333}, {"match", NULL, 8333333}, {"60", NULL, 16666667},
             {"144", NULL, 6944444}, {"240", NULL, 4166667}, {"360", NULL, 4166667}, {"144", "120", 8333333},
-            {"unlimited", NULL, 8333333}};
+            {"60", "30", 33333333}, {"60", "45", 22222222}, {"30", NULL, 33333333}, {"unlimited", NULL, 8333333}};
         for (unsigned i = 0; i < sizeof rows / sizeof *rows; i++) {
             limit = rows[i].limit;
             ceiling = rows[i].ceiling;
             revision++;
             CHECK(frame_step_cap_ns() == rows[i].period);
         }
+        // Whole ticks at the limits the console's own intervals give, also on a 59.94 Hz monitor; game time follows a
+        // rate between them.
+        static const struct { const char *limit; double vsync; float ticks; } steps[] = {
+            {"60", 60, 1}, {"60", 60 / 1.001, 1}, {"30", 60, 2}, {"45", 60, 4.0f / 3}, {"40", 60, 1.5f}};
+        for (unsigned i = 0; i < sizeof steps / sizeof *steps; i++) {
+            limit = steps[i].limit, vsync = steps[i].vsync, ceiling = NULL;
+            revision++;
+            uint64_t period = frame_step_cap_ns();
+            CHECK(period == (uint64_t)(1e9 / (steps[i].ticks == 1 ? vsync : atof(limit)) + 0.5));
+            for (int k = 0; k < 12; k++) present(display_ns + period);
+            CHECK(steps[i].ticks == floorf(steps[i].ticks) ? guest_float(8) == steps[i].ticks
+                                                           : fabsf(guest_float(8) - steps[i].ticks) < 1e-5f);
+            CHECK(fabsf(guest_float(4) * 60 - guest_float(8)) < 1e-5f && guest_float(0) == guest_float(4) * 30);
+            // One late frame: no step under a tick after it, and game time at most the 1.8 ms ahead that the next late frame
+            // repays.
+            double game = 0;
+            uint64_t start = display_ns, due = display_ns;
+            for (int k = 0; k < 40; k++) {
+                due += period;
+                present(due + (k == 3 ? 9000000 : 0));
+                CHECK(guest_float(8) >= 1.0f);
+                if (k < 39) game += guest_float(4);
+            }
+            CHECK(fabs(game + guest_float(4) - (display_ns - start) * 1e-9) < 0.002);
+        }
+        limit = "unlimited", vsync = 60;
     } else if (!strcmp(mode, "original")) {
         present(display_ns + 1000000);
         CHECK(display_ns == 1016666666 && guest_rate() == 0 && guest_float(4) == 0);

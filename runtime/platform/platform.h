@@ -370,6 +370,9 @@ void plat_file_close(PlatFile *f);
 // Bytes read at off (0 at or past the end of the file), -1 on an I/O error, -2 when the OS refused to write into buf
 // (a read-only page).
 int64_t plat_file_pread(PlatFile *f, void *buf, uint32_t n, uint64_t off);
+// Windows: what this thread's last plat_file_pread met. The error of a read that failed or had to be repeated because
+// the system was out of memory (0: none), and how long it was repeated for. Always 0 elsewhere.
+extern _Thread_local uint32_t plat_read_err, plat_read_wait_ms;
 // What changes when the file is replaced or written: its volume, file id, size, last write and creation (on Linux,
 // status change) times in the OS's units. 0 on failure.
 typedef struct { uint64_t volume, file_id, size, write_time, create_time; } PlatFileId;

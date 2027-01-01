@@ -369,6 +369,7 @@
  "step.dkb_renhdrum": "แฮปติกคอนโทรลเลอร์ RenHDrum (ดาวน์โหลดขนาดเล็กจาก GitHub)",
  "phase.dkb_renhdrum.dkb_fetch": "กำลังดาวน์โหลดไลบรารีของ RenHDrum จากรุ่นบน GitHub",
  "warn.dkb_renhdrum_failed": "ดาวน์โหลด RenHDrum ไม่ได้ ({file}: {detail}) โปรแกรมติดตั้งจะทำต่อโดยไม่มี RenHDrum รันโปรแกรมติดตั้งอีกครั้งเพื่อลองใหม่",
+ "warn.dkb_renhdrum_old": "ในโฟลเดอร์ติดตั้งมีไลบรารี RenHDrum รุ่นเก่า ซึ่งเกมรุ่นนี้จะไม่โหลด หากต้องการใช้ระบบสั่นแบบละเอียดต่อ ให้เลือกตัวเลือก RenHDrum แล้วรันโปรแกรมติดตั้งอีกครั้ง",
  "warn.dkb_mod_zip_refused": "ไม่ได้แตกไฟล์ zip ของม็อด {zip}: {detail} ไฟล์ยังอยู่ใน mods/ แก้ไขหรือลบออก",
  "warn.dkb_mod_zip_exists": "ไม่ได้แตกไฟล์ zip ของม็อด {zip}: มีโฟลเดอร์ mods/{folder} อยู่แล้ว ลบโฟลเดอร์นั้นเพื่อแตกไฟล์ zip อีกครั้ง",
  "info.dkb_mod_zip_unpacked": "แตกไฟล์ zip ของม็อด {zip} ลงใน mods/{folder} แล้ว และย้ายไฟล์ zip ไปที่ mods/.zips/",

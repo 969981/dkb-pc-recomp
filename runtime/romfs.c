@@ -115,6 +115,10 @@ static int64_t read_at(PlatFile *f, void *buf, uint32_t n, uint64_t off) {
     int op = plat_op_begin(PLAT_OP_FILE_READ, (uintptr_t)buf, n);
     int64_t got = plat_file_pread(f, buf, n, off);
     plat_op_end(op, 0);
+    if (plat_read_wait_ms)   // Windows refused the read for want of memory (#851)
+        rt_log("RomFS: Windows was out of memory for a read of %u KiB (error %u); it %s after %u ms. Close other programs, "
+               "or let Windows manage the size of the page file", n / 1024, plat_read_err, got < 0 ? "still failed" : "worked",
+               plat_read_wait_ms);
     if (got == -2)   // a read-only page in the buffer: a frozen region missed its thaw
         rt_log("RomFS: read of %u bytes into %p refused: the buffer is not writable", n, buf);
     return got < 0 ? -1 : got;
@@ -1288,7 +1292,10 @@ uint32_t romfs_read(uint64_t *out, uint64_t h, int64_t offset, void *buffer, uin
     while (done < n) {
         uint32_t chunk = n - done > READ_CHUNK ? READ_CHUNK : (uint32_t)(n - done);
         int64_t r = read_at(f, (uint8_t *)buffer + done, chunk, base + (uint64_t)offset + done);
-        if (r <= 0) rt_fatal("RomFS read failure at %#llx", (unsigned long long)(base + offset + done));
+        if (r <= 0)
+            rt_fatal("RomFS read failure at %#llx (error %u)%s", (unsigned long long)(base + offset + done), plat_read_err,
+                     plat_read_wait_ms ? ": Windows ran out of memory. Close other programs, or let Windows manage the size "
+                                         "of the page file (System > Advanced > Performance > Virtual memory)" : "");
         done += (uint64_t)r;
     }
     uint64_t dt = kern_now_ns() - t0;

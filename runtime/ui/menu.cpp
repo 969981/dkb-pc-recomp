@@ -1327,6 +1327,8 @@ static void rows_controller(void) {
         if (strcmp(cfg_value("DKB_RENHDRUM"), "off") != 0) {
             opt_slider("DKB_RENHDRUM_SPEAKER", UI_MENU_RENHDRUM_SPEAKER, 0, 100, UI_MENU_RENHDRUM_SPEAKER_DESC, 5,
                        "%.0f %%");
+            opt_slider("DKB_RENHDRUM_TRIGGER_STRENGTH", UI_MENU_RENHDRUM_TRIGGER_STRENGTH, 0, 125, UI_MENU_RENHDRUM_TRIGGER_STRENGTH_DESC, 5, "%.0f %%");
+            opt_slider("DKB_RENHDRUM_TRIGGER_SENSITIVITY", UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY, 0, 2, UI_MENU_RENHDRUM_TRIGGER_SENSITIVITY_DESC, 1, "%.0f");
             if (rt_patch_enabled(rt_patch_set("padactions"))) {   // dkb_pad_actions.c
                 opt_slider("DKB_TRIGGER_EFFECT_LEFT", UI_MENU_TRIGGER_EFFECT_LEFT, 0, 100, UI_MENU_TRIGGER_EFFECT_DESC, 5,
                            "%.0f %%");

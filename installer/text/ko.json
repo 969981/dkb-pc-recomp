@@ -369,6 +369,7 @@
  "step.dkb_renhdrum": "RenHDrum 컨트롤러 햅틱 (GitHub에서 작은 파일 내려받기)",
  "phase.dkb_renhdrum.dkb_fetch": "RenHDrum의 GitHub 릴리스에서 라이브러리 내려받기",
  "warn.dkb_renhdrum_failed": "RenHDrum을 내려받지 못했습니다({file}: {detail}). 설치는 RenHDrum 없이 계속 진행합니다. 설치 프로그램을 다시 실행해 재시도하세요.",
+ "warn.dkb_renhdrum_old": "설치 폴더에 이전 RenHDrum 라이브러리가 있지만 이 버전의 게임은 이를 불러오지 않습니다. 정밀 햅틱을 계속 사용하려면 RenHDrum 옵션을 선택하고 설치 프로그램을 다시 실행하세요.",
  "warn.dkb_mod_zip_refused": "모드 zip {zip}의 압축을 풀지 않았습니다: {detail}. mods/에 그대로 있으니 고치거나 제거하세요.",
  "warn.dkb_mod_zip_exists": "모드 zip {zip}의 압축을 풀지 않았습니다. mods/{folder} 폴더가 이미 있습니다. zip의 압축을 다시 풀려면 그 폴더를 제거하세요.",
  "info.dkb_mod_zip_unpacked": "모드 zip {zip}의 압축을 mods/{folder}에 풀었으며, zip은 mods/.zips/로 옮겼습니다.",

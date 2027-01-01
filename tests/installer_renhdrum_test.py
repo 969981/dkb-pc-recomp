@@ -15,10 +15,12 @@ import threading
 import unittest
 from pathlib import Path
 from unittest import mock
+from types import SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-from installer import renhdrum  # noqa: E402
+from installer import bananza, renhdrum  # noqa: E402
+from installer.runner import Context  # noqa: E402
 
 BLOBS = {'dll': b'MZ renhdrum' + bytes(range(256)) * 20, 'mit': b'Stand-in MIT.\n' * 5, 'apache': b'Stand-in Apache.\n' * 9}
 NAMES = {'dll': 'renhdrum.dll', 'mit': 'RenHDrum-LICENSE-MIT', 'apache': 'RenHDrum-LICENSE-APACHE'}
@@ -71,6 +73,11 @@ class RenhdrumTest(unittest.TestCase):
         Handler.served = {}   # present with the pinned hash: kept, so no request is needed
         renhdrum.fetch(self.dir)
 
+    def test_upgrade_old_library(self):
+        (self.dir / "renhdrum.dll").write_bytes(b"old version")
+        renhdrum.fetch(self.dir)
+        self.assertEqual((self.dir / "renhdrum.dll").read_bytes(), BLOBS["dll"])
+
     def test_wrong_bytes_refused(self):
         Handler.served['dll'] = BLOBS['dll'][:-1] + b'!'
         with self.assertRaises(renhdrum.FetchError) as caught:
@@ -88,8 +95,14 @@ class RenhdrumTest(unittest.TestCase):
         version = re.search(r'^#define RENHDRUM_VERSION (0x[0-9a-fA-F]+)$', header.read_text(encoding='utf-8'), re.MULTILINE)
         self.assertIsNotNone(version)
         major, minor, patch = map(int, renhdrum.TAG.removeprefix('v').split('.'))
-        # the vendored header is 0.7.0; the library may be any 0.7.x patch release (docs/dkb-testing.md)
-        self.assertEqual(int(version[1], 16) >> 8, major << 8 | minor)
+        # The installer and vendored header must agree on the complete release.
+        self.assertEqual(int(version[1], 16), major << 16 | minor << 8 | patch)
+        self.assertEqual(renhdrum.WINDOWS_FILES[0][2:], (2088960, '4961f1d3d03e64c74fbb0905c4b96c677b0744475defee9678a7007993885bfc'))
+        self.assertEqual(renhdrum.LINUX_X64_FILES[0][2:], (2067688, '1f0c099bd1eab0a6c5da78a65486fbaf2d2164c90256fd4879e571d2e352d391'))
+        self.assertEqual(renhdrum.LINUX_ARM64_FILES[0][2:], (1942256, '78fb4e6afc331bb34c167445f1215692088b0eafb628809e84c189f482c7cb0c'))
+        for _, name, size, sha in renhdrum.LICENSES:
+            data = (header.parent / name.removeprefix('RenHDrum-')).read_bytes()
+            self.assertEqual((len(data), hashlib.sha256(data).hexdigest()), (size, sha))
         for url, _, size, sha in renhdrum.WINDOWS_FILES + renhdrum.LINUX_FILES:
             self.assertTrue(url.startswith('https://'))
             self.assertIn(renhdrum.TAG, url)
@@ -108,6 +121,43 @@ class RenhdrumTest(unittest.TestCase):
                 self.skipTest('setup fetches RenHDrum on Windows and Linux only')
         finally:
             self.pins.start()
+
+
+class RenhdrumPlanTest(unittest.TestCase):
+    def test_disabled_plan(self):
+        step = bananza.Renhdrum()
+        for supported, choice in ((True, 'off'), (False, 'on')):
+            for records in ({}, {step.id: {'key': 'old', 'files': True}}):
+                for forced in ((), (step.id,)):
+                    with self.subTest(supported=supported, choice=choice, records=records, forced=forced):
+                        ctx = Context(SimpleNamespace(release='test'), None, None, None, None,
+                                      state={'release': 'old', 'steps': records, 'renhdrum': choice})
+                        ctx.steps = [step]
+                        with mock.patch.object(bananza, 'renhdrum_platform', return_value=supported):
+                            ctx.plan(forced=forced)
+                        self.assertFalse(ctx.will_run(step.id))
+                        self.assertEqual(ctx.reasons[step.id], 'disabled')
+
+    def test_unticked_warns_about_old_library(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            reporter = mock.Mock()
+            ctx = SimpleNamespace(dest=Path(tmp), reporter=reporter)
+            step = bananza.Renhdrum()
+            with mock.patch.object(bananza, 'renhdrum_platform', return_value=True):
+                step.on_skip(ctx, 'disabled')
+                reporter.warning.assert_not_called()   # no library, nothing to warn about
+                (Path(tmp) / renhdrum.FILES[0][1]).write_bytes(b'old version')
+                step.on_skip(ctx, 'disabled')
+            reporter.warning.assert_called_once_with('warn.dkb_renhdrum_old')
+
+    def test_enabled_plan_without_record(self):
+        step = bananza.Renhdrum()
+        ctx = Context(SimpleNamespace(release='test'), None, None, None, None,
+                      state={'release': 'old', 'steps': {}})
+        ctx.steps = [step]
+        with mock.patch.object(bananza, 'renhdrum_platform', return_value=True):
+            ctx.plan()
+        self.assertTrue(ctx.will_run(step.id))
 
 
 if __name__ == '__main__':

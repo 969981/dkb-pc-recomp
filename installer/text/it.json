@@ -361,6 +361,7 @@
  "step.dkb_renhdrum": "Vibrazione aptica del controller RenHDrum (piccolo download da GitHub)",
  "phase.dkb_renhdrum.dkb_fetch": "Download della libreria RenHDrum dalla relativa release su GitHub",
  "warn.dkb_renhdrum_failed": "Impossibile scaricare RenHDrum ({file}: {detail}); l'installazione continuerà senza di esso. Esegui nuovamente l'installazione per riprovare.",
+ "warn.dkb_renhdrum_old": "L'installazione contiene una vecchia libreria RenHDrum che questa versione del gioco non carica. Per mantenere l'aptica dettagliata, seleziona l'opzione RenHDrum ed esegui di nuovo l'installazione.",
  "warn.dkb_mod_zip_refused": "L'archivio zip della mod {zip} non è stato estratto: {detail}. Rimane in mods/; correggilo o rimuovilo.",
  "warn.dkb_mod_zip_exists": "Archivio zip della mod {zip} non estratto: la cartella mods/{folder} esiste già. Rimuovi la cartella per estrarre nuovamente l'archivio.",
  "info.dkb_mod_zip_unpacked": "Archivio zip della mod {zip} estratto in mods/{folder}; l'archivio è stato spostato in mods/.zips/.",
