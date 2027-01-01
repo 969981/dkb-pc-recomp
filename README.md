@@ -27,10 +27,10 @@ As far as we know, no other static recompilation of a Switch 2 game is public.
 
 ## Status
 
-**Playable on recent NVIDIA cards, well past the first level.** Players report runs through layer -101, sublayer 200,
-the Glacier layer, Snow World (Layer 500), the Resort and the Tempest layer. The current release is 0.7.4
-(1 January 2027), a patch on 0.7.3: no more drops to 30 fps when one frame is late, the crash after about 20 minutes with a DualSense's detailed haptics, RenHDrum 0.9.1, long stalls on
-processors without AVX2, DualSense triggers that follow what DK does, more HUD options, stereoscopic 3D and mods with
+**Playable on recent NVIDIA cards, and players have finished it** on 1.0.0 and on 3.2.0. What has been checked of the
+game from start to end, and what has not, is in [docs/playthrough.md](docs/playthrough.md). The current release is 0.7.4
+(1 January 2027), a patch on 0.7.3: no more drops to 30 fps when one frame is late, shorter stops on a first visit, the
+crash after about 20 minutes with a DualSense's detailed haptics, RenHDrum 0.9.1, long stalls on processors without AVX2, DualSense triggers that follow what DK does, more HUD options, stereoscopic 3D and mods with
 code of their own. 0.7.3 (23 December) made updates recompile only what changed (about a minute instead of ten) and
 brought a launcher that asks before each update and has a Settings page, achievements through RecompLauncher, all 14
 languages of the game in the menu and the installer, and frame rate limits above 120.
@@ -268,7 +268,7 @@ and `dkb.ini` are kept. A tick box on that screen (or `DKB_NO_UPDATE_CHECK=1`) t
 is to GitHub's release API. The setup zip keeps working as before ([docs/installer.md](docs/installer.md), "Launcher
 and updates").
 
-**Which version of the game?** Base 1.0.0 and update 3.2.0 (title version 458752, the newest). The installer takes either a `.nup` file (the container Eglantine and Eden load; with the 3.2.0 update inside it builds 3.2.0; the base, the update and the DLC can also be separate `.nup` files, given together) or ExeFS and RomFS folders (the DLC can also be a folder, `--dlc <folder>`). Other updates are refused by their hashes. The 3.2.0 build installs and boots, and holds 60 fps for 150 s at the start on an RTX 5060 Ti, but nobody has played it yet. Add-on content (DLC) has a reader (an `aoc-<n>` folder beside the executable, [docs/dkb-testing.md](docs/dkb-testing.md)) checked against synthetic packs and a real one, but it has not been tried in the game.
+**Which version of the game?** Base 1.0.0 and update 3.2.0 (title version 458752, the newest). The installer takes either a `.nup` file (the container Eglantine and Eden load; with the 3.2.0 update inside it builds 3.2.0; the base, the update and the DLC can also be separate `.nup` files, given together) or ExeFS and RomFS folders (the DLC can also be a folder, `--dlc <folder>`). Other updates are refused by their hashes. Both versions have been finished by players ([docs/playthrough.md](docs/playthrough.md)). Add-on content (DLC) has a reader (an `aoc-<n>` folder beside the executable, [docs/dkb-testing.md](docs/dkb-testing.md)) checked against synthetic packs and a real one, but it has not been tried in the game.
 
 **Linux?** Preview. The release page carries `DKB-Setup-<version>-linux-x86_64.tar.gz`: the sources and a setup script, not a
 binary. You install the system packages and it builds the game from your dump. The build from source is verified on AMD
